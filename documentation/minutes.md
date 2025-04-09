@@ -11,6 +11,6 @@
 - Initial Research (10 minute presentations). See `./documentation` for notes
     - Datasets and Preprocessing ()
     - Tokenization (Aditya)
-    - Models (Muhammed Asker)
+    - Models (Muhammed_Asker)
     - Refinements (student name)
     - Decoding (student name)
