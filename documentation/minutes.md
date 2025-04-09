@@ -7,11 +7,9 @@
 
 ### TODOs
 
-- SSH introduction
-- Setup the project, see `lm_system/README.md`
 - Setup Lab PC for small model training (Matti)
 - Initial Research (10 minute presentations). See `./documentation` for notes
-    - Datasets and Preprocessing (Hevin Gül Diken)
+    - Datasets and Preprocessing ()
     - Tokenization (Aditya)
     - Models (Muhammed Asker)
     - Refinements (student name)
