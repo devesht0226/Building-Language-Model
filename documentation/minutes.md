@@ -11,6 +11,6 @@
 - Initial Research (10 minute presentations). See `./documentation` for notes
     - Tokenization (Aditya)
     - Datasets and Preprocessing (hevin)
-    - Models (student name)
+    - Models (Shubham)
     - Refinements (student name)
     - Decoding (student name)
