@@ -2,7 +2,7 @@ Basis module for the LM system.
 
 ### Dependencies
 
-Dependencies are managed via poetry, see the documentation for installation notes: https://python-poetry.org/docs/
+Dependencies are managed via poetry, see the documentation for installation notes:py
 
 - Install dependencies: 
 
