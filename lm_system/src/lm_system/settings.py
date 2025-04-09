@@ -1,18 +1,21 @@
-import pathlib
+from pathlib import Path
+import yaml
 
+settings = yaml.load(open("settings.yaml"))
 
-BASE_PATH = pathlib.Path(__file__).parents[2]
-BASE_PATH = pathlib.Path("/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25")
+BASE_PATH = settings.get('base_path', Path(__file__).parents[2])
 # This directory should containt one directory for every dataset, and nothing else
-DATA_BASE_PATH = pathlib.Path("/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets")
-MODEL_BASE_PATH = BASE_PATH / 'generated' / 'models'
-MODEL_BASE_PATH.mkdir(exist_ok=True, parents=True)
+DATA_PATH = settings.get('data_path', Path(__file__).parents[2] / "datasets")
+DATA_PATH.mkdir(exist_ok=True, parents=True)
 
-TOKENIZER_BASE_PATH = BASE_PATH / 'generated' / 'tokenizers'
-TOKENIZER_BASE_PATH.mkdir(exist_ok=True, parents=True)
+MODEL_PATH = BASE_PATH / 'generated' / 'models'
+MODEL_PATH.mkdir(exist_ok=True, parents=True)
+
+TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
+TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
 
 # The directory names in DATA_BASE will serve as dataset identifiers
 DATASETS = [
     _.stem
-    for _ in DATA_BASE_PATH.glob("*")
+    for _ in DATA_PATH.glob("*")
     ]

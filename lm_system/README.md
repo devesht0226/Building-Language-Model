@@ -12,10 +12,14 @@ Dependencies are managed via poetry, see the documentation for installation note
 
     `poetry add <dependency name>`
 
-- To run the project or test, activate the environment first
+- To run the project or tests, activate the environment first:
 
     `poetry shell`
 
-### Test
+### Settings
 
-- To run the test, go to ./tests and run `pytest`
+- Set the appropriate paths in `./src/lm_system/settings.yaml`
+
+### Tests
+
+- To run the test, go to `./tests` and run `pytest`
