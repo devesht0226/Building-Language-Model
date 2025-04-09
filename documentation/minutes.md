@@ -9,8 +9,8 @@
 
 - Setup Lab PC for small model training (Matti)
 - Initial Research (10 minute presentations). See `./documentation` for notes
-    - Datasets and Preprocessing ()
+    - Datasets and Preprocessing (Hevin Gül Diken)
     - Tokenization (Aditya)
     - Models (Muhammed Asker)
-    - Refinements (student name)
+    - Refinements (Shubham Navnath Naik-Adding your name as Model was taken by me during todays session)
     - Decoding (student name)
