@@ -7,7 +7,6 @@
 
 ## Students
 
-- Name (gitlab username)
+- MUHAMMED ASKER (@jide7435)
 
-MUHAMMED ASKER (@jide7435)
 
