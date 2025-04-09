@@ -7,5 +7,5 @@
 
 ## Students
 
-- Name (gitlab username)
+- Aditya (rifi9351)
 
