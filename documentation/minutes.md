@@ -12,5 +12,5 @@
     - Datasets and Preprocessing (Hevin Gül Diken)
     - Tokenization (Aditya)
     - Models (Muhammed Asker)
-    - Refinements (Shubham Navnath Naik-Adding your name as Model was taken by me during todays session)
+    - Refinements (Shubham )
     - Decoding (student name)
