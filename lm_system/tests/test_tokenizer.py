@@ -1,6 +1,7 @@
 from lm_system.tokenizer import Tokenizer
 import pytest
 
+
 def test_tokenizer_getter():
     """Test if tokenizers are created and exceptions are thrown"""
     with pytest.raises(ValueError):
@@ -8,6 +9,7 @@ def test_tokenizer_getter():
 
     for tokenizer in Tokenizer.__subclasses__():
         Tokenizer.get(tokenizer.tokenizer_name)
+
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
