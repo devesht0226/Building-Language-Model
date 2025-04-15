@@ -13,4 +13,4 @@
     - Tokenization (Aditya)
     - Models (Muhammed Asker)
     - Refinements (Shubham )
-    - Decoding (student name)
+    - Decoding (Apoorva)
