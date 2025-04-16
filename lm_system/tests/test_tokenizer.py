@@ -7,12 +7,15 @@ def test_tokenizer_getter():
     with pytest.raises(ValueError):
         Tokenizer.get("not_a_tokenizer")
 
-    for tokenizer in Tokenizer.__subclasses__():
-        Tokenizer.get(tokenizer.tokenizer_name)
+    for tokenizer_name in Tokenizer.available():
+        Tokenizer.get(tokenizer_name)
 
+def test_batch_encoding():
+    """ TODO """
+    assert True
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
-    tokenizer = Tokenizer.get('whitespace_tokenizer')
+    tokenizer = Tokenizer.get('whitespace')
     # print(tokenizer.tokenize("the quick brown fox"))
     assert tokenizer("the quick brown fox") == ["the", "quick", "brown", "fox"]

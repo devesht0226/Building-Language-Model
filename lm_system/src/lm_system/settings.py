@@ -13,9 +13,3 @@ MODEL_PATH.mkdir(exist_ok=True, parents=True)
 
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
 TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
-
-# The directory names in DATA_BASE will serve as dataset identifiers
-DATASETS = [
-    _.stem
-    for _ in DATA_PATH.glob("*")
-    ]

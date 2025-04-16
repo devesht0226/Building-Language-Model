@@ -7,12 +7,13 @@ def test_preprocessor_getter():
     with pytest.raises(ValueError):
         Preprocessor.get("not_a_preprocessor")
 
-    for preprocessor in Preprocessor.__subclasses__():
-        Preprocessor.get(preprocessor.preprocessor_name)
+    # Test if the available modules can be instanciated
+    for preprocessor_name in Preprocessor.available():
+        Preprocessor.get(preprocessor_name)
 
 
 def test_whitespace():
     """Test if the whitespace preprocessor works as expected"""
-    preprocessor = Preprocessor.get('verbatim_preprocessor')
+    preprocessor = Preprocessor.get('verbatim')
     
     assert preprocessor("the quick brown fox") == "the quick brown fox"
