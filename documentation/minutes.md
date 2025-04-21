@@ -25,6 +25,12 @@ Preprocessing libraries:
 - Libraries for specific datasets (wikipedia)?
 - Preprocessed versions of datasets?
 
+- Copy file from ceph to local pc:
+
+    ```
+    scp -r <university-username>@ssh.webis.de:/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets/dev /local/path/    
+    ```
+
 ### TODOs
 
 - commit presentation slides to documentstion
