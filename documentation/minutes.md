@@ -25,12 +25,26 @@ Preprocessing libraries:
 - Libraries for specific datasets (wikipedia)?
 - Preprocessed versions of datasets?
 
+- Copy file from ceph to local pc:
+
+    ```
+    scp -r <university-username>@ssh.webis.de:/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets/dev /local/path/    
+    ```
+
 ### TODOs
 
-- commit presentation slides to documentstion
 - Dataset: Gutenberg ready to use for training + implement text loading interface
 - Implement whitespace tokenizer
 - LM interface (train + forward)
 - Implement naive 2-gram lm
 - Decoder interface (what all decoders take and all LMs output) + tests. Keep in mind: combinations of decorder and multiple output options (Beam Search) 
 
+# Week 17
+
+### NOTES
+
+
+
+### TODOs
+
+- Dataset: Gutenberg ready to use for training + implement text loading interface

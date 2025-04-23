@@ -12,3 +12,21 @@
 - SentencePiece: https://arxiv.org/pdf/1808.06226v1
 
 ## Libraries
+
+## TODOs until Summaery
+
+-[x] Whitespace tokenizer
+    -[ ] make configurable
+    -[ ] check and report which configurations are available
+    -[ ] train some whitespace tokenizers with different parameters
+
+-[ ] Improved Whitespace with RegEx
+
+-[ ] BytePair (subword based)
+-[ ] BytePair (byte/character based)
+-[ ] WordPiece
+
+## TODOs after Summaery
+
+-[ ] Unigram
+-[ ] SentencePiece
