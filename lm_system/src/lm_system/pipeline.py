@@ -1,140 +1,267 @@
-from typing import List
-from lm_system.decoding import Decoder
+from typing import List, Dict, Any, Optional
+import torch
+import os
+import click
+import json
 
-# class Pipeline:
-#     """A pipeline that assembles all components for decoding"""
+from lm_system.models.model import Model
+from lm_system.tokenizer import Tokenizer
+from lm_system.preprocessor import Preprocessor
+from lm_system.decoding.sampling import Sampling
+import lm_system.settings as cfg
 
-#     def __init__(self, configuration):
-#         """Instantiate the model from the configuration
-
-#         :param configuration: _description_
-#         """
-#         pass
-
-#     def decoders():
-#         """ Set the decoders. 
-#         Since the decoding is independent of model weights or pre/post processing, 
-#         we do not need to instantiate the models again if only the decoders change. 
-#         """
-#         pass
-
-#     def __call__(self, prompt: str) -> List[str]:
-#         """Run the pipeline on the prompt to generate one or multiple output stings.
-#         """
-#         # TODO dummy loop
-#         logits = model(prompt)
-#         decode = Decoder()
-#         next_token = decode(logits, temperature=0.5, scoring='greedy')
 
 class Pipeline:
-    """A pipeline that assembles all components for decoding"""
-    
-    def __init__(self, configuration: Dict[str, Any]):
-        """Instantiate the model from the configuration
-        :param configuration: Dictionary with the following keys:
-            - model_path: Path to the model weights
-            - tokenizer_path: Path to the tokenizer
-            - max_length: Maximum length of generated sequence
-            - device: Device to run the model on (cpu, cuda, etc.)
-        """
-        self.config = configuration
-        self.max_length = configuration.get("max_length", 100)
-        self.stop_tokens = configuration.get("stop_tokens", [])
-        
-        # Load tokenizer (in a real implementation)
-        self.tokenizer = self._load_tokenizer(configuration.get("tokenizer_path"))
-        
-        # Load model (in a real implementation)
-        self.model = self._load_model(configuration.get("model_path"), 
-                                       configuration.get("device", "cpu"))
-        
-        # Set default decoder
-        self._decoder = GreedyDecoder({"temperature": 1.0})
-    
-    def _load_tokenizer(self, path: str):
-        """Load the tokenizer from the given path"""
-        class DummyTokenizer:
-            def encode(self, text: str) -> List[int]:
-                # Dummy implementation
-                return [ord(c) for c in text]
-            
-            def decode(self, tokens: List[int]) -> str:
-                # Dummy implementation
-                return "".join([chr(t) for t in tokens])
-        
-        return DummyTokenizer()
-    
-    def _load_model(self, path: str, device: str):
-        """Load the model from the given path to the specified device"""
-        # This would be implementation-specific
-        # For now, we'll just create a dummy model
-        class DummyModel:
-            def __call__(self, input_ids: List[int]) -> np.ndarray:
-                # Dummy implementation that returns random logits
-                vocab_size = 10000  # Example vocabulary size
-                return np.random.randn(vocab_size)
-        
-        return DummyModel()
-    
-    def set_decoder(self, decoder_type: str, decoder_config: Dict[str, Any] = None):
-        """Set the decoder to use for generation
-        :param decoder_type: Type of decoder to use (greedy, sampling, top_k, top_p, beam)
-        :param decoder_config: Configuration for the decoder
-        """
-        if decoder_config is None:
-            decoder_config = {}
-        
-        if decoder_type == "greedy":
-            self._decoder = GreedyDecoder(decoder_config)
-        elif decoder_type == "sampling":
-            self._decoder = SamplingDecoder(decoder_config)
-        elif decoder_type == "top_k":
-            self._decoder = TopKDecoder(decoder_config)
-        elif decoder_type == "top_p":
-            self._decoder = TopPDecoder(decoder_config)
-        elif decoder_type == "beam":
-            self._decoder = BeamSearchDecoder(decoder_config)
-        else:
-            raise ValueError(f"Unknown decoder type: {decoder_type}")
-        
-        return self
-    
-    def __call__(self, prompt: str, num_outputs: int = 1) -> List[str]:
-        """Run the pipeline on the prompt to generate one or multiple output strings.
-        :param prompt: Input prompt to generate from
-        :param num_outputs: Number of different outputs to generate
-        :return: List of generated outputs
-        """
-        results = []
-        
-        for _ in range(num_outputs):
-            # Tokenize the prompt
-            input_tokens = self.tokenizer.encode(prompt)
-            
-            # Start with the input tokens
-            generated_tokens = input_tokens.copy()
-            
-            # Decoding loop
-            for _ in range(self.max_length):
-                # Get the next token logits from the model
-                next_token_logits = self.model(generated_tokens)
-                
-                # Get the next token from the decoder
-                next_token = self._decoder(next_token_logits, generated_tokens)
-                
-                # Add the token to the generated sequence
-                generated_tokens.append(next_token)
-                
-                # Check if we've generated a stop token
-                if next_token in self.stop_tokens:
-                    break
-            
-            # Decode the generated tokens
-            output = self.tokenizer.decode(generated_tokens[len(input_tokens):])
-            results.append(output)
-        
-        return results
+    """A pipeline that assembles all components for language model inference"""
 
-if __name__ == "__main__":
+    def __init__(self, model_name: str, tokenizer_name: str = "whitespace", 
+                 preprocessor_name: str = "input", sampling_name: str = "greedy"):
+        """Instantiate the pipeline with all necessary components
+        
+        Args:
+            model_name: Name of the model to use
+            tokenizer_name: Name of the tokenizer to use
+            preprocessor_name: Name of the preprocessor to use
+            sampling_name: Name of the sampling method to use for decoding
+        """
+        # Load the model
+        self.model = Model.get(model_name)
+        
+        # Load the tokenizer
+        self.tokenizer = Tokenizer.get(tokenizer_name)
+        
+        # Load the preprocessor
+        self.preprocessor = Preprocessor.get(preprocessor_name)
+        
+        # Load the sampling method
+        self.sampler = Sampling.get(sampling_name)
+        
+        # Store configuration
+        self.config = {
+            "model": model_name,
+            "tokenizer": tokenizer_name,
+            "preprocessor": preprocessor_name,
+            "sampling": sampling_name
+        }
+        
+        print(f"Pipeline initialized with: {self.config}")
+
+    def set_sampler(self, sampling_name: str, **kwargs):
+        """Change the sampling method
+        
+        Args:
+            sampling_name: Name of the sampling method
+            **kwargs: Additional parameters for the sampling method
+        """
+        sampler_class = Sampling.get_class(sampling_name)
+        self.sampler = sampler_class(**kwargs)
+        self.config["sampling"] = sampling_name
+        print(f"Sampling method set to: {sampling_name}")
+
+    def __call__(self, prompt: str, max_length: int = 50) -> str:
+        """Run the pipeline on the prompt to generate text
+        
+        Args:
+            prompt: The input text prompt
+            max_length: Maximum number of tokens to generate
+            
+        Returns:
+            str: The generated text
+        """
+        # Preprocess the prompt
+        processed_text = self.preprocessor(prompt)
+        
+        # Tokenize the processed text
+        encoding = self.tokenizer(processed_text)
+        input_ids = encoding["input_ids"]
+        
+        # Remember the length of the original prompt
+        original_length = input_ids.shape[1]
+        
+        # Start with the tokenized prompt
+        generated_ids = input_ids[0].tolist()
+        
+        # Track whether we're finished generating
+        is_done = False
+        
+        # Generate tokens one by one
+        for i in range(max_length):
+            # Convert the current sequence to a tensor
+            current_ids = torch.tensor([generated_ids])
+            
+            # Get model predictions
+            with torch.no_grad():
+                logits = self.model(current_ids)
+            
+            # Get the logits for the next token (last position)
+            next_token_logits = logits[0, -1, :]
+            
+            # Sample the next token using the chosen sampling method
+            next_token_id = self.sampler(next_token_logits)
+            
+            # Append the new token to the sequence
+            generated_ids.append(next_token_id)
+            
+            # Check if we've generated an end token or special sequence
+            if next_token_id == self.tokenizer.token_to_id.get("[END]", -1):
+                is_done = True
+                break
+            
+            # For safety, also stop if we've generated too many special tokens in a row
+            if i >= 5:
+                last_5_ids = generated_ids[-5:]
+                last_5_tokens = [self.tokenizer.decode_token(id) for id in last_5_ids]
+                special_count = sum(1 for t in last_5_tokens if t in ["[UNK]", "[PAD]", "[START]", "[END]"])
+                if special_count >= 4:
+                    break
+        
+        # Decode the generated tokens back to text
+        # Create a BatchEncoding with the generated IDs
+        full_encoding = {
+            "input_ids": torch.tensor([generated_ids]),
+            "attention_mask": torch.ones(1, len(generated_ids))
+        }
+        tokens = self.tokenizer.decode(full_encoding)
+        
+        # Special tokens to filter out
+        special_tokens = ["[UNK]", "[PAD]", "[START]", "[END]"]
+        
+        # Split into prompt tokens and generated tokens
+        prompt_tokens = tokens[:original_length]
+        generated_tokens = tokens[original_length:]
+        
+        # Filter out special tokens from the generated part
+        output_tokens = [t for t in generated_tokens if t not in special_tokens]
+        
+        # If no tokens were generated or all were special tokens, try to return at least something
+        if not output_tokens:
+            # Try to get at least the first non-special token if one exists
+            all_non_special = [t for t in generated_tokens if t not in special_tokens]
+            if all_non_special:
+                return " ".join(all_non_special)
+            
+            # If we have nothing, as a last resort return a default message
+            return "<no text generated>"
+        
+        # Build the output string from the filtered tokens
+        generated_str = " ".join(output_tokens)
+        
+        # Return just the generated part
+        return generated_str
+
+    def save_config(self, path: Optional[str] = None):
+        """Save the pipeline configuration
+        
+        Args:
+            path: Path to save the configuration, defaults to cfg.MODEL_PATH/pipeline.json
+        """
+        if path is None:
+            path = os.path.join(cfg.MODEL_PATH, "pipeline.json")
+        
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        
+        with open(path, "w") as f:
+            json.dump(self.config, f, indent=2)
+        
+        print(f"Pipeline configuration saved to: {path}")
+    
+    @classmethod
+    def from_config(cls, path: str):
+        """Load a pipeline from a configuration file
+        
+        Args:
+            path: Path to the configuration file
+            
+        Returns:
+            Pipeline: A new pipeline instance
+        """
+        with open(path, "r") as f:
+            config = json.load(f)
+        
+        return cls(
+            model_name=config["model"],
+            tokenizer_name=config["tokenizer"],
+            preprocessor_name=config["preprocessor"],
+            sampling_name=config["sampling"]
+        )
+
+
+@click.group()
+def cli():
+    """Command-line interface for the language model pipeline"""
     pass
 
+
+@cli.command()
+@click.option("--model", type=str, required=True, help="Model name")
+@click.option("--tokenizer", type=str, default="whitespace", help="Tokenizer name")
+@click.option("--preprocessor", type=str, default="input", help="Preprocessor name")
+@click.option("--sampling", type=str, default="greedy", help="Sampling method")
+@click.option("--output", type=str, default=None, help="Path to save the configuration")
+def create(model: str, tokenizer: str, preprocessor: str, sampling: str, output: str):
+    """Create a new pipeline with the specified components"""
+    pipeline = Pipeline(
+        model_name=model,
+        tokenizer_name=tokenizer,
+        preprocessor_name=preprocessor,
+        sampling_name=sampling
+    )
+    
+    pipeline.save_config(output)
+    
+    print(f"Pipeline created successfully with model={model}, tokenizer={tokenizer}, "
+          f"preprocessor={preprocessor}, sampling={sampling}")
+
+
+@cli.command()
+@click.option("--config", type=str, default=None, help="Path to the pipeline configuration file")
+@click.option("--model", type=str, default=None, help="Model name")
+@click.option("--tokenizer", type=str, default=None, help="Tokenizer name")
+@click.option("--preprocessor", type=str, default=None, help="Preprocessor name")
+@click.option("--sampling", type=str, default=None, help="Sampling method")
+@click.option("--temperature", type=float, default=1.0, help="Temperature for sampling")
+@click.option("--max-length", type=int, default=50, help="Maximum generation length")
+@click.argument("prompt", required=True)
+def generate(config: str, model: str, tokenizer: str, preprocessor: str, 
+             sampling: str, temperature: float, max_length: int, prompt: str):
+    """Generate text using the language model pipeline"""
+    if config is not None:
+        # Load pipeline from config
+        pipeline = Pipeline.from_config(config)
+    else:
+        # Use provided components or defaults
+        model = model or "bigram"
+        tokenizer = tokenizer or "whitespace"
+        preprocessor = preprocessor or "input"
+        sampling = sampling or "greedy"
+        
+        pipeline = Pipeline(
+            model_name=model,
+            tokenizer_name=tokenizer,
+            preprocessor_name=preprocessor,
+            sampling_name=sampling
+        )
+    
+    # Set temperature if using a temperature-based sampler
+    if sampling in ["random", "top-k"]:
+        pipeline.set_sampler(sampling, temperature=temperature)
+    
+    # Generate text
+    generated_text = pipeline(prompt, max_length=max_length)
+    
+    # Display results
+    print("\n" + "="*50)
+    print(f"Prompt: \"{prompt}\"")
+    print("-"*50)
+    if generated_text:
+        print(f"Generated: \"{generated_text}\"")
+        print(f"Complete text: \"{prompt} {generated_text}\"")
+    else:
+        print("No text was generated.")
+    print("="*50 + "\n")
+    
+    return generated_text
+
+
+if __name__ == "__main__":
+    cli()

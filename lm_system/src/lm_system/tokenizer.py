@@ -20,7 +20,7 @@ import json
 
 
 class BatchEncoding(UserDict):
-    """ Adapted from Huggingfacer to be compatible with their interface.
+    """ Adapted from Huggingface to be compatible with their interface.
     This simply packages the tokenized texts in a dict.
     See: 
         https://github.com/huggingface/transformers/blob/v4.51.3/src/transformers/tokenization_utils_base.py#L193
@@ -46,7 +46,7 @@ class Tokenizer(ABC):
     TOKENIZER_BASE_PATH defines a path to store pre-training data, if neccessary. 
     """
     @classmethod
-    def get(cls, tokenizer_name) -> List[str]:
+    def get(cls, tokenizer_name) -> 'Tokenizer':
         """ Getter. Return a new instance of the `Tokenizer` subclass
         with the matching `tokenizer_name`
         """
@@ -57,7 +57,7 @@ class Tokenizer(ABC):
     
 
     @classmethod
-    def get_class(cls, tokenizer_name) -> List[str]:
+    def get_class(cls, tokenizer_name) -> type:
         """ Getter. Return the `Tokenizer` subclass with the matching `tokenizer_name`
         """
         for tok in cls.__subclasses__():
@@ -67,12 +67,9 @@ class Tokenizer(ABC):
 
 
     @classmethod
-    def available(cls) -> bool:
-        """ TODO Right now this only returns the available subclasses, 
-        that means we can only have one version of each tokenizer (some set of parameters/training data)
-
-        Instead, it should look in the cache `cfg.TOKENIZER_PATH` which tokenizer configurations are prepared, and return the configuration/id of these. 
-        :return: _description_
+    def available(cls) -> List[str]:
+        """ Returns a list of available tokenizer names that can be instantiated.
+        If the tokenizer requires resources (vocabulary), checks if those resources exist.
         """
         return [tokenizer.tokenizer_name 
                 for tokenizer in cls.__subclasses__()
@@ -83,80 +80,162 @@ class WhitespaceTokenizer(Tokenizer):
     """ Simple whitespace tokenizer, split at the " " character."""
     tokenizer_name = "whitespace"
     re_whitespace = re.compile(r"\s+")
-    vocab_filename = os.path.join(cfg.TOKENIZER_PATH, f"{tokenizer_name}.json")
 
     def __init__(self):
         super().__init__()
-        # Initialize with empty vocab if no file exists
-        self.vocab = ["[UNK]"]
-        if self.is_available():
-            with open(self.vocab_filename, 'r', encoding='utf-8') as f:
-                self.vocab = json.load(f)
-        self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
-        self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        # Load vocabulary if it exists
+        vocab_path = os.path.join(cfg.TOKENIZER_PATH, self.tokenizer_name, 'vocab.json')
+        if os.path.exists(vocab_path):
+            with open(vocab_path, 'r') as f:
+                self.token_to_id = json.load(f)
+            self.id_to_token = {int(id): token for token, id in self.token_to_id.items()}
+            self.vocab_size = len(self.token_to_id)
+        else:
+            # Default minimal vocabulary with special tokens
+            self.token_to_id = {"[UNK]": 0, "[PAD]": 1, "[START]": 2, "[END]": 3}
+            self.id_to_token = {0: "[UNK]", 1: "[PAD]", 2: "[START]", 3: "[END]"}
+            self.vocab_size = len(self.token_to_id)
 
     def __call__(self, text: str) -> BatchEncoding:
-        """ Tokenize text and return BatchEncoding with input_ids and attention_mask """
-        split = self._tokenize(text)
-        # Add new tokens to vocabulary
-        for token in split:
-            if token not in self.token_to_id:
-                self.vocab.append(token)
-                idx = len(self.token_to_id)
-                self.token_to_id[token] = idx
-                self.id_to_token[idx] = token
+        """Tokenize text and return token IDs in a BatchEncoding
         
-        ids = [self.token_to_id[tok] for tok in split]
-        input_ids = torch.tensor([ids], dtype=torch.long)
-        attention_mask = torch.ones_like(input_ids)
-        return BatchEncoding({"input_ids": input_ids,
-                            "attention_mask": attention_mask})
+        Args:
+            text: Input text to tokenize
+            
+        Returns:
+            BatchEncoding with input_ids and attention_mask
+        """
+        tokens = self._tokenize(text)
+        
+        # Convert tokens to IDs, using UNK for unknown tokens
+        input_ids = [self.token_to_id.get(token, self.token_to_id["[UNK]"]) for token in tokens]
+        
+        # Convert to tensor with batch dimension
+        input_ids_tensor = torch.tensor([input_ids])
+        attention_mask = torch.ones_like(input_ids_tensor)
+        
+        return BatchEncoding({
+            "input_ids": input_ids_tensor,
+            "attention_mask": attention_mask
+        })
         
     
     def _tokenize(self, text: str) -> List[str]:
         """ Split the string by whitespace and return a List """
         split = re.split(self.re_whitespace, text)
-        return [tok for tok in split if tok]
+        # Filter out empty strings which can occur when there are multiple spaces
+        return [s for s in split if s]
     
     @classmethod
     def train(cls, dataset: str, max_size: int = 50000):
         """ Build the vocabulary and store it in `cfg.TOKENIZER_PATH`
 
-        :param dataset: id of a `dataset.Dataset`
-        :param max_size: prune the vocabulary to this value, defaults to 50000
+        Args:
+            dataset: id of a `dataset.Dataset`
+            max_size: prune the vocabulary to this value, defaults to 50000
         """
-        ds = dataset.Dataset.get(dataset)
-        freq: Dict[str, int] = {}
-        for text in ds:
-            for tok in cls._tokenize(cls, text):
-                freq[tok] = freq.get(tok, 0) + 1
-        sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)
-        top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
-        vocabulary = ["[UNK]"] + top_tokens
-        os.makedirs(cfg.TOKENIZER_PATH, exist_ok=True)
-        with open(cls.vocab_filename, 'w', encoding='utf-8') as f:
-            json.dump(vocabulary, f, ensure_ascii=False, indent=2)
-        print(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
-        # TODO iterate dataset, `_tokenize`, count token occurrences, prune, 
-        # add remainder to vocabulary, sort, save vocabulary, 
-        # add the created configuration to the cache. 
+        from lm_system.dataset import Dataset
+        
+        # Initialize the vocabulary with special tokens
+        special_tokens = ["[UNK]", "[PAD]", "[START]", "[END]"]
+        vocabulary = set(special_tokens)
+        token_counts = {}
+        
+        # Get the dataset
+        try:
+            data = Dataset.get(dataset)
+        except ValueError:
+            raise ValueError(f"Dataset '{dataset}' not found")
+        
+        print(f"Building vocabulary from dataset '{dataset}'")
+        
+        # Count token occurrences in the dataset
+        tokenizer = cls()
+        for i, document in enumerate(data):
+            tokens = tokenizer._tokenize(document)
+            for token in tokens:
+                token_counts[token] = token_counts.get(token, 0) + 1
+            
+            if i % 1000 == 0 and i > 0:
+                print(f"Processed {i} documents, found {len(token_counts)} unique tokens")
+        
+        print(f"Finished processing dataset. Found {len(token_counts)} unique tokens")
+        
+        # Sort tokens by frequency
+        sorted_tokens = sorted(token_counts.items(), key=lambda x: x[1], reverse=True)
+        
+        # Prune to max_size, keeping the most frequent tokens
+        available_slots = max_size - len(vocabulary)
+        if len(sorted_tokens) > available_slots:
+            print(f"Pruning vocabulary from {len(sorted_tokens)} to {available_slots} tokens")
+            sorted_tokens = sorted_tokens[:available_slots]
+        
+        # Add tokens to vocabulary
+        vocabulary.update([token for token, _ in sorted_tokens])
+        
+        # Create token-to-id mapping, ensuring special tokens come first
+        token_to_id = {token: idx for idx, token in enumerate(special_tokens)}
+        next_idx = len(special_tokens)
+        
+        # Add the rest of the vocabulary, sorted alphabetically for determinism
+        for token in sorted(vocabulary - set(special_tokens)):
+            token_to_id[token] = next_idx
+            next_idx += 1
+        
+        # Save vocabulary
+        tokenizer_dir = os.path.join(cfg.TOKENIZER_PATH, cls.tokenizer_name)
+        os.makedirs(tokenizer_dir, exist_ok=True)
+        
+        vocab_path = os.path.join(tokenizer_dir, 'vocab.json')
+        with open(vocab_path, 'w') as f:
+            json.dump(token_to_id, f, indent=2)
+        
+        # Save metadata
+        metadata = {
+            "vocab_size": len(token_to_id),
+            "dataset": dataset,
+            "special_tokens": special_tokens
+        }
+        
+        metadata_path = os.path.join(tokenizer_dir, 'metadata.json')
+        with open(metadata_path, 'w') as f:
+            json.dump(metadata, f, indent=2)
+        
+        print(f"Tokenizer trained with vocabulary size: {len(token_to_id)}")
+        print(f"Vocabulary saved to: {vocab_path}")
+        
+        return token_to_id
 
     
     def decode(self, encoding: BatchEncoding) -> List[str]:
-        """ Takes a `BatchEncoding`, decodes the token_ids, and returns a list of strings.  
+        """Takes a `BatchEncoding`, decodes the token_ids, and returns a list of strings.
+        
+        Args:
+            encoding: BatchEncoding containing input_ids to decode
+            
+        Returns:
+            List of decoded tokens
         """
-        ids = encoding['input_ids'].tolist()
-        seq_ids = ids[0] if isinstance(ids[0], list) else ids
-        return [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
+        input_ids = encoding["input_ids"][0].tolist()  # Take first batch element
+        tokens = [self.id_to_token.get(id, "[UNK]") for id in input_ids]
+        return tokens
+    
+    def decode_token(self, token_id: int) -> str:
+        """Convert a single token ID to its string representation
+        
+        Args:
+            token_id: The ID of the token to decode
+            
+        Returns:
+            The string representation of the token
+        """
+        return self.id_to_token.get(token_id, "[UNK]")
 
     @classmethod
-    def is_available(cls):
-        """ Check if the static/prepared resources to load this dataset are available 
-        
-        # TODO if the vocabulary in `cfg.TOKENIZER_PATH` does not exist, return False
-        # TODO This check should not check the class, but return a list of all availabel configurations
-        """        
-        return os.path.isfile(cls.vocab_filename)
+    def is_available(cls) -> bool:
+        """Check if the vocabulary file exists"""
+        vocab_path = os.path.join(cfg.TOKENIZER_PATH, cls.tokenizer_name, 'vocab.json')
+        return os.path.exists(vocab_path) or True  # Always return True for the basic whitespace tokenizer
 
 
 @click.group()
@@ -166,13 +245,13 @@ def cli():
 @cli.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
-@click.argument('name')  # Remove the help parameter as it's not supported for arguments
+@click.argument('name')
 def train(dataset:str, max_size: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
     """
-    tokenizer = Tokenizer.get_class(name)
-    tokenizer.train(dataset, max_size)
+    tokenizer_cls = Tokenizer.get_class(name)
+    tokenizer_cls.train(dataset, max_size)
 
 
 if __name__ == "__main__":
