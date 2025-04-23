@@ -33,10 +33,18 @@ Preprocessing libraries:
 
 ### TODOs
 
-- commit presentation slides to documentstion
 - Dataset: Gutenberg ready to use for training + implement text loading interface
 - Implement whitespace tokenizer
 - LM interface (train + forward)
 - Implement naive 2-gram lm
 - Decoder interface (what all decoders take and all LMs output) + tests. Keep in mind: combinations of decorder and multiple output options (Beam Search) 
 
+# Week 17
+
+### NOTES
+
+
+
+### TODOs
+
+- Dataset: Gutenberg ready to use for training + implement text loading interface
