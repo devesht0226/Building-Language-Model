@@ -140,7 +140,8 @@ def cli():
 @cli.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
-@click.argument('name', help="tokenizer_name, the identifier of the class to train")
+# @click.argument('name', help="tokenizer_name, the identifier of the class to train")
+@click.argument('name')
 def train(dataset:str, max_size: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 

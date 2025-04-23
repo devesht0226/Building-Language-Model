@@ -16,6 +16,10 @@ def test_batch_encoding():
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
+    # tokenizer = Tokenizer.get('whitespace')
+    # # print(tokenizer.tokenize("the quick brown fox"))
+    # assert tokenizer("the quick brown fox") == ["the", "quick", "brown", "fox"]
     tokenizer = Tokenizer.get('whitespace')
-    # print(tokenizer.tokenize("the quick brown fox"))
-    assert tokenizer("the quick brown fox") == ["the", "quick", "brown", "fox"]
+    tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
+    assert tokens == ["the", "quick", "brown", "fox"]
+

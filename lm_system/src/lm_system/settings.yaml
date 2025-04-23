@@ -1,2 +1,4 @@
-base_paht: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
-data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+# base_paht: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
+# data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+base_path: material
+data_path: material/datasets
