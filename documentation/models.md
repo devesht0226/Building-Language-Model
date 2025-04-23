@@ -15,4 +15,16 @@
 
 
 
-## Future Work
+## TODO until Summaery
+
+-[ ] ngram
+-[ ] train configurations:
+    - bigram (dev, hp, ...), trigram
+-[ ] FFNN
+-[ ] RNN/LSTM (small)
+-[ ] LSTM (bigger?)
+
+
+## TODO after Summaery
+
+-[ ] gpt2?
