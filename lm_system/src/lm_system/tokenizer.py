@@ -15,6 +15,8 @@ from typing import List, Optional, Dict, Any
 from abc import ABC
 import click
 import re
+import os
+import json
 
 
 class BatchEncoding(UserDict):
@@ -26,12 +28,12 @@ class BatchEncoding(UserDict):
 
     def __init__(self, 
                  data: Optional[Dict[str, Any]]):
-        if not ('input_id' in data and 
+        if not ('input_ids' in data and 
                 'attention_mask' in data and
-                isinstance(data['input_id'], torch.tensor) and
-                isinstance(data['attention_mask'], torch.tensor)):
+                isinstance(data['input_ids'], torch.Tensor) and
+                isinstance(data['attention_mask'], torch.Tensor)):
             raise ValueError('Malformed encoding. BatchEncoding data should contain' \
-            '`input_id` and `attention_mask` as torch.tensor')
+            '`input_ids` and `attention_mask` as torch.Tensor')
    
         super().__init__(data)
 
@@ -81,29 +83,40 @@ class WhitespaceTokenizer(Tokenizer):
     """ Simple whitespace tokenizer, split at the " " character."""
     tokenizer_name = "whitespace"
     re_whitespace = re.compile(r"\s+")
+    vocab_filename = os.path.join(cfg.TOKENIZER_PATH, f"{tokenizer_name}.json")
 
     def __init__(self):
         super().__init__()
-        # TODO look for the vocabulary in `cfg.TOKENIZER_PATH` and load it
+        # Initialize with empty vocab if no file exists
+        self.vocab = ["[UNK]"]
+        if self.is_available():
+            with open(self.vocab_filename, 'r', encoding='utf-8') as f:
+                self.vocab = json.load(f)
+        self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+        self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
 
     def __call__(self, text: str) -> BatchEncoding:
-        """ TODO 
-        This should return a list of token indices?
-
-        :param text: _description_
-        :return: _description_
-        """
+        """ Tokenize text and return BatchEncoding with input_ids and attention_mask """
         split = self._tokenize(text)
-        # TODO: translate text to token_ids
-        input_ids = torch.tensor([[]])
+        # Add new tokens to vocabulary
+        for token in split:
+            if token not in self.token_to_id:
+                self.vocab.append(token)
+                idx = len(self.token_to_id)
+                self.token_to_id[token] = idx
+                self.id_to_token[idx] = token
+        
+        ids = [self.token_to_id[tok] for tok in split]
+        input_ids = torch.tensor([ids], dtype=torch.long)
+        attention_mask = torch.ones_like(input_ids)
         return BatchEncoding({"input_ids": input_ids,
-                              "attention_mask": torch.ones_like(input_ids)})
+                            "attention_mask": attention_mask})
         
     
     def _tokenize(self, text: str) -> List[str]:
         """ Split the string by whitespace and return a List """
         split = re.split(self.re_whitespace, text)
-        return split
+        return [tok for tok in split if tok]
     
     @classmethod
     def train(cls, dataset: str, max_size: int = 50000):
@@ -112,7 +125,18 @@ class WhitespaceTokenizer(Tokenizer):
         :param dataset: id of a `dataset.Dataset`
         :param max_size: prune the vocabulary to this value, defaults to 50000
         """
-        vocabulary = {"[UNK]"}
+        ds = dataset.Dataset.get(dataset)
+        freq: Dict[str, int] = {}
+        for text in ds:
+            for tok in cls._tokenize(cls, text):
+                freq[tok] = freq.get(tok, 0) + 1
+        sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)
+        top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
+        vocabulary = ["[UNK]"] + top_tokens
+        os.makedirs(cfg.TOKENIZER_PATH, exist_ok=True)
+        with open(cls.vocab_filename, 'w', encoding='utf-8') as f:
+            json.dump(vocabulary, f, ensure_ascii=False, indent=2)
+        print(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
         # TODO iterate dataset, `_tokenize`, count token occurrences, prune, 
         # add remainder to vocabulary, sort, save vocabulary, 
         # add the created configuration to the cache. 
@@ -121,7 +145,9 @@ class WhitespaceTokenizer(Tokenizer):
     def decode(self, encoding: BatchEncoding) -> List[str]:
         """ Takes a `BatchEncoding`, decodes the token_ids, and returns a list of strings.  
         """
-        pass
+        ids = encoding['input_ids'].tolist()
+        seq_ids = ids[0] if isinstance(ids[0], list) else ids
+        return [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
 
     @classmethod
     def is_available(cls):
@@ -130,7 +156,7 @@ class WhitespaceTokenizer(Tokenizer):
         # TODO if the vocabulary in `cfg.TOKENIZER_PATH` does not exist, return False
         # TODO This check should not check the class, but return a list of all availabel configurations
         """        
-        return True
+        return os.path.isfile(cls.vocab_filename)
 
 
 @click.group()
@@ -140,7 +166,7 @@ def cli():
 @cli.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
-@click.argument('name', help="tokenizer_name, the identifier of the class to train")
+@click.argument('name')  # Remove the help parameter as it's not supported for arguments
 def train(dataset:str, max_size: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
