@@ -249,13 +249,13 @@ class Pipeline:
 
 if __name__ == "__main__":
     # Example usage
-    config = {
-        "model_path": "path/to/model.pt",
-        "tokenizer_path": "path/to/tokenizer.json",
-        "max_length": 100,
-        "stop_tokens": [50256],  # End token ID
-        "device": "cpu"
-    }
+    # config = {
+    #     "model_path": "path/to/model.pt",
+    #     "tokenizer_path": "path/to/tokenizer.json",
+    #     "max_length": 100,
+    #     "stop_tokens": [50256],  # End token ID
+    #     "device": "cpu"
+    # }
     
     # Create the pipeline
     pipeline = Pipeline(config)

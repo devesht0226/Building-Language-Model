@@ -22,4 +22,3 @@ def test_whitespace():
     tokenizer = Tokenizer.get('whitespace')
     tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
     assert tokens == ["the", "quick", "brown", "fox"]
-
