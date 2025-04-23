@@ -1,2 +1,2 @@
-base_paht: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
-data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
+data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
