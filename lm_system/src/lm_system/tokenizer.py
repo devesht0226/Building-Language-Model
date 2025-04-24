@@ -75,6 +75,14 @@ class Tokenizer(ABC):
                 for tokenizer in cls.__subclasses__()
                 if tokenizer.is_available()]
 
+    def token_to_id(self, token: str) -> int:
+        """Convert a token string to its ID."""
+        return self.token_to_id.get(token, self.token_to_id["[UNK]"])
+
+    def id_to_token(self, token_id: int) -> str:
+        """Convert a token ID to its string representation."""
+        return self.id_to_token.get(token_id, "[UNK]")
+
 
 class WhitespaceTokenizer(Tokenizer):
     """ Simple whitespace tokenizer, split at the " " character."""
