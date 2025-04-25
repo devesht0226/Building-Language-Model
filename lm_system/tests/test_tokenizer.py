@@ -1,6 +1,6 @@
 from lm_system.tokenizer import Tokenizer
 import pytest
-
+import torch
 
 def test_tokenizer_getter():
     """Test if tokenizers are created and exceptions are thrown"""
@@ -17,5 +17,21 @@ def test_batch_encoding():
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
     tokenizer = Tokenizer.get('whitespace')
-    # print(tokenizer.tokenize("the quick brown fox"))
-    assert tokenizer("the quick brown fox") == ["the", "quick", "brown", "fox"]
+    test_text = "the quick brown fox"
+    
+    # Test the internal _tokenize method which returns raw tokens
+    raw_tokens = tokenizer._tokenize(test_text)
+    assert raw_tokens == ["the", "quick", "brown", "fox"]
+    
+    # Test the __call__ method which returns BatchEncoding
+    encoding = tokenizer(test_text)
+    assert isinstance(encoding["input_ids"], torch.Tensor)
+    assert isinstance(encoding["attention_mask"], torch.Tensor)
+    
+    # Print debug information
+    print("Input IDs:", encoding["input_ids"].tolist())
+    
+    # Decode back to tokens
+    tokens = tokenizer.decode(encoding)
+    print("Decoded tokens:", tokens)
+    assert tokens == ["the", "quick", "brown", "fox"]
