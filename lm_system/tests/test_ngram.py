@@ -1,23 +1,11 @@
-"""Tests for the language model implementations in lm_system.models.model."""
+"""Tests for the NgramModel implementation."""
 
 import pytest
 import torch
 import os
 import numpy as np
 from pathlib import Path
-from lm_system.models.model import Model, NgramModel, LAPLACE_SMOOTHING, STUPID_BACKOFF, EPSILON
-
-
-def test_model_getter():
-    """Test if the Model.get() factory method works correctly"""
-    # We can't directly test Model.get("ngram") because it requires arguments
-    # Instead, test that available() returns the expected model types
-    available_models = Model.available()
-    assert "ngram" in available_models or len(available_models) == 0  # May be empty if no models trained
-    
-    # Test that invalid models raise an error
-    with pytest.raises(ValueError):
-        Model.get("not_a_model")
+from lm_system.models.ngram import NgramModel, LAPLACE_SMOOTHING, STUPID_BACKOFF, EPSILON
 
 
 def test_ngram_initialization():
@@ -224,4 +212,4 @@ def test_evaluate_method(monkeypatch):
     assert "perplexity" in metrics
     assert "avg_log_likelihood" in metrics
     assert "total_tokens" in metrics
-    assert metrics["total_tokens"] == 6  # 3 tokens per document (excluding START) * 2 documents
+    assert metrics["total_tokens"] == 6  # 3 tokens per document (excluding START) * 2 documents 
