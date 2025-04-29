@@ -1,18 +1,30 @@
 """Various model classes for language modeling.
 Each model should inherit from `Model` and declare a `model_name`
 
-Usage:
->>> from lm_system.models.model import Model
->>> model = Model.get(<model_name>)
+The module provides two main classes:
+1. Model - Abstract base class for all language models
+2. AutoModel - Factory class for loading models from configuration files
+
+Usage examples:
+# Getting a model by name (requires instantiation with appropriate parameters)
+>>> from lm_system.models import Model
+>>> model_class = Model.get_class(<model_name>)
+>>> model = model_class(**params)
+>>> logits = model(<input_ids>)
+
+# Loading a pre-trained model
+>>> from lm_system.models import AutoModel
+>>> model = AutoModel.from_pretrained(<model_path>)
 >>> logits = model(<input_ids>)
 """
 
 import os
+import json
 import pickle
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import torch
 import lm_system.settings as cfg
@@ -101,130 +113,63 @@ class Model(ABC):
             bool: True if the model is available, False otherwise
         """
         model_path = os.path.join(cfg.MODEL_PATH, cls.model_name)
-        model_file = os.path.join(model_path, 'bigram_model.pkl')
+        model_file = os.path.join(model_path, f'{cls.model_name}_model.pkl')
         return os.path.exists(model_file)
 
 
-class BigramModel(Model):
-    """A simple bigram language model that predicts the next word based on the current word."""
+class AutoModel:
+    """Factory class for creating and loading model instances based on configuration.
     
-    model_name = "bigram"
+    This class is responsible for loading pre-trained models based on a configuration file.
+    It provides a unified interface for loading models regardless of their specific type,
+    making it easier to switch between different model architectures.
     
-    def __init__(self):
-        """Initialize the bigram model."""
-        self.bigram_counts = defaultdict(lambda: defaultdict(int))
-        self.unigram_counts = defaultdict(int)
-        self.vocab = set()
+    The configuration file (config.json) should contain:
+    - model_type: The type of model (e.g., "ngram")
+    - Additional model-specific parameters needed for initialization
+    
+    Example config.json for an ngram model:
+    {
+        "model_type": "ngram",
+        "n": 2,
+        "tokenizer_type": "whitespace",
+        "smoothing_method": "laplace"
+    }
+    """
+
+    @classmethod
+    def from_pretrained(cls, model_path: str):
+        """Load a pre-trained model based on its configuration file.
         
-        # Try to load pretrained model
-        try:
-            self.load_model()
-        except Exception as e:
-            print(f"No pretrained model loaded: {str(e)}")
-    
-    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Forward pass of the model."""
-        batch_size, seq_length = input_ids.shape
-        device = input_ids.device
-
-        # Create output tensor for logits
-        logits = torch.zeros(batch_size, seq_length, len(self.vocab), device=device)
-
-        # For each item in the batch
-        for b in range(batch_size):
-            for i in range(seq_length):
-                current_token_id = input_ids[b, i].item()
-
-                # Calculate probabilities for all possible next tokens
-                for next_token_id in range(len(self.vocab)):
-                    prob = self.get_probability(current_token_id, next_token_id)
-                    logits[b, i, next_token_id] = np.log(prob + 1e-10)  # Add small epsilon to avoid log(0)
-
-        return logits
-    
-    def train_model(self, dataset_name: str, tokenizer: Tokenizer):
-        """Train the model on the provided dataset.
-
         Args:
-            dataset_name: The identifier of the dataset.
-            tokenizer: An instance of the Tokenizer class to use for tokenization.
+            model_path: Path to the directory containing the model files and config.json
+            
+        Returns:
+            A model instance of the appropriate type, loaded with pre-trained weights
+            
+        Raises:
+            FileNotFoundError: If config.json is not found
+            ValueError: If the model type specified in config.json is unknown
         """
-        dataset = Dataset.get(dataset_name)
+        config_path = os.path.join(model_path, "config.json")
+        if not os.path.exists(config_path):
+            raise FileNotFoundError(f"No config.json found at {config_path}")
 
-        # Process each document
-        for document in dataset:
-            tokens = tokenizer.tokenize_with_markers(document)
-            # Count bigrams
-            for i in range(len(tokens) - 1):
-                current_token_id = tokens[i]
-                next_token_id = tokens[i + 1]
-                self.bigram_counts[current_token_id][next_token_id] += 1
-                self.unigram_counts[current_token_id] += 1
+        with open(config_path, "r") as f:
+            config = json.load(f)
 
-        print(f"Training completed. Vocabulary size: {len(self.vocab)}")
-        self.save_model()
-    
-    def get_probability(self, token_id1, token_id2):
-        """Calculate bigram probability with Laplace smoothing."""
-        numerator = self.bigram_counts[token_id1][token_id2] + 1
-        denominator = self.unigram_counts[token_id1] + len(self.vocab)
-        return numerator / denominator
-    
-    def save_model(self, path: Optional[str] = None):
-        """Save the model to disk."""
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, self.model_name)
+        model_type = config.get("model_type")
 
-        Path(path).mkdir(parents=True, exist_ok=True)
-
-        model_data = {
-            'bigram_counts': dict(self.bigram_counts),
-            'unigram_counts': dict(self.unigram_counts),
-            'vocab': self.vocab
-        }
-
-        with open(os.path.join(path, 'bigram_model.pkl'), 'wb') as f:
-            pickle.dump(model_data, f)
-
-        print(f"Model saved to {path}")
-    
-    def load_model(self, path: Optional[str] = None):
-        """Load the model from disk."""
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, self.model_name)
-
-        model_file = os.path.join(path, 'bigram_model.pkl')
-
-        if not os.path.exists(model_file):
-            raise FileNotFoundError(f"No model found at {model_file}")
-
-        with open(model_file, 'rb') as f:
-            model_data = pickle.load(f)
-
-        self.bigram_counts = defaultdict(lambda: defaultdict(int))
-        self.bigram_counts.update(model_data['bigram_counts'])
-
-        self.unigram_counts = defaultdict(int)
-        self.unigram_counts.update(model_data['unigram_counts'])
-
-        self.vocab = model_data['vocab']
-
-        print(f"Model loaded from {path}")
-
-
-if __name__ == "__main__":
-    import click
-    
-    @click.group()
-    def cli():
-        pass
-    
-    @cli.command()
-    @click.option('--dataset', default='dev', help='Dataset to use for training')
-    @click.option('--tokenizer', default='whitespace', help='Tokenizer to use')
-    def train(dataset, tokenizer):
-        """Train the bigram model."""
-        model = BigramModel()
-        model.train_model(dataset_name=dataset, tokenizer=tokenizer)
-    
-    cli()
+        if model_type == "ngram":
+            # Import here to avoid circular import
+            from lm_system.models.ngram import NgramModel
+            
+            model = NgramModel(
+                n=config["n"],
+                tokenizer_type=config["tokenizer_type"],
+                smoothing_method=config["smoothing_method"]
+            )
+            model.load_model(model_path)
+            return model
+        else:
+            raise ValueError(f"Unknown model type '{model_type}' in config.json.")
