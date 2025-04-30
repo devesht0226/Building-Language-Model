@@ -105,6 +105,7 @@ class WhitespaceTokenizer(Tokenizer):
         # By default use the class-level regex
         self.re_whitespace = WhitespaceTokenizer.re_whitespace
         # Override default regex if a dataset-specific config exists
+        # tokenizer = Tokenizer.get("whitespace", dataset="mycorpus")
         if self.dataset:
             cfg_file = WhitespaceTokenizer.config_filename_tmpl.format(dataset=self.dataset)
             if os.path.isfile(cfg_file):
