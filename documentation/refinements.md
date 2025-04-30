@@ -10,7 +10,13 @@
 ## Libraries
 
 
-## Future Work
+## TODO
 
+-[ ] backoff
+-[ ] laplace smoothing
+
+## TODO 2
+
+-[ ] Instruction tuning
 - Reinforcement learning from human feedback
 - Alignment

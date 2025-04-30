@@ -34,17 +34,27 @@ Preprocessing libraries:
 ### TODOs
 
 - Dataset: Gutenberg ready to use for training + implement text loading interface
-- Implement whitespace tokenizer
+-[x] Implement whitespace tokenizer
 - LM interface (train + forward)
-- Implement naive 2-gram lm
-- Decoder interface (what all decoders take and all LMs output) + tests. Keep in mind: combinations of decorder and multiple output options (Beam Search) 
+-[x] Implement naive 2-gram lm
+-[x] Decoder interface (what all decoders take and all LMs output) + tests. Keep in mind: combinations of decorder and multiple output options (Beam Search) 
 
 # Week 17
 
 ### NOTES
 
+libraries to look at for rule tokenization:
+- nltk
+- textblob
 
 
 ### TODOs
 
 - Dataset: Gutenberg ready to use for training + implement text loading interface
+- define pipeline and common interface for decoder + lm output
+- decoder: combine scoring and sampling
+- train dev whitespace tokenizers with different voc sizes and load them
+- whitespace tokenizer training tests
+- rule-based tokenizer
+- Make ngram model configurable (same as tokenizer)
+- generalize bi to n gram with parameters

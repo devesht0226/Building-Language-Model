@@ -20,7 +20,7 @@
     -[ ] check and report which configurations are available
     -[ ] train some whitespace tokenizers with different parameters
 
--[ ] Improved Whitespace with RegEx
+-[ ] Improved Whitespace with RegEx (source?)
 
 -[ ] BytePair (subword based)
 -[ ] BytePair (byte/character based)

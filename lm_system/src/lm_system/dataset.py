@@ -42,6 +42,24 @@ class DevDataset(Dataset):
     def __init__(self):
         super().__init__()
         self.text = open(cfg.DATA_PATH / self.dataset_name / "lorem-ipsum.txt").read()
+        # Split text into sentences or paragraphs if needed
+        # For simplicity, we'll just use the entire text as a single document
+        self.documents = [self.text]
+        self.current_index = 0
+
+    def __iter__(self):
+        """Make the dataset iterable"""
+        self.current_index = 0
+        return self
+
+    def __next__(self):
+        """Return the next document"""
+        if self.current_index < len(self.documents):
+            document = self.documents[self.current_index]
+            self.current_index += 1
+            return document
+        else:
+            raise StopIteration
 
     @classmethod
     def is_available(cls):
