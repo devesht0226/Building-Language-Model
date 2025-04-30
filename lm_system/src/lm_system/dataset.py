@@ -48,6 +48,18 @@ class DevDataset(Dataset):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
 
+class HarryPotterDataset(Dataset):
+    
+    dataset_name = "harry-potter"
+
+    def __init__(self):
+        super().__init__()
+        self.text = open(cfg.DATA_PATH / self.dataset_name / "01-sorcers-stone.txt").read()
+
+    @classmethod
+    def is_available(cls):
+
+        return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
 
 if __name__ == "__main__":
