@@ -1,11 +1,8 @@
-<<<<<<< HEAD
 base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
 data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
 
 local_dataset_path: /Users/mac/Desktop/projectLM/project-lm-ss25/lm_system/src/lm_system/datasets/harry-potter
-=======
 # base_paht: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
 # data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
 base_path: material
 data_path: material/datasets
->>>>>>> 30037f664bf65ff2061a946046d986eee4e1f98a
