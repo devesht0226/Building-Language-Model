@@ -11,11 +11,16 @@ from lm_system.models.ngram import NgramModel, LAPLACE_SMOOTHING, STUPID_BACKOFF
 def test_ngram_initialization():
     """Test if NgramModel initializes with various configurations"""
     # Test with Laplace smoothing
+    # init, setup - create static model and stuff
     model1 = NgramModel(n=2, tokenizer_type="whitespace", smoothing_method=LAPLACE_SMOOTHING)
+    
+    # test stage
     assert model1.model_name == "ngram"
     assert model1.n == 2
     assert model1.smoothing_method == LAPLACE_SMOOTHING
     assert model1.smoothing_params["alpha"] == 1.0
+
+    # cleanup stage, delete files you created, free memory, etc. 
     
     # Test with Stupid Backoff
     model2 = NgramModel(n=3, tokenizer_type="whitespace", smoothing_method=STUPID_BACKOFF)

@@ -41,7 +41,11 @@ class GreedyDecoding(Sampling):
         }
 
 class TemperatureSampling(Sampling):
-    """Sample from the full distribution with temperature"""
+    """_summary_
+
+    :param Sampling: _description_
+    :return: _description_
+    """
     sampling_name = "sampling"
     
     def get_config_updates(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

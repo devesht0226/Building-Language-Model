@@ -7,6 +7,7 @@ def test_tokenizer_getter():
     with pytest.raises(ValueError):
         Tokenizer.get("not_a_tokenizer")
 
+    # TODO changed due to configuration, update test to reflect this. 
     for tokenizer_name in Tokenizer.available():
         Tokenizer.get(tokenizer_name)
 
@@ -35,3 +36,11 @@ def test_whitespace():
     tokens = tokenizer.decode(encoding)
     print("Decoded tokens:", tokens)
     assert tokens == ["the", "quick", "brown", "fox"]
+    tokenizer = Tokenizer.get('whitespace') # TODO fails probabaly, update to load via 'trained_tok_name"
+    tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
+    assert tokens == ["the", "quick", "brown", "fox"]
+
+# TODO make test for training whitespace tokenizer
+# data = "lorem impsum"
+# check if files are there
+# check if vocabulary is correct

@@ -10,6 +10,8 @@ from lm_system.preprocessor import Preprocessor
 from lm_system.decoding.sampling import Sampling
 import lm_system.settings as cfg
 
+PREPROCESSOR = Preprocessor.get("input_preprocessor")  # TODO implement
+
 
 class Pipeline:
     """A pipeline that assembles all components for language model inference"""
@@ -24,14 +26,11 @@ class Pipeline:
             preprocessor_name: Name of the preprocessor to use
             sampling_name: Name of the sampling method to use for decoding
         """
-        # Load the model
+        # Load the model, ask the model for its trained_tokenizer_name
         self.model = Model.get(model_name)
         
-        # Load the tokenizer
+        # Load the tokenizer via trained_tokenizer_name
         self.tokenizer = Tokenizer.get(tokenizer_name)
-        
-        # Load the preprocessor
-        self.preprocessor = Preprocessor.get(preprocessor_name)
         
         # Load the sampling method
         self.sampler = Sampling.get(sampling_name)
@@ -46,18 +45,6 @@ class Pipeline:
         
         print(f"Pipeline initialized with: {self.config}")
 
-    def set_sampler(self, sampling_name: str, **kwargs):
-        """Change the sampling method
-        
-        Args:
-            sampling_name: Name of the sampling method
-            **kwargs: Additional parameters for the sampling method
-        """
-        sampler_class = Sampling.get_class(sampling_name)
-        self.sampler = sampler_class(**kwargs)
-        self.config["sampling"] = sampling_name
-        print(f"Sampling method set to: {sampling_name}")
-
     def __call__(self, prompt: str, max_length: int = 50) -> str:
         """Run the pipeline on the prompt to generate text
         
@@ -69,7 +56,23 @@ class Pipeline:
             str: The generated text
         """
         # Preprocess the prompt
-        processed_text = self.preprocessor(prompt)
+        processed_text = PREPROCESSOR(prompt)
+
+        # TODO how I think this should look - short version
+        # tokenized_text = self.tokenizer(processed_text)  # tokenizer.batch_encoding
+        # output = self.model(tokenized_text, sampling_config) 
+        # generated_text = tokenizer.decode(output)
+        # return generated_text
+
+        # TODO how I think this should look - long version
+        # tokenized_text = self.tokenizer(processed_text)  # tokenizer.batch_encoding
+        # 
+        # until <EOS>:
+        #   distribution_of_next_tokens = self.model(tokenized_text) # tokenizer.batch_encoding
+        #   tokenized_text += Sampler(distribution_of_next_tokens, sampling_config)  # concatenate new token to input
+        #
+        # generated_text = tokenizer.decode(output)
+        # return generated_text
         
         # Tokenize the processed text
         encoding = self.tokenizer(processed_text)
@@ -117,6 +120,7 @@ class Pipeline:
         
         # Decode the generated tokens back to text
         # Create a BatchEncoding with the generated IDs
+        # User tokenizer.BatchEncoding
         full_encoding = {
             "input_ids": torch.tensor([generated_ids]),
             "attention_mask": torch.ones(1, len(generated_ids))
@@ -148,120 +152,7 @@ class Pipeline:
         
         # Return just the generated part
         return generated_str
-
-    def save_config(self, path: Optional[str] = None):
-        """Save the pipeline configuration
-        
-        Args:
-            path: Path to save the configuration, defaults to cfg.MODEL_PATH/pipeline.json
-        """
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, "pipeline.json")
-        
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        
-        with open(path, "w") as f:
-            json.dump(self.config, f, indent=2)
-        
-        print(f"Pipeline configuration saved to: {path}")
     
-    @classmethod
-    def from_config(cls, path: str):
-        """Load a pipeline from a configuration file
-        
-        Args:
-            path: Path to the configuration file
-            
-        Returns:
-            Pipeline: A new pipeline instance
-        """
-        with open(path, "r") as f:
-            config = json.load(f)
-        
-        return cls(
-            model_name=config["model"],
-            tokenizer_name=config["tokenizer"],
-            preprocessor_name=config["preprocessor"],
-            sampling_name=config["sampling"]
-        )
-
-
-@click.group()
-def cli():
-    """Command-line interface for the language model pipeline"""
-    pass
-
-
-@cli.command()
-@click.option("--model", type=str, required=True, help="Model name")
-@click.option("--tokenizer", type=str, default="whitespace", help="Tokenizer name")
-@click.option("--preprocessor", type=str, default="input", help="Preprocessor name")
-@click.option("--sampling", type=str, default="greedy", help="Sampling method")
-@click.option("--output", type=str, default=None, help="Path to save the configuration")
-def create(model: str, tokenizer: str, preprocessor: str, sampling: str, output: str):
-    """Create a new pipeline with the specified components"""
-    pipeline = Pipeline(
-        model_name=model,
-        tokenizer_name=tokenizer,
-        preprocessor_name=preprocessor,
-        sampling_name=sampling
-    )
-    
-    pipeline.save_config(output)
-    
-    print(f"Pipeline created successfully with model={model}, tokenizer={tokenizer}, "
-          f"preprocessor={preprocessor}, sampling={sampling}")
-
-
-@cli.command()
-@click.option("--config", type=str, default=None, help="Path to the pipeline configuration file")
-@click.option("--model", type=str, default=None, help="Model name")
-@click.option("--tokenizer", type=str, default=None, help="Tokenizer name")
-@click.option("--preprocessor", type=str, default=None, help="Preprocessor name")
-@click.option("--sampling", type=str, default=None, help="Sampling method")
-@click.option("--temperature", type=float, default=1.0, help="Temperature for sampling")
-@click.option("--max-length", type=int, default=50, help="Maximum generation length")
-@click.argument("prompt", required=True)
-def generate(config: str, model: str, tokenizer: str, preprocessor: str, 
-             sampling: str, temperature: float, max_length: int, prompt: str):
-    """Generate text using the language model pipeline"""
-    if config is not None:
-        # Load pipeline from config
-        pipeline = Pipeline.from_config(config)
-    else:
-        # Use provided components or defaults
-        model = model or "bigram"
-        tokenizer = tokenizer or "whitespace"
-        preprocessor = preprocessor or "input"
-        sampling = sampling or "greedy"
-        
-        pipeline = Pipeline(
-            model_name=model,
-            tokenizer_name=tokenizer,
-            preprocessor_name=preprocessor,
-            sampling_name=sampling
-        )
-    
-    # Set temperature if using a temperature-based sampler
-    if sampling in ["random", "top-k"]:
-        pipeline.set_sampler(sampling, temperature=temperature)
-    
-    # Generate text
-    generated_text = pipeline(prompt, max_length=max_length)
-    
-    # Display results
-    print("\n" + "="*50)
-    print(f"Prompt: \"{prompt}\"")
-    print("-"*50)
-    if generated_text:
-        print(f"Generated: \"{generated_text}\"")
-        print(f"Complete text: \"{prompt} {generated_text}\"")
-    else:
-        print("No text was generated.")
-    print("="*50 + "\n")
-    
-    return generated_text
-
 
 if __name__ == "__main__":
-    cli()
+    pass

@@ -60,6 +60,7 @@ class Model(ABC):
     @classmethod
     def available(cls):
         """Return a list of all available model names
+        # TODO remove
         """
         return [model.model_name 
                 for model in cls.__subclasses__()
@@ -76,9 +77,15 @@ class Model(ABC):
             logits: Tensor of shape (batch_size, sequence_length, vocab_size) containing token logits
         """
         pass
+
+    def _sampling(self, input_text, sampling_config):
+        # TODO load sampling stuff from lm_system.decoding
+        if sampling_config['sampling'] == 'greedy':
+            next_token_id = lm_system.decoding.greedy_sampler(input_text)
+        return next_token_id
     
     @abstractmethod
-    def train_model(self, dataset: str, tokenizer: Tokenizer):
+    def train(self, dataset: str, tokenizer: Tokenizer):
         """Train the model on the provided dataset.
 
         Args:
@@ -88,7 +95,7 @@ class Model(ABC):
         pass
     
     @abstractmethod
-    def save_model(self, path: Optional[str] = None):
+    def save(self, path: Optional[str] = None):
         """Save the model to the specified path or default location.
         
         Args:
@@ -97,7 +104,7 @@ class Model(ABC):
         pass
     
     @abstractmethod
-    def load_model(self, path: Optional[str] = None):
+    def load(self, path: Optional[str] = None):
         """Load the model from the specified path or default location.
         
         Args:
@@ -106,9 +113,13 @@ class Model(ABC):
         pass
     
     @classmethod
-    def is_available(cls) -> bool:
-        """Check if the model is available (trained weights exist)
+    def available(cls) -> bool:
+        """Return configurations of available models
         
+        # TODO configuration
+        # look in settings which configurations for models are available
+        return configuration, as with tokenizer
+        # Note: implementation differs probably between child classes
         Returns:
             bool: True if the model is available, False otherwise
         """
