@@ -61,7 +61,7 @@ class NgramModel(Model):
     """
     model_name = "ngram"
     
-    def __init__(self, n: int, tokenizer_type: str, smoothing_method: str):
+    def __init__(self, n: int = 2, tokenizer_type: str = "whitespace", smoothing_method: str = "laplace"):
         """Initialize the n-gram model with configurable parameters.
         # TODO configuration. pass the __init__(self, train_model_name: str)
         -> look in config dir for parameters
@@ -82,7 +82,7 @@ class NgramModel(Model):
             self.smoothing_params = {"lambda": DEFAULT_BACKOFF_LAMBDA}
         else:
             raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
-                             f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
+                                f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
         
         # Initialize data structures for counts
         # We'll store counts for all n-gram orders from 1 to n
@@ -96,7 +96,7 @@ class NgramModel(Model):
         
         # Try to load pretrained model
         try:
-            self.load_model()
+            self.load()
         except Exception as e:
             print(f"No pretrained model loaded: {str(e)}")
     
@@ -465,6 +465,73 @@ class NgramModel(Model):
         
         print(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
         return metrics
+    # Add these instance methods to the NgramModel class
+
+    def save(self, path: Optional[str] = None):
+        """Save the model to the specified path or default location."""
+        if path is None:
+            path = os.path.join(cfg.MODEL_PATH, self.model_name)
+
+        Path(path).mkdir(parents=True, exist_ok=True)
+        
+        # Convert defaultdicts to regular dicts for serialization
+        ngram_counts_dict = []
+        for counts in self.ngram_counts:
+            if isinstance(counts, defaultdict):
+                ngram_counts_dict.append(dict(counts))
+            else:
+                ngram_counts_dict.append(counts)
+        
+        model_data = {
+            'n': self.n,
+            'tokenizer_type': self.tokenizer_type,
+            'smoothing_method': self.smoothing_method,
+            'smoothing_params': self.smoothing_params,
+            'ngram_counts': ngram_counts_dict,
+            'vocab': list(self.vocab)
+        }
+
+        # Save model weights
+        with open(os.path.join(path, f'{self.model_name}_model.pkl'), 'wb') as f:
+            pickle.dump(model_data, f)
+
+        # Save config
+        config = {
+            "model_type": "ngram",
+            "n": self.n,
+            "tokenizer_type": self.tokenizer_type,
+            "smoothing_method": self.smoothing_method
+        }
+        with open(os.path.join(path, "config.json"), "w") as f:
+            json.dump(config, f, indent=2)
+
+        print(f"Model saved to {path}")
+
+    def train(self, dataset_name: str, tokenizer: Tokenizer):
+        """Train the model on the provided dataset."""
+        dataset = Dataset.get(dataset_name)
+        
+        # Process each document
+        for document in dataset:
+            tokens = tokenizer.tokenize_with_markers(document)
+            
+            # Update vocabulary
+            for token in tokens:
+                self.vocab.add(token)
+            
+            # Count n-grams of all orders from 1 to n
+            for i in range(len(tokens)):
+                # Update unigram count
+                self._update_ngram_count((tokens[i],))
+                
+                # Update higher-order n-gram counts
+                for order in range(2, self.n + 1):
+                    if i >= order - 1:
+                        ngram = tuple(tokens[i-(order-1):i+1])
+                        self._update_ngram_count(ngram)
+        
+        print(f"Training completed with {self.n}-gram model. Vocabulary size: {len(self.vocab)}")
+        self.save()
 
 
 @click.group()
