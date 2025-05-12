@@ -1,10 +1,11 @@
 # lm_system/src/lm_system/pipeline.py
 
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Union
 import torch
 import os
 import click
 import json
+import logging
 
 from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
@@ -15,279 +16,172 @@ import lm_system.settings as cfg
 # Initialize preprocessor - updated to use "input" instead of "input_preprocessor"
 PREPROCESSOR = Preprocessor.get("input")
 
+# Set up module-level logger
+logger = logging.getLogger(__name__)
+
 
 class Pipeline:
-    """A pipeline that assembles all components for language model inference"""
-
-    def __init__(self, model_name: str, tokenizer_name: str = "whitespace", 
-                 preprocessor_name: str = "input", 
-                 sampling_config: Dict[str, Any] = None):
-        """Instantiate the pipeline with all necessary components
-        
-        Args:
-            model_name: Name of the model to use
-            tokenizer_name: Name of the tokenizer to use
-            preprocessor_name: Name of the preprocessor to use
-            sampling_config: Configuration for the sampling method:
-                {
-                    "method": "greedy" | "temperature" | "top_k" | "top_p" | "beam_search",
-                    "temperature": float,  # For temperature, top_k, and top_p methods
-                    "k": int,              # For top_k method
-                    "p": float,            # For top_p method
-                    "beam_width": int      # For beam_search method
-                }
-        """
-        # Set default sampling config if none provided
-        if sampling_config is None:
-            sampling_config = {"method": "greedy"}
-        
-        # Load the model
-        self.model = Model.get(model_name)
-        
-        # Load the tokenizer
-        self.tokenizer = Tokenizer.get(tokenizer_name)
-        
-        # Load the preprocessor
-        self.preprocessor = Preprocessor.get(preprocessor_name)
-        
-        # Set up the sampler based on sampling_config
-        sampling_method = sampling_config.get("method", "greedy")
-        
-        if sampling_method == "temperature":
-            temperature = sampling_config.get("temperature", 1.0)
-            self.sampler = Sampling.get("temperature", temperature=temperature)
-        elif sampling_method == "top_k":
-            k = sampling_config.get("k", 50)
-            temperature = sampling_config.get("temperature", 1.0)
-            self.sampler = Sampling.get("top_k", k=k, temperature=temperature)
-        elif sampling_method == "top_p":
-            p = sampling_config.get("p", 0.9)
-            temperature = sampling_config.get("temperature", 1.0)
-            self.sampler = Sampling.get("top_p", p=p, temperature=temperature)
-        elif sampling_method == "beam_search":
-            beam_width = sampling_config.get("beam_width", 3)
-            max_length = sampling_config.get("max_length", 50)
-            self.sampler = Sampling.get("beam_search", beam_width=beam_width, max_length=max_length)
-        else:  # Default to greedy
-            self.sampler = Sampling.get("greedy")
-        
-        # Store configuration
-        self.config = {
-            "model": model_name,
-            "tokenizer": tokenizer_name,
-            "preprocessor": preprocessor_name,
-            "sampling": sampling_config
-        }
-        
-        print(f"Pipeline initialized with: {self.config}")
-
-    def __call__(self, prompt: str, max_length: int = 50) -> str:
-        """Run the pipeline on the prompt to generate text
-        
-        Args:
-            prompt: The input text prompt
-            max_length: Maximum number of tokens to generate
-            
-        Returns:
-            str: The generated text
-        """
-        # Preprocess the prompt using the instance preprocessor
-        processed_text = self.preprocessor(prompt)
-        
-        # Tokenize the processed text
-        encoding = self.tokenizer(processed_text)
-        input_ids = encoding["input_ids"]
-        
-        # Remember the length of the original prompt
-        original_length = input_ids.shape[1]
-        
-        # Special handling for beam search
-        if self.config["sampling"]["method"] == "beam_search":
-            return self._generate_with_beam_search(input_ids, max_length, original_length)
-        
-        # For other sampling methods, generate tokens one by one
-        return self._generate_with_sampling(input_ids, max_length, original_length)
+    """Base class for all NLP pipelines.
     
-    def _generate_with_sampling(self, input_ids, max_length, original_length):
-        """Generate text using standard sampling methods."""
-        # Start with the tokenized prompt
-        generated_ids = input_ids[0].tolist()
-        
-        # Track whether we're finished generating
-        is_done = False
-        
-        # Generate tokens one by one
-        for i in range(max_length):
-            # Convert the current sequence to a tensor
-            current_ids = torch.tensor([generated_ids])
-            
-            # Get model predictions
-            with torch.no_grad():
-                logits = self.model(current_ids)
-            
-            # Get the logits for the next token (last position)
-            next_token_logits = logits[0, -1, :]
-            
-            # Sample the next token using the chosen sampling method
-            next_token_id = self.sampler(next_token_logits)
-            
-            # Append the new token to the sequence
-            generated_ids.append(next_token_id)
-            
-            # Check if we've generated an end token or special sequence
-            if next_token_id == self.tokenizer.token_to_id.get("[END]", -1):
-                is_done = True
-                break
-            
-            # For safety, also stop if we've generated too many special tokens in a row
-            if i >= 5:
-                last_5_ids = generated_ids[-5:]
-                last_5_tokens = [self.tokenizer.id_to_token.get(id, "[UNK]") for id in last_5_ids]
-                special_count = sum(1 for t in last_5_tokens if t in ["[UNK]", "[PAD]", "[START]", "[END]"])
-                if special_count >= 4:
-                    break
-        
-        # Decode the generated tokens back to text
-        full_encoding = {
-            "input_ids": torch.tensor([generated_ids]),
-            "attention_mask": torch.ones(1, len(generated_ids))
-        }
-        tokens = self.tokenizer.decode(full_encoding)
-        
-        # Special tokens to filter out
-        special_tokens = ["[UNK]", "[PAD]", "[START]", "[END]"]
-        
-        # Split into prompt tokens and generated tokens
-        prompt_tokens = tokens[:original_length]
-        generated_tokens = tokens[original_length:]
-        
-        # Filter out special tokens from the generated part
-        output_tokens = [t for t in generated_tokens if t not in special_tokens]
-        
-        # If no tokens were generated or all were special tokens, try to return at least something
-        if not output_tokens:
-            # Try to get at least the first non-special token if one exists
-            all_non_special = [t for t in generated_tokens if t not in special_tokens]
-            if all_non_special:
-                return " ".join(all_non_special)
-            
-            # If we have nothing, as a last resort return a default message
-            return "<no text generated>"
-        
-        # Build the output string from the filtered tokens
-        generated_str = " ".join(output_tokens)
-        
-        # Return just the generated part
-        return generated_str
+    This class defines the common interface for all pipeline implementations.
+    Subclasses should implement the __call__ method to provide specific functionality.
+    """
     
-    def _generate_with_beam_search(self, input_ids, max_length, original_length):
-        """Generate text using beam search.
+    def __init__(self, model: Model):
+        """Initialize the pipeline with a model.
         
-        This is a simplified implementation that adapts the BeamSearch class
-        to work with our pipeline.
+        :param model: A language model instance
+        :type model: Model
         """
-        initial_ids = input_ids[0].tolist()
+        self.model = model
+    
+    def __call__(self, *args, **kwargs):
+        """Execute the pipeline.
         
-        # Initialize beam search
-        if hasattr(self.sampler, 'initialize'):
-            self.sampler.initialize(initial_ids, self.model, self.tokenizer)
+        This method should be implemented by subclasses.
         
-        # Get the beam width from the config
-        beam_width = self.config["sampling"].get("beam_width", 3)
+        :raises NotImplementedError: If the subclass does not implement this method
+        """
+        raise NotImplementedError("Subclasses must implement __call__")
+
+
+class TextGenerationPipeline(Pipeline):
+    """Pipeline for text generation tasks.
+    
+    This pipeline takes a text prompt and generates additional text using the model.
+    It handles tokenization and text generation in a single call.
+    """
+    
+    def __call__(self, text: str, max_length: int = 20, temperature: float = 1.0, **kwargs) -> str:
+        """Generate text based on the provided prompt.
         
-        # Keep track of all beams: (sequence, score)
-        beams = [(initial_ids, 0.0)]
-        finished_beams = []
+        :param text: The text prompt to continue from
+        :type text: str
+        :param max_length: Maximum number of new tokens to generate
+        :type max_length: int
+        :param temperature: Controls randomness (1.0 = normal, <1.0 = more deterministic)
+        :type temperature: float
+        :return: The generated text including the original prompt
+        :rtype: str
+        """
+        # Check if model has built-in generation
+        if hasattr(self.model, 'generate'):
+            return self.model.generate(text, max_length=max_length, temperature=temperature, **kwargs)
         
-        # Generate for max_length steps
+        # Fallback implementation for models without built-in generation
+        logger.info(f"Using fallback text generation with {max_length} tokens")
+        
+        # Ensure model has tokenizer
+        if not hasattr(self.model, 'tokenize') or not hasattr(self.model, 'decode'):
+            raise ValueError("Model must have tokenize and decode methods for text generation")
+        
+        # Tokenize the prompt
+        tokens = self.model.tokenize(text)
+        
+        # Generate new tokens
         for _ in range(max_length):
-            # Keep track of all candidates for the next step
-            all_candidates = []
+            # Prepare input for model
+            input_tensor = self.model(tokens)
             
-            # Expand each beam
-            for sequence, score in beams:
-                # Convert sequence to tensor
-                input_tensor = torch.tensor([sequence])
-                
-                # Get model predictions
-                with torch.no_grad():
-                    logits = self.model(input_tensor)
-                
-                # Get the logits for the next token (last position)
-                next_token_logits = logits[0, -1, :]
-                
-                # Convert to log probabilities
-                log_probs = torch.log_softmax(next_token_logits, dim=-1)
-                
-                # Get top-k token probabilities and indices
-                topk_log_probs, topk_indices = torch.topk(log_probs, beam_width)
-                
-                # Add candidates
-                for token_idx, token_log_prob in zip(topk_indices.tolist(), topk_log_probs.tolist()):
-                    new_sequence = sequence + [token_idx]
-                    new_score = score + token_log_prob
-                    all_candidates.append((new_sequence, new_score))
+            # Get probabilities for next token
+            next_token_logits = input_tensor[0, -1]
             
-            # Sort all candidates by score
-            all_candidates.sort(key=lambda x: x[1], reverse=True)
+            # Apply temperature if needed
+            if temperature != 1.0:
+                next_token_logits = next_token_logits / temperature
+                probs = torch.softmax(next_token_logits, dim=0)
+                next_token_id = torch.multinomial(probs, 1).item()
+            else:
+                next_token_id = torch.argmax(next_token_logits).item()
             
-            # Keep only top beam_width candidates
-            new_beams = []
-            for candidate_seq, candidate_score in all_candidates[:beam_width]:
-                # Check if sequence is finished
-                if candidate_seq[-1] == self.tokenizer.token_to_id.get("[END]", -1):
-                    finished_beams.append((candidate_seq, candidate_score))
-                else:
-                    new_beams.append((candidate_seq, candidate_score))
+            # Add to generated sequence
+            tokens.append(next_token_id)
             
-            # Update beams
-            beams = new_beams
+            # Check for EOS token or other stopping criteria if needed
+            # (implementation would be model-specific)
+        
+        # Decode the full sequence
+        return self.model.decode(tokens)
+
+
+class TextCompletionPipeline(Pipeline):
+    """Pipeline for text completion tasks.
+    
+    This pipeline predicts the next word or token given a context.
+    """
+    
+    def __call__(self, text: str, num_completions: int = 1, **kwargs) -> Union[str, List[str]]:
+        """Predict the next word or token after the provided text.
+        
+        :param text: The text context to complete
+        :type text: str
+        :param num_completions: Number of different completions to return
+        :type num_completions: int
+        :return: The predicted completion(s)
+        :rtype: Union[str, List[str]]
+        """
+        if hasattr(self.model, 'predict_next_word'):
+            if num_completions == 1:
+                return self.model.predict_next_word(text)
+            else:
+                # If model doesn't support multiple completions directly,
+                # we would need to implement this based on token probabilities
+                raise NotImplementedError("Multiple completions not yet supported")
+        else:
+            raise ValueError("Model must have predict_next_word method for completion tasks")
+
+
+class PerplexityPipeline(Pipeline):
+    """Pipeline for calculating perplexity of text.
+    
+    This pipeline evaluates how well the model predicts a given text.
+    """
+    
+    def __call__(self, text: str, **kwargs) -> Dict[str, float]:
+        """Calculate perplexity and related metrics for the provided text.
+        
+        :param text: The text to evaluate
+        :type text: str
+        :return: Dictionary of metrics including perplexity
+        :rtype: Dict[str, float]
+        """
+        import torch
+        import numpy as np
+        
+        # Tokenize the text
+        if not hasattr(self.model, 'tokenize'):
+            raise ValueError("Model must have tokenize method for perplexity calculation")
             
-            # If all beams are finished or we hit max length, we're done
-            if not beams:
-                break
+        tokens = self.model.tokenize(text)
+        if len(tokens) < 2:
+            logger.warning("Text is too short for meaningful perplexity calculation")
+            return {"perplexity": float('nan'), "log_likelihood": 0.0, "num_tokens": len(tokens)}
         
-        # Add any unfinished beams to finished beams
-        for beam, score in beams:
-            finished_beams.append((beam, score))
+        # Get model predictions
+        input_ids = tokens[:-1]  # All but last token
+        target_ids = tokens[1:]  # All but first token
         
-        # If we have no finished beams, return an empty string
-        if not finished_beams:
-            return "<no text generated>"
+        # Get log probabilities from model
+        input_tensor = torch.tensor([input_ids])
+        logits = self.model(input_tensor)
         
-        # Sort finished beams by score (normalized by length)
-        sorted_beams = sorted(finished_beams, 
-                             key=lambda x: x[1] / max(len(x[0]) - original_length, 1), 
-                             reverse=True)
+        # Calculate log likelihood
+        log_likelihood = 0.0
+        for i, target_id in enumerate(target_ids):
+            token_logits = logits[0, i]
+            token_log_prob = token_logits[target_id].item()  # Log probability of the actual next token
+            log_likelihood += token_log_prob
         
-        # Get the best beam
-        best_sequence = sorted_beams[0][0]
+        # Calculate perplexity
+        avg_log_likelihood = log_likelihood / len(target_ids)
+        perplexity = np.exp(-avg_log_likelihood)
         
-        # Decode the generated tokens back to text
-        full_encoding = {
-            "input_ids": torch.tensor([best_sequence]),
-            "attention_mask": torch.ones(1, len(best_sequence))
+        return {
+            "perplexity": perplexity,
+            "log_likelihood": log_likelihood,
+            "avg_log_likelihood": avg_log_likelihood,
+            "num_tokens": len(target_ids)
         }
-        tokens = self.tokenizer.decode(full_encoding)
-        
-        # Special tokens to filter out
-        special_tokens = ["[UNK]", "[PAD]", "[START]", "[END]"]
-        
-        # Split into prompt tokens and generated tokens
-        prompt_tokens = tokens[:original_length]
-        generated_tokens = tokens[original_length:]
-        
-        # Filter out special tokens from the generated part
-        output_tokens = [t for t in generated_tokens if t not in special_tokens]
-        
-        # Build the output string from the filtered tokens
-        generated_str = " ".join(output_tokens)
-        
-        # Reset beam search for future use
-        if hasattr(self.sampler, 'reset'):
-            self.sampler.reset()
-        
-        return generated_str
 
 
 if __name__ == "__main__":
