@@ -9,6 +9,10 @@ Usage:
 import lm_system.settings as cfg
 from abc import ABC
 import re
+from pathlib import Path
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class Dataset(ABC):
@@ -72,12 +76,38 @@ class HarryPotterDataset(Dataset):
 
     def __init__(self):
         super().__init__()
-        self.text = open(cfg.DATA_PATH / self.dataset_name / "01-sorcers-stone.txt").read()
+        # Path to the file in the project structure
+        file_path = Path(__file__).parent / "datasets" / self.dataset_name / "01-sorcers-stone.txt"
+        try:
+            self.text = open(file_path, encoding='utf-8').read()
+            self.documents = [self.text]
+            self.current_index = 0
+            logger.info(f"Successfully loaded Harry Potter dataset from {file_path}")
+        except Exception as e:
+            logger.error(f"Failed to load Harry Potter dataset: {str(e)}")
+            self.text = ""
+            self.documents = []
+            self.current_index = 0
+
+    def __iter__(self):
+        """Make the dataset iterable"""
+        self.current_index = 0
+        return self
+
+    def __next__(self):
+        """Return the next document"""
+        if self.current_index < len(self.documents):
+            document = self.documents[self.current_index]
+            self.current_index += 1
+            return document
+        else:
+            raise StopIteration
 
     @classmethod
     def is_available(cls):
-
-        return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
+        # Check if the file exists in the correct location
+        file_path = Path(__file__).parent / "datasets" / cls.dataset_name / "01-sorcers-stone.txt"
+        return file_path.exists()
     
 
 if __name__ == "__main__":
