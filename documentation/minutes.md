@@ -82,8 +82,7 @@ libraries to look at for rule tokenization:
 -[x] tokenizer configuration and loading
 -[x] whitespace tokenizer training tests
 -[] rule-based tokenizer
--[] pipeline: move stuff to classes that are responsible (see TODO)
--[] decoding: implement, look at TODOs
+-[x] decoding: implement, look at TODOs
 -[] Make ngram model configurable (same as tokenizer)
 
 # Week 19
@@ -103,3 +102,6 @@ libraries to look at for rule tokenization:
 - Dataset: Gutenberg ready to use for training + implement text loading interface (see week 16)
 - rule-based tokenizer (see week 18)
 - BytePair: Read Paper/Slides, determine parameters (needed/optional)
+- fix pipeline: move stuff to classes that are responsible (see TODO, talk to each other!)
+- Make ngram model configurable (same as tokenizer)
+- Contrastive Search decoding
