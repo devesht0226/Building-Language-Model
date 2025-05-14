@@ -9,15 +9,61 @@ Usage:
 >>> tokenized_string = tokenizer(<string>)
 """
 import lm_system.settings as cfg
+from pathlib import Path
 import torch
+import logging
 from collections import UserDict
 from typing import List, Optional, Dict, Any
 from abc import ABC
 import click
 import re
 import os
+import yaml
 import json
 
+# Logging Setup
+# Ensure the vocab directory exists before we create the log file
+# Path(cfg.TOKENIZER_PATH).mkdir(parents=True, exist_ok=True)
+vocab_dir = Path(cfg.TOKENIZER_PATH)
+vocab_dir.mkdir(parents=True, exist_ok=True)
+LOG_FILE = Path(cfg.TOKENIZER_PATH) / "tokenizer.log"
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(LOG_FILE, mode="a", encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger(__name__)
+
+
+class SettingX:
+    """Helper for tokenizer file paths and directories."""
+    # base tokenizer cache dir, from your settings.yaml
+    vocab_dir: Path = Path(cfg.TOKENIZER_PATH)
+    config_dir: Path = vocab_dir / "config"
+
+    @classmethod
+    def ensure_dirs(cls):
+        # Making sure vocab and config directories exist.
+        #os.makedirs(cls.vocab_dir, exist_ok=True)
+        #os.makedirs(cls.config_dir, exist_ok=True)
+        cls.vocab_dir.mkdir(parents=True, exist_ok=True)
+        cls.config_dir.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def vocab_path(cls, tokenizer_name: str) -> Path:
+        # Path - tokenizer's vocabulary JSON.
+        cls.ensure_dirs()
+        return cls.vocab_dir / f"{tokenizer_name}.json"
+
+    @classmethod
+    def config_path(cls, trained_tok_name: str) -> Path:
+        # Path - trained tokenizer's whitespace config (YAML).
+        cls.ensure_dirs()
+        return cls.config_dir / f"{trained_tok_name}.yaml"
+    
 
 class BatchEncoding(UserDict):
     """ Adapted from Huggingfacer to be compatible with their interface.
@@ -94,9 +140,11 @@ class WhitespaceTokenizer(Tokenizer):
     def __init__(self, dataset: Optional[str] = None):
         super().__init__()
         # TODO pass the `trained_tok_name` -> look up in config -> config tells you what files to load
-        
-        # Save which dataset-specific config to look for
         self.dataset = dataset
+        # instead of `dataset`, expect the unique run name: e.g. "whitespace-mycorpus-50000"
+        self.trained_tok_name = dataset or self.tokenizer_name
+
+        self.vocab_filename = SettingX.vocab_path(self.trained_tok_name)
 
         # Initialize with default tokens or load existing vocab
         self.vocab = ["[UNK]"]
@@ -109,21 +157,25 @@ class WhitespaceTokenizer(Tokenizer):
         # By default use the class-level regex
         self.re_whitespace = WhitespaceTokenizer.re_whitespace
         # Override default regex if a dataset-specific config exists
+        cfg_file = SettingX.config_path(self.trained_tok_name)
         # tokenizer = Tokenizer.get("whitespace", dataset="mycorpus")
         if self.dataset:
             cfg_file = WhitespaceTokenizer.config_filename_tmpl.format(dataset=self.dataset)
             if os.path.isfile(cfg_file):
                 with open(cfg_file, 'r', encoding='utf-8') as cf:
-                    cfg_data = json.load(cf)
+                    cfg_data = yaml.safe_load(cf)
                 pattern_str = cfg_data.get('pattern', self.re_whitespace.pattern)
                 self.re_whitespace = re.compile(pattern_str)
 
     def __call__(self, text: str) -> BatchEncoding:
         """ Tokenize text and return BatchEncoding with input_ids and attention_mask """
         # Support passing a filepath: load its contents first
-        if os.path.isfile(text):
-            with open(text, 'r', encoding='utf-8') as f:
-                text = f.read()
+        #if os.path.isfile(text):
+        #    with open(text, 'r', encoding='utf-8') as f:
+        #        text = f.read()
+        text_path = Path(text)
+        if text_path.is_file():
+            text = text_path.read_text(encoding="utf-8")
 
         split = self._tokenize(text)
         # Add new tokens to vocabulary on-the-fly
@@ -153,11 +205,9 @@ class WhitespaceTokenizer(Tokenizer):
         :param max_size: prune the vocabulary to this value, defaults to 50000
         """
         # pre checks
-        try:
-            # call is_available() - data not there
-            ds = dataset.Dataset.get(dataset)
-        except:  # avoid catch-all excepts
+        if not dataset.Dataset.is_available(dataset):
             raise ValueError(f"Dataset {dataset} not found. Please check the available datasets.")
+        ds = dataset.Dataset.get(dataset)
         
         # define variables for the tokenizer we train
         trained_tok_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -174,24 +224,30 @@ class WhitespaceTokenizer(Tokenizer):
         top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
         vocabulary = ["[UNK]"] + top_tokens
 
-        # Remove - settingx class should do this
-        os.makedirs(cfg.TOKENIZER_PATH, exist_ok=True)
+        # ensure directories
+        SettingX.ensure_dirs()
+        # vocab_file = SettingX.vocab_path(trained_tok_name)
+        #with open(cls.vocab_filename, 'w', encoding='utf-8') as f:
+        #    json.dump(vocabulary, f, ensure_ascii=False)
+        vocab_file = SettingX.vocab_path(trained_tok_name)
+        vocab_file.write_text(json.dumps(vocabulary, ensure_ascii=False), encoding="utf-8")
 
-        with open(cls.vocab_filename, 'w', encoding='utf-8') as f:
-            json.dump(vocabulary, f, ensure_ascii=False, indent=2)
-
-        print(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
+        #print(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
+        logger.info(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
 
         # Save dataset-specific whitespace config
         pattern_to_save = whitespace_pattern if whitespace_pattern is not None else cls.re_whitespace.pattern
-        cfg_file = cls.config_filename_tmpl.format(trained_tok_name=trained_tok_name)
+        # YAML under the same run name
+        cfg_file = SettingX.config_path(trained_tok_name)
 
         # TODO save yaml
         # tok_name, cls.tokenizer_name, max_size, dataset_name
-        with open(cfg_file, 'w', encoding='utf-8') as cf:
-            json.dump({"pattern": pattern_to_save}, cf, ensure_ascii=False, indent=2)
+        #with open(cfg_file, 'w', encoding='utf-8') as cf:
+        #    yaml.safe_dump({"pattern": pattern_to_save}, cf,  default_flow_style=False, sort_keys=False,)
+        cfg_file.write_text(yaml.safe_dump({"pattern": pattern}, default_flow_style=False, sort_keys=False), encoding="utf-8")
 
-        print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
+        # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
+        logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
     
     def decode(self, encoding: BatchEncoding) -> List[str]:
         """ Takes a `BatchEncoding`, decodes the token_ids, and returns a list of strings.  
@@ -229,6 +285,7 @@ def train(dataset: str, max_size: int, pattern: Optional[str], name: str):
 
 
 if __name__ == "__main__":
-    print('Available Tokenizers: ')
-    print(Tokenizer.available())
+    # print('Available Tokenizers: ')    
+    # print(Tokenizer.available())
+    logger.info(f"Available Tokenizers: {Tokenizer.available()}")
     cli()
