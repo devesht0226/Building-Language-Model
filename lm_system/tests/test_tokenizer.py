@@ -17,7 +17,7 @@ def test_batch_encoding():
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
-    tokenizer = Tokenizer.get('whitespace')
+    tokenizer = Tokenizer.get('whitespace-dev-100')
     test_text = "the quick brown fox"
     
     # Test the internal _tokenize method which returns raw tokens
@@ -44,3 +44,8 @@ def test_whitespace():
 # data = "lorem impsum"
 # check if files are there
 # check if vocabulary is correct
+
+# TODO
+# Test creating a dummy tokenizer whitespace-dev-100 (all files there, all files correct)
+# Test what when files are already there/not there/ parent directories don't exist
+# Test loading the config: Tokenizer.available() returns `whitespace-dev-100` if and only if the files (config, vocab) are there

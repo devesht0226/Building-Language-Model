@@ -4,14 +4,24 @@ Each tokenizer should inherit from `Tokenizer` and declare a `tokenizer_name`
 The interface should be similar to huggingface.
 
 Usage:
+Check which pretrained tokenizers are available:
+>>> trained_tok_names: List = Tokenizer.available() 
+
+When loading a pretrained tokenizer:
 >>> from lm_system.tokenizer import Tokenizer
->>> tokenizer = Tokenizer.get(<tokenizer_name>)
+>>> tokenizer = Tokenizer.get(<trained_tok_name>)
 >>> tokenized_string = tokenizer(<string>)
+
+To train:
+>>> WhitespaceTokenizer.train("dev", 50000)
+# train, save vocabulary to config_dir, and save configuration to config_dir
+
 """
 import lm_system.settings as cfg
 from pathlib import Path
 import torch
 import logging
+from lm_system.dataset import Dataset
 from collections import UserDict
 from typing import List, Optional, Dict, Any
 from abc import ABC
@@ -50,13 +60,13 @@ class SettingX:
         #os.makedirs(cls.vocab_dir, exist_ok=True)
         #os.makedirs(cls.config_dir, exist_ok=True)
         cls.vocab_dir.mkdir(parents=True, exist_ok=True)
-        cls.config_dir.mkdir(parents=True, exist_ok=True)
+        cls.config_dir.mkdir(parents=True, exist_ok=True) # move baseclass?
 
     @classmethod
     def vocab_path(cls, tokenizer_name: str) -> Path:
         # Path - tokenizer's vocabulary JSON.
         cls.ensure_dirs()
-        return cls.vocab_dir / f"{tokenizer_name}.json"
+        return cls.vocab_dir / tokenizer_name / f"vocabulary.json"
 
     @classmethod
     def config_path(cls, trained_tok_name: str) -> Path:
@@ -122,6 +132,8 @@ class Tokenizer(ABC):
         Instead, it should look in the cache `cfg.TOKENIZER_PATH` which tokenizer configurations are prepared, and return the configuration/id of these. 
         :return: _description_
         # TODO load files form config directory and return configurations
+        # Check config directory, load config files, get `trained_tok_name` for each, and check check if they can be loaded
+
         """
         return [tokenizer.tokenizer_name 
                 for tokenizer in cls.__subclasses__()
@@ -132,19 +144,16 @@ class WhitespaceTokenizer(Tokenizer):
     """ Simple whitespace tokenizer, split at the " " character."""
     tokenizer_name = "whitespace"
     re_whitespace = re.compile(r"\s+")
-    # cant define as class variable because it changes based on parameters
-    vocab_filename = cfg.TOKENIZER_PATH / f"{tokenizer_name}.json"
     # template for per-dataset whitespace configs
-    config_filename_tmpl = cfg.TOKENIZER_PATH / 'config' / f"{{trained_tok_name}}.yaml"
+    # config_filename_tmpl = cfg.TOKENIZER_PATH / 'config' / f"{{trained_tok_name}}.yaml"
 
-    def __init__(self, dataset: Optional[str] = None):
+    def __init__(self, trained_tok_name: str):
         super().__init__()
         # TODO pass the `trained_tok_name` -> look up in config -> config tells you what files to load
-        self.dataset = dataset
         # instead of `dataset`, expect the unique run name: e.g. "whitespace-mycorpus-50000"
-        self.trained_tok_name = dataset or self.tokenizer_name
+        self.trained_tok_name = trained_tok_name
 
-        self.vocab_filename = SettingX.vocab_path(self.trained_tok_name)
+        self.vocab_filename = cfg.TOKENIZER_PATH / self.trained_tok_name / f"vocabulary.json"
 
         # Initialize with default tokens or load existing vocab
         self.vocab = ["[UNK]"]
@@ -204,10 +213,7 @@ class WhitespaceTokenizer(Tokenizer):
         :param dataset: id of a `dataset.Dataset`
         :param max_size: prune the vocabulary to this value, defaults to 50000
         """
-        # pre checks
-        if not dataset.Dataset.is_available(dataset):
-            raise ValueError(f"Dataset {dataset} not found. Please check the available datasets.")
-        ds = dataset.Dataset.get(dataset)
+        ds = Dataset.get(dataset)
         
         # define variables for the tokenizer we train
         trained_tok_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -225,26 +231,26 @@ class WhitespaceTokenizer(Tokenizer):
         vocabulary = ["[UNK]"] + top_tokens
 
         # ensure directories
-        SettingX.ensure_dirs()
-        # vocab_file = SettingX.vocab_path(trained_tok_name)
-        #with open(cls.vocab_filename, 'w', encoding='utf-8') as f:
-        #    json.dump(vocabulary, f, ensure_ascii=False)
-        vocab_file = SettingX.vocab_path(trained_tok_name)
+        # TODO: maybe ok to move this to baseclass : 
+        #  super.ensure_dirs(trained_tok_name)
+        vocab_file = cfg.TOKENIZER_PATH / trained_tok_name / f"vocabulary.json"
+        (cfg.TOKENIZER_PATH / trained_tok_name).mkdir()
+        
         vocab_file.write_text(json.dumps(vocabulary, ensure_ascii=False), encoding="utf-8")
 
-        #print(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
         logger.info(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
 
-        # Save dataset-specific whitespace config
-        pattern_to_save = whitespace_pattern if whitespace_pattern is not None else cls.re_whitespace.pattern
         # YAML under the same run name
         cfg_file = SettingX.config_path(trained_tok_name)
 
-        # TODO save yaml
-        # tok_name, cls.tokenizer_name, max_size, dataset_name
-        #with open(cfg_file, 'w', encoding='utf-8') as cf:
-        #    yaml.safe_dump({"pattern": pattern_to_save}, cf,  default_flow_style=False, sort_keys=False,)
-        cfg_file.write_text(yaml.safe_dump({"pattern": pattern}, default_flow_style=False, sort_keys=False), encoding="utf-8")
+        cfg_file.write_text(
+            yaml.safe_dump({"trained_tok_name": trained_tok_name,
+                            "tokenizer_name": cls.tokenizer_name,
+                            "dataset_name": dataset,
+                            "max_size": max_size}, 
+                           default_flow_style=False, 
+                           sort_keys=False), 
+                           encoding="utf-8")
 
         # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
         logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
@@ -263,7 +269,7 @@ class WhitespaceTokenizer(Tokenizer):
         # TODO if the vocabulary in `cfg.TOKENIZER_PATH` does not exist, return False
         # TODO This check should not check the class, but return a list of all availabel configurations
         """        
-        return os.path.isfile(cls.vocab_filename)
+        return True
 
 
 @click.group()

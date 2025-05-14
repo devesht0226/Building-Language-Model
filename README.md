@@ -8,7 +8,6 @@
 ## Students
 
 - MUHAMMED ASKER (@jide7435)
-
 - Aditya (rifi9351)
 - Hevin Gül Diken (vixe5132)
 - Shubham Navnath Naik (sago2741)

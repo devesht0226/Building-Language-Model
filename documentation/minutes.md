@@ -77,13 +77,29 @@ libraries to look at for rule tokenization:
 ### TODOs
 
 - Dataset: Gutenberg ready to use for training + implement text loading interface
-- use logging framework instead of print (to also write logs to file)
-- change all pathing to pathlib
-- tokenizer configuration and loading
-- whitespace tokenizer training tests
-- rule-based tokenizer
-- pipeline: move stuff to classes that are responsible (see TODO)
-- decoding: implement, look at TODOs
-- Make ngram model configurable (same as tokenizer)
+-[x] use logging framework instead of print (to also write logs to file)
+-[x] change all pathing to pathlib
+-[x] tokenizer configuration and loading
+-[x] whitespace tokenizer training tests
+-[] rule-based tokenizer
+-[] pipeline: move stuff to classes that are responsible (see TODO)
+-[] decoding: implement, look at TODOs
+-[] Make ngram model configurable (same as tokenizer)
+
+# Week 19
+
+- Skipped because Matti was not there.
+
+# Week 20
+
+- Asker, Hevin, and Shubham excused
+
+### NOTES
 
 
+
+### TODOs
+
+- Dataset: Gutenberg ready to use for training + implement text loading interface (see week 16)
+- rule-based tokenizer (see week 18)
+- BytePair: Read Paper/Slides, determine parameters (needed/optional)
