@@ -13,15 +13,16 @@ The model can be used directly:
 Or loaded from a pre-trained model:
 >>> from lm_system.models import AutoModel
 >>> model = AutoModel.from_pretrained("path/to/model")
->>> logits = model(input_ids)
+>>> logits = model("This is some input text")  # Direct text processing
 """
 
-import os
 import pickle
 import json
+import yaml
+import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, Any, List, Union
 import numpy as np
 import torch
 import click
@@ -31,12 +32,16 @@ from lm_system.dataset import Dataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 
+# Set up module-level logger
+logger = logging.getLogger(__name__)
+
 # Constants
 LAPLACE_SMOOTHING = "laplace"
 STUPID_BACKOFF = "stupid_backoff"
 DEFAULT_LAPLACE_ALPHA = 1.0
 DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
+DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
 
 class NgramModel(Model):
@@ -50,6 +55,7 @@ class NgramModel(Model):
     - Configurable n-gram size (2 for bigram, 3 for trigram, etc.)
     - Support for different smoothing methods (Laplace, Stupid Backoff)
     - Compatible with the AutoModel interface for loading from config
+    - Integrated tokenizer support for direct text processing
     
     Attributes:
         model_name: Name of the model ("ngram")
@@ -58,18 +64,44 @@ class NgramModel(Model):
         smoothing_method: Method for smoothing probabilities ("laplace" or "stupid_backoff")
         ngram_counts: List of dictionaries storing counts for each n-gram order
         vocab: Set of all tokens in the vocabulary
+        tokenizer: The tokenizer instance associated with this model
     """
     model_name = "ngram"
+    # Define the template for configuration files similar to tokenizer
+    config_filename_tmpl = cfg.MODEL_PATH / 'config' / '{trained_model_name}.yaml'
+    model_file_tmpl = cfg.MODEL_PATH / model_name / '{trained_model_name}_model.pkl'
     
-    def __init__(self, n: int = 2, tokenizer_type: str = "whitespace", smoothing_method: str = "laplace"):
-        """Initialize the n-gram model with configurable parameters.
-        # TODO configuration. pass the __init__(self, train_model_name: str)
-        -> look in config dir for parameters
-        Args:
-            n: The n-gram size (n=2 for bigram, n=3 for trigram, etc.)
-            tokenizer_type: The type of tokenizer to use
-            smoothing_method: The smoothing method to use ('laplace' or 'stupid_backoff')
+    def __init__(self, trained_model_name: Optional[str] = None, n: int = 2, 
+                tokenizer_type: str = "whitespace", smoothing_method: str = "laplace"):
+        """Initialize the n-gram language model with configurable parameters.
+        
+        :param trained_model_name: Name of a pre-trained model configuration to load
+        :type trained_model_name: str, optional
+        :param n: The n-gram size (n=2 for bigram, n=3 for trigram, etc.)
+        :type n: int, optional
+        :param tokenizer_type: The type of tokenizer to use
+        :type tokenizer_type: str, optional
+        :param smoothing_method: The smoothing method to use ('laplace' or 'stupid_backoff')
+        :type smoothing_method: str, optional
         """
+        # Load configuration from config directory if trained_model_name is provided
+        if trained_model_name is not None:
+            config_path = self.config_filename_tmpl.format(trained_model_name=trained_model_name)
+            if config_path.exists():
+                with open(config_path, "r") as f:
+                    config = yaml.safe_load(f)
+                    n = config.get("n", n)
+                    tokenizer_type = config.get("tokenizer_type", tokenizer_type)
+                    smoothing_method = config.get("smoothing_method", smoothing_method)
+                
+                # Save the trained model name for loading the model data
+                self.trained_model_name = trained_model_name
+            else:
+                logger.warning(f"Configuration '{trained_model_name}' not found, using defaults.")
+                self.trained_model_name = None
+        else:
+            self.trained_model_name = None
+        
         # Set configuration
         self.n = n
         self.tokenizer_type = tokenizer_type
@@ -94,23 +126,74 @@ class NgramModel(Model):
         # Store vocabulary
         self.vocab = set()
         
+        # Initialize tokenizer
+        self.tokenizer = None
+        
         # Try to load pretrained model
         try:
-            self.load()
+            self._load()
+            # Load associated tokenizer
+            self._load_tokenizer()
         except Exception as e:
-            print(f"No pretrained model loaded: {str(e)}")
+            logger.info(f"No pretrained model loaded: {str(e)}")
     
-    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Forward pass of the model.
+    def _load_tokenizer(self):
+        """Load the tokenizer associated with this model.
         
-        Compute the logits (log probabilities) for each possible next token
-        given the context of previous tokens.
+        :raises ImportError: If the tokenizer module is not available
+        :raises ValueError: If the specified tokenizer type is not found
+        """
+        if not self.tokenizer_type:
+            logger.warning("No tokenizer type specified, skipping tokenizer loading")
+            return
         
-        Args:
-            input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
+        try:
+            self.tokenizer = Tokenizer.get(self.tokenizer_type)
+            logger.info(f"Loaded tokenizer '{self.tokenizer_type}' for model")
+        except ImportError:
+            logger.error("Could not import tokenizer module")
+            raise
+        except ValueError:
+            logger.error(f"Tokenizer type '{self.tokenizer_type}' not found")
+            raise
+    
+    def __call__(self, input_data: Union[str, torch.Tensor, List[int]]) -> torch.Tensor:
+        """Forward pass of the model to compute log probabilities (logits).
+        
+        Accepts either raw text or tokenized inputs.
+        
+        :param input_data: Either a string of text to process or token IDs as tensor/list
+        :type input_data: Union[str, torch.Tensor, List[int]]
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
+        """
+        # Handle different input types
+        if isinstance(input_data, str):
+            # If input is raw text, tokenize it first
+            if self.tokenizer is None:
+                self._load_tokenizer()
             
-        Returns:
-            logits: Tensor of shape (batch_size, sequence_length, vocab_size) containing log probabilities
+            if self.tokenizer is None:
+                raise ValueError("No tokenizer available to process text input")
+                
+            token_ids = self.tokenizer.tokenize(input_data)
+            input_ids = torch.tensor([token_ids])  # Add batch dimension
+        elif isinstance(input_data, list):
+            # If input is a list of token IDs
+            input_ids = torch.tensor([input_data])  # Add batch dimension
+        else:
+            # Assume input is already a tensor of token IDs
+            input_ids = input_data
+        
+        return self._forward(input_ids)
+    
+    def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Internal forward pass implementation.
+        
+        :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
+        :type input_ids: torch.Tensor
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
         """
         batch_size, seq_length = input_ids.shape
         device = input_ids.device
@@ -147,17 +230,128 @@ class NgramModel(Model):
                     # Convert to log probability and store
                     logits[batch_idx, pos_idx, output_idx] = np.log(prob + EPSILON)
         
-        return logits  # return a tokenizer.BatchEncoding
+        return logits
+    
+    def tokenize(self, text: str) -> List[int]:
+        """Tokenize text using the model's tokenizer.
+        
+        :param text: The text to tokenize
+        :type text: str
+        :return: List of token IDs
+        :rtype: List[int]
+        :raises ValueError: If no tokenizer is available
+        """
+        if self.tokenizer is None:
+            self._load_tokenizer()
+            
+        if self.tokenizer is None:
+            raise ValueError("No tokenizer available")
+            
+        return self.tokenizer.tokenize(text)
+    
+    def decode(self, token_ids: List[int]) -> str:
+        """Convert token IDs back to text.
+        
+        :param token_ids: List of token IDs to decode
+        :type token_ids: List[int]
+        :return: The decoded text
+        :rtype: str
+        :raises ValueError: If no tokenizer is available
+        """
+        if self.tokenizer is None:
+            self._load_tokenizer()
+            
+        if self.tokenizer is None:
+            raise ValueError("No tokenizer available")
+            
+        return self.tokenizer.decode(token_ids)
+    
+    def predict_next_token(self, context: Union[str, List[int]]) -> int:
+        """Predict the most likely next token given a context.
+        
+        :param context: Either a text string or list of token IDs
+        :type context: Union[str, List[int]]
+        :return: The ID of the most likely next token
+        :rtype: int
+        """
+        if isinstance(context, str):
+            # Tokenize the context text
+            context_ids = self.tokenize(context)
+        else:
+            # Use provided token IDs
+            context_ids = context
+            
+        # Get logits for all possible next tokens
+        input_tensor = torch.tensor([context_ids])
+        logits = self._forward(input_tensor)
+        
+        # Get the most likely token ID
+        next_token_id = torch.argmax(logits[0, -1]).item()
+        return next_token_id
+    
+    def predict_next_word(self, context: Union[str, List[int]]) -> str:
+        """Predict the most likely next word given a context.
+        
+        :param context: Either a text string or list of token IDs
+        :type context: Union[str, List[int]]
+        :return: The most likely next word as text
+        :rtype: str
+        """
+        next_token_id = self.predict_next_token(context)
+        return self.decode([next_token_id])
+    
+    def generate(self, prompt: str, max_length: int = 20, temperature: float = 1.0) -> str:
+        """Generate text continuing from the given prompt.
+        
+        :param prompt: The starting text to continue from
+        :type prompt: str
+        :param max_length: Maximum number of tokens to generate
+        :type max_length: int
+        :param temperature: Controls randomness in generation (1.0 = normal, <1.0 = more deterministic)
+        :type temperature: float
+        :return: The generated text including the prompt
+        :rtype: str
+        """
+        if self.tokenizer is None:
+            self._load_tokenizer()
+            
+        # Tokenize the prompt
+        tokens = self.tokenize(prompt)
+        
+        # Generate new tokens
+        for _ in range(max_length):
+            # Get logits for next token prediction
+            input_tensor = torch.tensor([tokens])
+            logits = self._forward(input_tensor)
+            next_token_logits = logits[0, -1]
+            
+            # Apply temperature
+            if temperature != 1.0:
+                next_token_logits = next_token_logits / temperature
+                
+            # Convert to probabilities
+            probs = torch.softmax(next_token_logits, dim=0)
+            
+            # Sample from the distribution
+            next_token_id = torch.multinomial(probs, 1).item()
+            
+            # Add to generated sequence
+            tokens.append(next_token_id)
+            
+            # Check for EOS token or other stopping criteria if needed
+        
+        # Decode the full sequence
+        return self.decode(tokens)
     
     def get_probability(self, context: Tuple[int, ...], next_token_id: int) -> float:
         """Calculate the probability of a token given its context.
         
-        Args:
-            context: Tuple of previous token IDs (can be shorter than n-1)
-            next_token_id: The token ID to calculate probability for
-            
-        Returns:
-            float: Probability of the token given the context
+        :param context: Tuple of previous token IDs (can be shorter than n-1)
+        :type context: Tuple[int, ...]
+        :param next_token_id: The token ID to calculate probability for
+        :type next_token_id: int
+        :return: Probability of the token given the context
+        :rtype: float
         """
         if self.smoothing_method == LAPLACE_SMOOTHING:
             return self._laplace_smoothing(context, next_token_id)
@@ -171,12 +365,12 @@ class NgramModel(Model):
         
         P(w_n|w_{1:n-1}) = (count(w_{1:n}) + α) / (count(w_{1:n-1}) + α|V|)
         
-        Args:
-            context: Tuple of previous token IDs
-            next_token_id: The token ID to calculate probability for
-            
-        Returns:
-            float: Smoothed probability
+        :param context: Tuple of previous token IDs
+        :type context: Tuple[int, ...]
+        :param next_token_id: The token ID to calculate probability for
+        :type next_token_id: int
+        :return: Smoothed probability
+        :rtype: float
         """
         alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
         
@@ -209,12 +403,12 @@ class NgramModel(Model):
         S(w_n|w_{1:n-1}) = count(w_{1:n})/count(w_{1:n-1})   if count(w_{1:n}) > 0
                           = λ * S(w_n|w_{2:n-1})              otherwise
         
-        Args:
-            context: Tuple of previous token IDs
-            next_token_id: The token ID to calculate probability for
-            
-        Returns:
-            float: Probability score (not normalized)
+        :param context: Tuple of previous token IDs
+        :type context: Tuple[int, ...]
+        :param next_token_id: The token ID to calculate probability for
+        :type next_token_id: int
+        :return: Probability score (not normalized)
+        :rtype: float
         """
         lambda_val = self.smoothing_params.get("lambda", DEFAULT_BACKOFF_LAMBDA)
         discount_factor = 1.0  # Start with no discount
@@ -249,11 +443,10 @@ class NgramModel(Model):
     def _get_ngram_count(self, ngram: Tuple[int, ...]) -> int:
         """Get the count for an n-gram.
         
-        Args:
-            ngram: Tuple of token IDs
-            
-        Returns:
-            int: Count of the n-gram
+        :param ngram: Tuple of token IDs
+        :type ngram: Tuple[int, ...]
+        :return: Count of the n-gram
+        :rtype: int
         """
         order = len(ngram)
         
@@ -272,9 +465,10 @@ class NgramModel(Model):
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
         """Update the count for an n-gram.
         
-        Args:
-            ngram: Tuple of token IDs
-            count: Amount to increment by (default: 1)
+        :param ngram: Tuple of token IDs
+        :type ngram: Tuple[int, ...]
+        :param count: Amount to increment by, defaults to 1
+        :type count: int, optional
         """
         order = len(ngram)
         
@@ -288,95 +482,157 @@ class NgramModel(Model):
         key = "_".join(map(str, ngram))
         self.ngram_counts[order-1][key] += count
     
-    # TODO make classmethod, see tokenizer
-    # TODO give trained_tokenizer_name and load here
     @classmethod
-    def train(cls, dataset_name: str, tokenizer: Tokenizer):
+    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int = 2, 
+              smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
         """Train the model on the provided dataset.
 
-        Args:
-            dataset_name: The identifier of the dataset.
-            tokenizer: An instance of the Tokenizer class to use for tokenization.
+        :param dataset_name: The identifier of the dataset
+        :type dataset_name: str
+        :param tokenizer: An instance of the Tokenizer class to use for tokenization
+        :type tokenizer: Tokenizer
+        :param n: The n-gram size (n=2 for bigram, n=3 for trigram, etc.)
+        :type n: int, optional
+        :param smoothing_method: The smoothing method to use ('laplace' or 'stupid_backoff')
+        :type smoothing_method: str, optional
+        :param max_vocab_size: Maximum vocabulary size to keep
+        :type max_vocab_size: int, optional
         """
         dataset = Dataset.get(dataset_name)
-        # TODO load trained tokenizer
+        
+        # Initialize class-level data
+        cls.n = n
+        cls.tokenizer_type = tokenizer.tokenizer_name
+        cls.smoothing_method = smoothing_method
+        cls.max_vocab_size = max_vocab_size
+        cls.ngram_counts = [defaultdict(int) for _ in range(cls.n)]
+        cls.vocab = set()
+        
         # Process each document
+        token_freq = defaultdict(int)
+        logger.info(f"Processing dataset '{dataset_name}' to build {n}-gram model...")
+        
         for document in dataset:
             tokens = tokenizer.tokenize_with_markers(document)
             
-            # Update vocabulary
+            # Count token frequencies for vocabulary pruning
             for token in tokens:
-                self.vocab.add(token)
+                token_freq[token] += 1
+                cls.vocab.add(token)
             
             # Count n-grams of all orders from 1 to n
             for i in range(len(tokens)):
                 # Update unigram count
-                self._update_ngram_count((tokens[i],))
+                cls._update_ngram_count(cls, (tokens[i],))
                 
                 # Update higher-order n-gram counts
-                for order in range(2, self.n + 1):
+                for order in range(2, cls.n + 1):
                     if i >= order - 1:
                         ngram = tuple(tokens[i-(order-1):i+1])
-                        self._update_ngram_count(ngram)
+                        cls._update_ngram_count(cls, ngram)
         
-        print(f"Training completed with {self.n}-gram model. Vocabulary size: {len(self.vocab)}")
-        # TODO if this class method, there is no self -> pass all stuff that should be saved
+        # Prune vocabulary if needed
+        final_vocab_size = len(cls.vocab)
+        if max_vocab_size > 0 and len(cls.vocab) > max_vocab_size:
+            logger.info(f"Pruning vocabulary from {len(cls.vocab)} to {max_vocab_size} tokens")
+            # Sort tokens by frequency and keep only the top max_vocab_size
+            sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
+            keep_tokens = {tok for tok, _ in sorted_tokens[:max_vocab_size]}
+            cls.vocab = keep_tokens
+            final_vocab_size = len(cls.vocab)
+            # Note: We don't prune the n-gram counts as that would require more complex logic
+        
+        # Define a unique trained model name with the requested format:
+        # modelname-modelsize-dataset-tokenizer-smoothingmethod-vocabsize
+        cls.trained_model_name = f"{cls.model_name}-{n}-{dataset_name}-{cls.tokenizer_type}-{smoothing_method}-{final_vocab_size}"
+        
+        logger.info(f"Training completed with {cls.n}-gram model. Vocabulary size: {final_vocab_size}")
+        # Save the model using the trained_model_name
         cls._save()
-        # 
     
     @classmethod
     def _save(cls, path: Optional[str] = None):
-        """Save the model to disk."""
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, self.model_name)
-
-        Path(path).mkdir(parents=True, exist_ok=True)
+        """Save the model to disk.
+        
+        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
+        :type path: str, optional
+        """
+        if not hasattr(cls, 'trained_model_name'):
+            # If no trained_model_name set, generate one with a default vocab size
+            vocab_size = len(getattr(cls, 'vocab', set()))
+            cls.trained_model_name = f"{cls.model_name}-{cls.n}-unknown-{cls.tokenizer_type}-{cls.smoothing_method}-{vocab_size}"
+        
+        # Ensure model directory exists
+        model_dir = Path(cfg.MODEL_PATH) / cls.model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
         
         # Convert defaultdicts to regular dicts for serialization
         ngram_counts_dict = []
-        for counts in self.ngram_counts:
+        for counts in cls.ngram_counts:
             if isinstance(counts, defaultdict):
                 ngram_counts_dict.append(dict(counts))
             else:
                 ngram_counts_dict.append(counts)
         
+        # Get actual vocabulary size
+        vocab_size = len(cls.vocab)
+        
         model_data = {
-            'n': self.n,
-            'tokenizer_type': self.tokenizer_type,
-            'smoothing_method': self.smoothing_method,
-            'smoothing_params': self.smoothing_params,
+            'n': cls.n,
+            'tokenizer_type': cls.tokenizer_type,
+            'smoothing_method': cls.smoothing_method,
+            'smoothing_params': cls.smoothing_params,
             'ngram_counts': ngram_counts_dict,
-            'vocab': list(self.vocab)
+            'vocab': list(cls.vocab),
+            'vocab_size': vocab_size
         }
 
-        # Save model weights
-        with open(os.path.join(path, f'{self.model_name}_model.pkl'), 'wb') as f:
+        # Save model weights using the template
+        model_file = cls.model_file_tmpl.format(trained_model_name=cls.trained_model_name)
+        with open(model_file, 'wb') as f:
             pickle.dump(model_data, f)
 
-        # Save config
-        # TODO do it like tokenizer (paths, yaml)
-        # TODO dataset
+        # Save config in YAML format
         config = {
             "model_type": "ngram",
-            "n": self.n,
-            "tokenizer_type": self.tokenizer_type,  # save trained_tokenizer_name
-            "smoothing_method": self.smoothing_method
+            "n": cls.n,
+            "tokenizer_type": cls.tokenizer_type,
+            "smoothing_method": cls.smoothing_method,
+            "trained_model_name": cls.trained_model_name,
+            "vocab_size": vocab_size
         }
-        with open(os.path.join(path, "config.json"), "w") as f:
-            json.dump(config, f, indent=2)
+        
+        # Create config directory if it doesn't exist
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Save config file using the template
+        config_file = cls.config_filename_tmpl.format(trained_model_name=cls.trained_model_name)
+        with open(config_file, "w") as f:
+            yaml.dump(config, f, default_flow_style=False)
 
-        print(f"Model saved to {path}")
+        logger.info(f"Model saved to {model_file}")
+        logger.info(f"Model configuration saved to {config_file}")
     
-    def load(self, path: Optional[str] = None):
+    def _load(self, path: Optional[str] = None):
         """Load the model from disk.
-        # TODO make private, because only __init__ should call it
+        
+        Private method, only called from __init__.
+        
+        :param path: Path from where to load the model, defaults to cfg.MODEL_PATH/{model_name}
+        :type path: str, optional
+        :raises FileNotFoundError: If the model file is not found
         """
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, self.model_name)
+        if self.trained_model_name:
+            # If we have a trained model name, use that to load the specific model
+            model_file = self.model_file_tmpl.format(trained_model_name=self.trained_model_name)
+        else:
+            # Otherwise fall back to the default location
+            if path is None:
+                path = Path(cfg.MODEL_PATH) / self.model_name
+            model_file = path / f'{self.model_name}_model.pkl'
 
-        model_file = os.path.join(path, f'{self.model_name}_model.pkl')
-
-        if not os.path.exists(model_file):
+        if not model_file.exists():
             raise FileNotFoundError(f"No model found at {model_file}")
 
         with open(model_file, 'rb') as f:
@@ -402,34 +658,43 @@ class NgramModel(Model):
         # Load vocabulary
         self.vocab = set(model_data['vocab'])
 
-        print(f"Model loaded from {path} (n={self.n}, smoothing={self.smoothing_method})")
+        logger.info(f"Model loaded from {model_file} (n={self.n}, smoothing={self.smoothing_method})")
 
     @classmethod
-    def is_available(cls, configuration) -> bool:
-        """Check if the model is available (trained weights exist)
+    def is_available(cls, trained_model_name: Optional[str] = None) -> bool:
+        """Check if the model is available with the given configuration.
         
-        Returns:
-            bool: True if the model is available, False otherwise
+        :param trained_model_name: Name of a trained model configuration to check for
+        :type trained_model_name: str, optional
+        :return: True if the model is available, False otherwise
+        :rtype: bool
         """
-        # Use the parent class implementation
-        # TODO: remove maybe? Make final checks in the __init__()
-        return super().is_available()
+        if trained_model_name:
+            config_path = cls.config_filename_tmpl.format(trained_model_name=trained_model_name)
+            model_file = cls.model_file_tmpl.format(trained_model_name=trained_model_name)
+            return config_path.exists() and model_file.exists()
+        else:
+            # Check for any model files in the default location
+            model_path = Path(cfg.MODEL_PATH) / cls.model_name
+            return model_path.exists() and any(model_path.glob('*_model.pkl'))
 
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
         """Evaluate the model on a dataset.
         
         Computes perplexity and other metrics to assess model performance.
         
-        Args:
-            dataset_name: The identifier of the dataset to evaluate on
-            tokenizer: An instance of the Tokenizer class to use for tokenization
-            
-        Returns:
-            metrics: Dictionary containing evaluation metrics (perplexity, etc.)
+        :param dataset_name: The identifier of the dataset to evaluate on
+        :type dataset_name: str
+        :param tokenizer: An instance of the Tokenizer class to use for tokenization
+        :type tokenizer: Tokenizer
+        :return: Dictionary containing evaluation metrics (perplexity, etc.)
+        :rtype: Dict[str, float]
         """
         dataset = Dataset.get(dataset_name)
         total_log_likelihood = 0.0
         total_tokens = 0
+        
+        logger.info(f"Evaluating model on dataset '{dataset_name}'...")
         
         # Process each document
         for document in dataset:
@@ -463,16 +728,22 @@ class NgramModel(Model):
             'total_tokens': total_tokens
         }
         
-        print(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
+        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
         return metrics
-    # Add these instance methods to the NgramModel class
 
     def save(self, path: Optional[str] = None):
-        """Save the model to the specified path or default location."""
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, self.model_name)
-
-        Path(path).mkdir(parents=True, exist_ok=True)
+        """Save the model to the specified path or default location.
+        
+        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
+        :type path: str, optional
+        """
+        # Generate a trained_model_name if not already set
+        if not hasattr(self, 'trained_model_name'):
+            self.trained_model_name = f"{self.model_name}-{self.n}-unknown-{self.tokenizer_type}-{self.smoothing_method}-{len(self.vocab)}"
+        
+        # Ensure model directory exists
+        model_dir = Path(cfg.MODEL_PATH) / self.model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
         
         # Convert defaultdicts to regular dicts for serialization
         ngram_counts_dict = []
@@ -488,35 +759,59 @@ class NgramModel(Model):
             'smoothing_method': self.smoothing_method,
             'smoothing_params': self.smoothing_params,
             'ngram_counts': ngram_counts_dict,
-            'vocab': list(self.vocab)
+            'vocab': list(self.vocab),
+            'vocab_size': len(self.vocab)
         }
 
-        # Save model weights
-        with open(os.path.join(path, f'{self.model_name}_model.pkl'), 'wb') as f:
+        # Save model weights using the template
+        model_file = self.model_file_tmpl.format(trained_model_name=self.trained_model_name)
+        with open(model_file, 'wb') as f:
             pickle.dump(model_data, f)
 
-        # Save config
+        # Save config in YAML format
         config = {
             "model_type": "ngram",
             "n": self.n,
             "tokenizer_type": self.tokenizer_type,
-            "smoothing_method": self.smoothing_method
+            "smoothing_method": self.smoothing_method,
+            "trained_model_name": self.trained_model_name,
+            "vocab_size": len(self.vocab)
         }
-        with open(os.path.join(path, "config.json"), "w") as f:
-            json.dump(config, f, indent=2)
+        
+        # Create config directory if it doesn't exist
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Save config file using the template
+        config_file = self.config_filename_tmpl.format(trained_model_name=self.trained_model_name)
+        with open(config_file, "w") as f:
+            yaml.dump(config, f, default_flow_style=False)
 
-        print(f"Model saved to {path}")
+        logger.info(f"Model saved to {model_file}")
+        logger.info(f"Model configuration saved to {config_file}")
 
-    def train(self, dataset_name: str, tokenizer: Tokenizer):
-        """Train the model on the provided dataset."""
+    def train(self, dataset_name: str, tokenizer: Tokenizer, max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
+        """Train the model on the provided dataset.
+        
+        :param dataset_name: The identifier of the dataset to train on 
+        :type dataset_name: str
+        :param tokenizer: An instance of the Tokenizer class to use for tokenization
+        :type tokenizer: Tokenizer
+        :param max_vocab_size: Maximum vocabulary size to keep
+        :type max_vocab_size: int, optional
+        """
         dataset = Dataset.get(dataset_name)
         
+        logger.info(f"Training {self.n}-gram model on dataset '{dataset_name}'...")
+        
         # Process each document
+        token_freq = defaultdict(int)
         for document in dataset:
             tokens = tokenizer.tokenize_with_markers(document)
             
-            # Update vocabulary
+            # Count token frequencies and update vocabulary
             for token in tokens:
+                token_freq[token] += 1
                 self.vocab.add(token)
             
             # Count n-grams of all orders from 1 to n
@@ -530,7 +825,20 @@ class NgramModel(Model):
                         ngram = tuple(tokens[i-(order-1):i+1])
                         self._update_ngram_count(ngram)
         
-        print(f"Training completed with {self.n}-gram model. Vocabulary size: {len(self.vocab)}")
+        # Prune vocabulary if needed
+        final_vocab_size = len(self.vocab)
+        if max_vocab_size > 0 and len(self.vocab) > max_vocab_size:
+            logger.info(f"Pruning vocabulary from {len(self.vocab)} to {max_vocab_size} tokens")
+            # Sort tokens by frequency and keep only the top max_vocab_size
+            sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
+            keep_tokens = {tok for tok, _ in sorted_tokens[:max_vocab_size]}
+            self.vocab = keep_tokens
+            final_vocab_size = len(self.vocab)
+        
+        # Generate a trained model name with the requested format
+        self.trained_model_name = f"{self.model_name}-{self.n}-{dataset_name}-{self.tokenizer_type}-{self.smoothing_method}-{final_vocab_size}"
+        
+        logger.info(f"Training completed with {self.n}-gram model. Vocabulary size: {final_vocab_size}")
         self.save()
 
 
