@@ -22,7 +22,7 @@ import yaml
 import json
 
 # Logging Setup
-# Ensure the vocab directory exists before we create the log file
+# Ensure the vocab directory exists before creating the log file
 # Path(cfg.TOKENIZER_PATH).mkdir(parents=True, exist_ok=True)
 vocab_dir = Path(cfg.TOKENIZER_PATH)
 vocab_dir.mkdir(parents=True, exist_ok=True)
