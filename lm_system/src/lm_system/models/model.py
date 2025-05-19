@@ -114,12 +114,29 @@ class Model(ABC):
     
     @abstractmethod
     def save(self, path: Optional[str] = None):
-        """Save the model to the specified path or default location.
+    
+     if not hasattr(self, 'trained_model_name'):
+        self.trained_model_name = f"{self.model_name}-{self.n}-unknown-{self.tokenizer_type}-{self.smoothing_method}-{len(self.vocab)}"
+    
+    # Prepare data - convert all defaultdicts to regular dicts
+    ngram_counts_dict = [dict(counts) if isinstance(counts, defaultdict) else counts 
+                        for counts in self.ngram_counts]
+    
+    # Complete model_data dictionary
+    model_data = {
+        'n': self.n,
+        'tokenizer_type': self.tokenizer_type,
+        'smoothing_method': self.smoothing_method,
+        'smoothing_params': self.smoothing_params,
+        'ngram_counts': ngram_counts_dict,
+        'vocab': list(self.vocab),
+        'vocab_size': len(self.vocab)
+    }
+    
+    # Call class-level save with prepared data
+    self._save(model_data, self.trained_model_name)
         
-        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
-        :type path: str, optional
-        """
-        pass
+
     
     @abstractmethod
     def load(self, path: Optional[str] = None):

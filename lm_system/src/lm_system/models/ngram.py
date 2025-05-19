@@ -551,68 +551,29 @@ class NgramModel(Model):
         cls._save()
     
     @classmethod
-    def _save(cls, path: Optional[str] = None):
-        """Save the model to disk.
-        
-        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
-        :type path: str, optional
-        """
-        if not hasattr(cls, 'trained_model_name'):
-            # If no trained_model_name set, generate one with a default vocab size
-            vocab_size = len(getattr(cls, 'vocab', set()))
-            cls.trained_model_name = f"{cls.model_name}-{cls.n}-unknown-{cls.tokenizer_type}-{cls.smoothing_method}-{vocab_size}"
-        
-        # Ensure model directory exists
-        model_dir = Path(cfg.MODEL_PATH) / cls.model_name
-        model_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Convert defaultdicts to regular dicts for serialization
-        ngram_counts_dict = []
-        for counts in cls.ngram_counts:
-            if isinstance(counts, defaultdict):
-                ngram_counts_dict.append(dict(counts))
-            else:
-                ngram_counts_dict.append(counts)
-        
-        # Get actual vocabulary size
-        vocab_size = len(cls.vocab)
-        
-        model_data = {
-            'n': cls.n,
-            'tokenizer_type': cls.tokenizer_type,
-            'smoothing_method': cls.smoothing_method,
-            'smoothing_params': cls.smoothing_params,
-            'ngram_counts': ngram_counts_dict,
-            'vocab': list(cls.vocab),
-            'vocab_size': vocab_size
-        }
-
-        # Save model weights using the template
-        model_file = cls.model_file_tmpl.format(trained_model_name=cls.trained_model_name)
-        with open(model_file, 'wb') as f:
-            pickle.dump(model_data, f)
-
-        # Save config in YAML format
-        config = {
-            "model_type": "ngram",
-            "n": cls.n,
-            "tokenizer_type": cls.tokenizer_type,
-            "smoothing_method": cls.smoothing_method,
-            "trained_model_name": cls.trained_model_name,
-            "vocab_size": vocab_size
-        }
-        
-        # Create config directory if it doesn't exist
-        config_dir = Path(cfg.MODEL_PATH) / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Save config file using the template
-        config_file = cls.config_filename_tmpl.format(trained_model_name=cls.trained_model_name)
-        with open(config_file, "w") as f:
-            yaml.dump(config, f, default_flow_style=False)
-
-        logger.info(f"Model saved to {model_file}")
-        logger.info(f"Model configuration saved to {config_file}")
+    def _save(cls, model_data: Dict[str, Any], trained_model_name: str):
+   
+    # Save model weights
+      model_file = cls.model_file_tmpl.format(trained_model_name=trained_model_name)
+      with open(model_file, 'wb') as f:
+        pickle.dump(model_data, f)
+    
+    # Prepare and save config
+      config = {
+        "model_type": "ngram",
+        "n": model_data['n'],
+        "tokenizer_type": model_data['tokenizer_type'],
+        "smoothing_method": model_data['smoothing_method'],
+        "trained_model_name": trained_model_name,
+        "vocab_size": model_data['vocab_size']
+          }
+    
+      config_file = cls.config_filename_tmpl.format(trained_model_name=trained_model_name)
+      with open(config_file, 'w') as f:
+        yaml.dump(config, f, default_flow_style=False)
+    
+      logger.info(f"Model saved to {model_file}")
+      logger.info(f"Config saved to {config_file}")
     
     def _load(self, path: Optional[str] = None):
         """Load the model from disk.
