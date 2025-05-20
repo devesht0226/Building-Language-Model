@@ -147,55 +147,75 @@ class WhitespaceTokenizer(Tokenizer):
     # template for per-dataset whitespace configs
     # config_filename_tmpl = cfg.TOKENIZER_PATH / 'config' / f"{{trained_tok_name}}.yaml"
 
-    def __init__(self, trained_tok_name: str):
+    def __init__(self, trained_tok_name: str = None):
         super().__init__()
-        # TODO pass the `trained_tok_name` -> look up in config -> config tells you what files to load
-        # instead of `dataset`, expect the unique run name: e.g. "whitespace-mycorpus-50000"
         self.trained_tok_name = trained_tok_name
 
-        self.vocab_filename = cfg.TOKENIZER_PATH / self.trained_tok_name / f"vocabulary.json"
+        # If no trained_tok_name is provided, use a default configuration
+        if not trained_tok_name:
+            self.vocab = ["[UNK]"]
+            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+            self.re_whitespace = WhitespaceTokenizer.re_whitespace
+            return
 
-        # Initialize with default tokens or load existing vocab
-        self.vocab = ["[UNK]"]
-        if self.is_available():
+        # Paths for vocabulary and configuration
+        self.vocab_filename = cfg.TOKENIZER_PATH / self.trained_tok_name / f"vocabulary.json"
+        cfg_file = SettingX.config_path(self.trained_tok_name)
+
+        # Check if vocabulary file exists
+        if self.vocab_filename.exists():
             with open(self.vocab_filename, 'r', encoding='utf-8') as f:
                 self.vocab = json.load(f)
-        self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
-        self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        else:
+            logger.warning(f"Vocabulary file not found for {self.trained_tok_name}, using default")
+            self.vocab = ["[UNK]"]
+            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
 
         # By default use the class-level regex
         self.re_whitespace = WhitespaceTokenizer.re_whitespace
-        # Override default regex if a dataset-specific config exists
-        cfg_file = SettingX.config_path(self.trained_tok_name)
-        # tokenizer = Tokenizer.get("whitespace", dataset="mycorpus")
-        if self.dataset:
-            cfg_file = WhitespaceTokenizer.config_filename_tmpl.format(dataset=self.dataset)
-            if os.path.isfile(cfg_file):
+        
+        # Override default regex if a tokenizer-specific config exists
+        if cfg_file.exists():
+            try:
                 with open(cfg_file, 'r', encoding='utf-8') as cf:
                     cfg_data = yaml.safe_load(cf)
-                pattern_str = cfg_data.get('pattern', self.re_whitespace.pattern)
-                self.re_whitespace = re.compile(pattern_str)
+                    pattern_str = cfg_data.get('pattern', self.re_whitespace.pattern)
+                    self.re_whitespace = re.compile(pattern_str)
+            except Exception as e:
+                logger.warning(f"Error loading config for {self.trained_tok_name}: {str(e)}")
 
-    def __call__(self, text: str) -> BatchEncoding:
-        """ Tokenize text and return BatchEncoding with input_ids and attention_mask """
-        # Support passing a filepath: load its contents first
-        #if os.path.isfile(text):
-        #    with open(text, 'r', encoding='utf-8') as f:
-        #        text = f.read()
+    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+        """
+        Tokenize text and return BatchEncoding with input_ids and attention_mask.
+        If add_special_tokens is True, adds [START] and [END] markers (like Hugging Face's add_special_tokens).
+        """
         text_path = Path(text)
         if text_path.is_file():
             text = text_path.read_text(encoding="utf-8")
 
-        split = self._tokenize(text)
+        tokens = self._tokenize(text)
+        if add_special_tokens:
+            for special_token in ["[START]", "[END]"]:
+                if special_token not in self.token_to_id:
+                    self.vocab.append(special_token)
+                    idx = len(self.token_to_id)
+                    self.token_to_id[special_token] = idx
+                    self.id_to_token[idx] = special_token
+            tokens = ["[START]"] + tokens + ["[END]"]
+
         # Add new tokens to vocabulary on-the-fly
-        for token in split:
+        for token in tokens:
             if token not in self.token_to_id:
                 self.vocab.append(token)
                 idx = len(self.token_to_id)
                 self.token_to_id[token] = idx
                 self.id_to_token[idx] = token
-        
-        ids = [self.token_to_id[tok] for tok in split]
+
+        ids = [self.token_to_id[tok] for tok in tokens]
         input_ids = torch.tensor([ids], dtype=torch.long)
         attention_mask = torch.ones_like(input_ids)
         return BatchEncoding({"input_ids": input_ids,
@@ -255,12 +275,11 @@ class WhitespaceTokenizer(Tokenizer):
         # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
         logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
     
-    def decode(self, encoding: BatchEncoding) -> List[str]:
-        """ Takes a `BatchEncoding`, decodes the token_ids, and returns a list of strings.  
-        """
+    def decode(self, encoding: BatchEncoding) -> str:
+        """ Takes a `BatchEncoding`, decodes the token_ids, and returns a string.  """
         ids = encoding['input_ids'].tolist()
         seq_ids = ids[0] if isinstance(ids[0], list) else ids
-        return [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
+        return " ".join([self.id_to_token.get(i, '[UNK]') for i in seq_ids])
 
     @classmethod
     def is_available(cls):
