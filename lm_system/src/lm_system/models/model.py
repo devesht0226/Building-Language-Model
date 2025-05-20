@@ -86,21 +86,6 @@ class Model(ABC):
         """
         pass
 
-    def _sampling(self, input_text, sampling_config):
-        """Internal sampling method for text generation.
-        
-        :param input_text: The input text to continue generating from
-        :type input_text: str
-        :param sampling_config: Dictionary with sampling parameters
-        :type sampling_config: dict
-        :return: The ID of the next token
-        :rtype: int
-        """
-        # TODO load sampling stuff from lm_system.decoding
-        if sampling_config['sampling'] == 'greedy':
-            next_token_id = lm_system.decoding.greedy_sampler(input_text)
-        return next_token_id
-    
     @abstractmethod
     def train(self, dataset: str, tokenizer: Tokenizer):
         """Train the model on the provided dataset.
@@ -183,91 +168,64 @@ class AutoModel:
     """
 
     @classmethod
-    def from_pretrained(cls, model_path: str):
-        """Load a pre-trained model based on its configuration file.
+    def from_pretrained(cls, model_path_or_name: str):
+        """Load a pre-trained model from a directory or a configuration name (Hugging Face style).
         
-        :param model_path: Path to the directory containing the model files and config.json
-        :type model_path: str
+        :param model_path_or_name: Path to the model directory or a trained model configuration name.
+        :type model_path_or_name: str
         :return: A model instance of the appropriate type, loaded with pre-trained weights
         :rtype: Model
-        :raises FileNotFoundError: If config.json is not found
-        :raises ValueError: If the model type specified in config.json is unknown
+        :raises FileNotFoundError: If the config file is not found
+        :raises ValueError: If the model type is unknown or necessary parameters are missing
         """
-        path = Path(model_path)
-        config_path = path / "config.json"
-        
-        # Try YAML config first (new format)
-        yaml_config_path = path / "config.yaml"
-        if yaml_config_path.exists():
-            with open(yaml_config_path, "r") as f:
-                config = yaml.safe_load(f)
-        elif config_path.exists():
-            # Fall back to JSON config (old format)
-            with open(config_path, "r") as f:
-                config = json.load(f)
+        import warnings
+        path = Path(model_path_or_name)
+        if path.exists() and path.is_dir():
+            # Try YAML config first (new format)
+            yaml_config_path = path / "config.yaml"
+            config_path = path / "config.json"
+            if yaml_config_path.exists():
+                with open(yaml_config_path, "r") as f:
+                    config = yaml.safe_load(f)
+            elif config_path.exists():
+                with open(config_path, "r") as f:
+                    config = json.load(f)
+            else:
+                raise FileNotFoundError(f"No config file found at {path}")
         else:
-            raise FileNotFoundError(f"No config file found at {path}")
+            # Treat as config name (old from_config logic)
+            config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_path_or_name}.yaml"
+            if not config_path.exists():
+                raise FileNotFoundError(f"No configuration found for {model_path_or_name}")
+            with open(config_path, "r") as f:
+                config = yaml.safe_load(f)
 
         model_type = config.get("model_type")
-        logger.info(f"Loading pre-trained model of type '{model_type}' from {model_path}")
+        logger.info(f"Loading pre-trained model of type '{model_type}' from '{model_path_or_name}'")
 
         if model_type == "ngram":
-            # Import here to avoid circular import
             from lm_system.models.ngram import NgramModel
-            
-            model = NgramModel(
-                n=config["n"],
-                tokenizer_type=config["tokenizer_type"],
-                smoothing_method=config["smoothing_method"]
-            )
-            model.load(model_path)
-            
-            # Ensure tokenizer is loaded
+            if path.exists() and path.is_dir():
+                model = NgramModel(
+                    n=config["n"],
+                    tokenizer_type=config["tokenizer_type"],
+                    smoothing_method=config["smoothing_method"]
+                )
+                model.load(model_path_or_name)
+            else:
+                model = NgramModel(trained_model_name=model_path_or_name)
             if hasattr(model, '_load_tokenizer'):
                 model._load_tokenizer()
-            
             return model
         else:
-            raise ValueError(f"Unknown model type '{model_type}' in config.json.")
+            raise ValueError(f"Unknown model type '{model_type}' in config.")
 
     @classmethod
     def from_config(cls, trained_model_name: str):
-        """Load a model from its configuration name.
-        
-        :param trained_model_name: The name of a trained model configuration.
-                                Should follow the format: modelname-modelsize-dataset-tokenizer-smoothingmethod-vocabsize
-                                Example: ngram-3-scientific-whitespace-laplace-20000
-        :type trained_model_name: str
-        :return: A model instance loaded with the specified configuration
-        :rtype: Model
-        :raises FileNotFoundError: If the configuration file is not found
-        :raises ValueError: If the model type is unknown or necessary parameters are missing
-        """
-        # Construct the path to the configuration file
-        config_path = Path(cfg.MODEL_PATH) / "config" / f"{trained_model_name}.yaml"
-        
-        if not config_path.exists():
-            raise FileNotFoundError(f"No configuration found for {trained_model_name}")
-            
-        with open(config_path, "r") as f:
-            config = yaml.safe_load(f)
-            
-        model_type = config.get("model_type")
-        logger.info(f"Loading model of type '{model_type}' from configuration '{trained_model_name}'")
-        
-        if model_type == "ngram":
-            # Import here to avoid circular import
-            from lm_system.models.ngram import NgramModel
-            
-            # Create model with the configuration
-            model = NgramModel(
-                trained_model_name=trained_model_name
-            )
-            
-            # Ensure tokenizer is loaded
-            if hasattr(model, '_load_tokenizer'):
-                model._load_tokenizer()
-                
-            return model
-        else:
-            raise ValueError(f"Unknown model type '{model_type}' in configuration.")
+        import warnings
+        warnings.warn(
+            "from_config is deprecated and will be removed in a future release. "
+            "Use from_pretrained instead.",
+            DeprecationWarning
+        )
+        return cls.from_pretrained(trained_model_name)
