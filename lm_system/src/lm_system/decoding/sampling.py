@@ -23,6 +23,7 @@ from abc import ABC, abstractmethod
 from typing import List, Optional, Tuple, Dict, Union
 
 
+
 class Sampling(ABC):
     """Base class for sampling strategies.
     
@@ -363,3 +364,145 @@ class BeamSearch(Sampling):
             
         # For simple interface compatibility, just do greedy decoding
         return torch.argmax(logits).item()
+    
+
+class ContrastiveSearch(Sampling):
+    """Contrastive Search sampling strategy.
+    
+    Balances between model confidence and a degeneration penalty to avoid repetition.
+    The algorithm selects tokens by maximizing:
+        (1 - alpha) * log_prob(token) - alpha * max_similarity(token, previous_tokens)
+    
+    Where:
+    - alpha controls the balance between model confidence and diversity
+    - similarity is measured using cosine similarity between token embeddings
+    """
+    sampling_name = "contrastive"
+    
+    def __init__(self, alpha: float = 0.6, history_size: int = 20, embeddings: Optional[torch.Tensor] = None):
+        """Initialize contrastive search.
+        
+        Args:
+            alpha: Weight for the degeneration penalty (0-1)
+                  Higher values encourage more diversity, lower values prioritize model confidence
+            history_size: Number of previous tokens to consider for similarity calculation
+            embeddings: Optional pre-computed token embeddings matrix of shape (vocab_size, embed_dim)
+                       If None, will use one-hot encodings for tokens (less effective but works)
+        """
+        self.alpha = alpha
+        self.history_size = history_size
+        self.embeddings = embeddings
+        # Keep track of previously generated tokens (their embeddings)
+        self.generated_token_embeddings = []
+    
+    def __call__(self, logits: torch.Tensor) -> int:
+        """Sample a token using contrastive search.
+        
+        Args:
+            logits: Tensor of shape (vocab_size,) containing token logits/scores
+            
+        Returns:
+            int: The selected token ID
+        """
+        # Handle edge cases
+        if logits.numel() == 0:
+            print("Warning: Empty logits tensor, returning default token ID 0")
+            return 0
+        
+        # Get vocabulary size
+        vocab_size = logits.size(0)
+        
+        # Convert logits to probabilities (log_probs for numerical stability)
+        log_probs = F.log_softmax(logits, dim=-1)
+        
+        # If we don't have any history yet, just do greedy sampling
+        if len(self.generated_token_embeddings) == 0:
+            next_token_id = torch.argmax(log_probs).item()
+            self._update_history(next_token_id, vocab_size)
+            return next_token_id
+        
+        # Get token scores based on log probabilities
+        token_scores = log_probs.clone()
+        
+        # Calculate similarity penalty for each token
+        for token_id in range(vocab_size):
+            # Get token embedding
+            token_embedding = self._get_token_embedding(token_id, vocab_size)
+            
+            # Calculate maximum similarity with previous tokens
+            max_similarity = self._max_similarity(token_embedding)
+            
+            # Apply contrastive formula: (1-alpha)*log_prob - alpha*max_similarity
+            token_scores[token_id] = (1 - self.alpha) * token_scores[token_id] - self.alpha * max_similarity
+        
+        # Select the token with highest score
+        next_token_id = torch.argmax(token_scores).item()
+        
+        # Update history with the new token
+        self._update_history(next_token_id, vocab_size)
+        
+        return next_token_id
+    
+    def _max_similarity(self, token_embedding: torch.Tensor) -> float:
+        """Calculate maximum similarity between a token and previously generated tokens.
+        
+        Args:
+            token_embedding: Embedding of the token to compare
+            
+        Returns:
+            float: Maximum similarity score
+        """
+        if not self.generated_token_embeddings:
+            return 0.0
+        
+        # Stack all history embeddings
+        history_embeddings = torch.stack(self.generated_token_embeddings)
+        
+        # Calculate cosine similarity
+        similarities = F.cosine_similarity(token_embedding.unsqueeze(0), history_embeddings, dim=1)
+        
+        # Return maximum similarity
+        return torch.max(similarities).item()
+    
+    def _get_token_embedding(self, token_id: int, vocab_size: int) -> torch.Tensor:
+        """Get embedding for a token.
+        
+        Args:
+            token_id: ID of the token
+            vocab_size: Size of the vocabulary
+            
+        Returns:
+            torch.Tensor: Token embedding
+        """
+        if self.embeddings is not None:
+            # Use provided embeddings if available
+            return self.embeddings[token_id]
+        else:
+            # Fall back to one-hot encoding
+            one_hot = torch.zeros(vocab_size)
+            one_hot[token_id] = 1.0
+            return one_hot
+    
+    def _update_history(self, token_id: int, vocab_size: int):
+        """Update history with a new token.
+        
+        Args:
+            token_id: ID of the token to add to history
+            vocab_size: Size of the vocabulary
+        """
+        # Get token embedding
+        token_embedding = self._get_token_embedding(token_id, vocab_size)
+        
+        # Add to history
+        self.generated_token_embeddings.append(token_embedding)
+        
+        # Limit history size
+        if len(self.generated_token_embeddings) > self.history_size:
+            self.generated_token_embeddings.pop(0)
+    
+    def reset(self):
+        """Reset the history of generated tokens.
+        
+        This should be called between different generation sessions.
+        """
+        self.generated_token_embeddings = []
