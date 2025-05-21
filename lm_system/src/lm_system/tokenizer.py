@@ -18,12 +18,14 @@ To train:
 
 """
 import lm_system.settings as cfg
+from nltk.tokenize import TreebankWordTokenizer
 from pathlib import Path
 import torch
 import logging
 from lm_system.dataset import Dataset
 from collections import UserDict
 from typing import List, Optional, Dict, Any
+from lm_system.settings import TOKENIZER_PATH as TOKENIZER_PATH
 from abc import ABC
 import click
 import re
@@ -273,13 +275,15 @@ class WhitespaceTokenizer(Tokenizer):
                            encoding="utf-8")
 
         # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
-        logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
-    
-    def decode(self, encoding: BatchEncoding) -> str:
+        logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")    
+    def decode(self, encoding: BatchEncoding) -> List[str]:
         """ Takes a `BatchEncoding`, decodes the token_ids, and returns a string.  """
         ids = encoding['input_ids'].tolist()
         seq_ids = ids[0] if isinstance(ids[0], list) else ids
-        return " ".join([self.id_to_token.get(i, '[UNK]') for i in seq_ids])
+        # Convert IDs to tokens but exclude special tokens [START] and [END]
+        tokens = [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
+        # Filter out special tokens if they exist
+        return [tok for tok in tokens if tok not in ['[START]', '[END]']]
 
     @classmethod
     def is_available(cls):
@@ -291,6 +295,105 @@ class WhitespaceTokenizer(Tokenizer):
         return True
 
 
+class PennTreebankTokenizer(Tokenizer):
+    """Rule-based Penn Treebank tokenizer."""
+    tokenizer_name = "penntreebank"
+
+    def __init__(self, trained_tok_name: str = None):
+        super().__init__()
+        self.trained_tok_name = trained_tok_name
+        self._ptb = TreebankWordTokenizer()
+
+        # If no pretrained name given, start with only [UNK]
+        if not trained_tok_name:
+            self.vocab = ["[UNK]"]
+        else:
+            vocab_file = Path(TOKENIZER_PATH) / trained_tok_name / "vocabulary.json"
+            if vocab_file.exists():
+                with open(vocab_file, 'r', encoding='utf-8') as f:
+                    self.vocab = json.load(f)
+            else:
+                logger.warning(f"Vocab not found for {trained_tok_name}, using [UNK]")
+                self.vocab = ["[UNK]"]
+
+        self.token_to_id = {tok: i for i, tok in enumerate(self.vocab)}
+        self.id_to_token = {i: tok for i, tok in enumerate(self.vocab)}
+
+    def _tokenize(self, text: str):
+        return self._ptb.tokenize(text)
+
+    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+        # load from file if path given
+        path = Path(text)
+        if path.is_file():
+            text = path.read_text(encoding='utf-8')
+
+        tokens = self._tokenize(text)
+
+        if add_special_tokens:
+            for special in ["[START]", "[END]"]:
+                if special not in self.token_to_id:
+                    idx = len(self.token_to_id)
+                    self.token_to_id[special] = idx
+                    self.id_to_token[idx] = special
+                    self.vocab.append(special)
+            tokens = ["[START]"] + tokens + ["[END]"]
+
+        # extend vocab on the fly
+        for tok in tokens:
+            if tok not in self.token_to_id:
+                idx = len(self.token_to_id)
+                self.token_to_id[tok] = idx
+                self.id_to_token[idx] = tok
+                self.vocab.append(tok)
+
+        ids = [ self.token_to_id[t] for t in tokens ]
+        input_ids = torch.tensor([ids], dtype=torch.long)
+        attention_mask = torch.ones_like(input_ids)
+
+        return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
+
+    def decode(self, encoding: BatchEncoding):
+        seq = encoding["input_ids"].tolist()[0]
+        tokens = [ self.id_to_token.get(i, "[UNK]") for i in seq ]
+        # strip special tokens
+        return [t for t in tokens if t not in ("[START]", "[END]")]
+
+    @classmethod
+    def is_available(cls):
+        return True
+
+    @classmethod
+    def train(cls):
+        raise NotImplementedError("PennTreebankTokenizer has no trainable vocab.")
+    
+    # Build a vocabulary from PTB tokenization
+    def build_ptb_vocab(corpus_path: str,
+                       output_path: str,
+                       min_freq: int = 1):
+       """
+       Reads `corpus_path` (one sentence per line), tokenizes with
+       TreebankWordTokenizer, counts frequencies, filters by `min_freq`,
+       sorts, indexes and writes a JSON vocab to `output_path`.
+       """
+       
+
+       freq = {}
+       tok = TreebankWordTokenizer()
+       with open(corpus_path, encoding="utf-8") as f:
+           for line in f:
+               for t in tok.tokenize(line):
+                   freq[t] = freq.get(t, 0) + 1
+
+       # apply threshold, sort tokens, assign IDs
+       tokens = sorted([t for t, c in freq.items() if c >= min_freq])
+       vocab = {t: i for i, t in enumerate(tokens)}
+
+       with open(output_path, "w", encoding="utf-8") as out:
+           json.dump(vocab, out, ensure_ascii=False, indent=2)
+       logger.info(f"Wrote {len(vocab)} PTB tokens to {output_path!r}")
+
+
 @click.group()
 def cli():
     pass
@@ -300,6 +403,13 @@ def cli():
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
 @click.option('--pattern', type=str, default=None, help='Regex whitespace pattern to use for this dataset')  # part of the class
 @click.argument('name')  # Remove the help parameter as it's not supported for arguments
+#@cli.command("build-vocab")
+#@click.argument("corpus",  type=click.Path(exists=True))
+#@click.argument("outjson", type=click.Path())
+#@click.option("--min-freq", default=1, help="Keep tokens seen ≥ this many times")
+#def build_vocab_cmd(corpus, outjson, min_freq):
+#    build_ptb_vocab(corpus, outjson, min_freq)
+
 def train(dataset: str, max_size: int, pattern: Optional[str], name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
