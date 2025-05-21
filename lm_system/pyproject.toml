@@ -16,6 +16,7 @@ pyyaml = "^6.0.2"
 torch = "^2.6.0"
 numpy = "^2.2.5"
 transformers = "^4.51.3"
+uvicorn = "^0.34.2"
 
 
 [build-system]

@@ -67,19 +67,38 @@ async def generate(
     try:
         logger.info(f"Generating text with model '{trained_model_name}' and tokenizer '{tokenizer_name or 'default'}'")
         
-        # Load the requested model
-        model = AutoModel.from_config(trained_model_name)
+        # Load the model config YAML
+        import yaml
+        config_path = Path(cfg.MODEL_PATH) / "config" / f"{trained_model_name}.yaml"
+        if not config_path.exists():
+            error_msg = f"Model config not found: {config_path}"
+            logger.error(error_msg)
+            raise HTTPException(status_code=400, detail=error_msg)
+        with open(config_path, "r") as f:
+            model_config = yaml.safe_load(f)
         
-        # Load the tokenizer if specified
-        tokenizer = None
-        if tokenizer_name:
-            try:
-                tokenizer = Tokenizer.get(tokenizer_name)
-                logger.debug(f"Using explicit tokenizer: {tokenizer_name}")
-            except ValueError as e:
-                error_msg = f"Invalid tokenizer: {str(e)}"
-                logger.error(error_msg)
-                raise HTTPException(status_code=400, detail=error_msg)
+        # Get tokenizer type and trained name
+        tokenizer_type = model_config["tokenizer_type"]
+        trained_tok_name = tokenizer_name or model_config.get("trained_tokenizer_name") or tokenizer_type
+        
+        # Load the tokenizer object
+        try:
+            tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+            logger.debug(f"Using tokenizer: {trained_tok_name}")
+        except Exception as e:
+            error_msg = f"Could not load tokenizer '{trained_tok_name}': {str(e)}"
+            logger.error(error_msg)
+            raise HTTPException(status_code=400, detail=error_msg)
+        
+        # Create the model with the tokenizer
+        from lm_system.models.ngram import NgramModel
+        model = NgramModel(
+            n=model_config["n"],
+            tokenizer=tokenizer,
+            smoothing_method=model_config["smoothing_method"],
+            trained_model_name=trained_model_name
+        )
+        model.load(trained_model_name)
         
         # Create generation config
         generation_config = {
@@ -104,7 +123,7 @@ async def generate(
         return {
             "generated_text": generated_text,
             "model_used": trained_model_name,
-            "tokenizer_used": tokenizer_name if tokenizer_name else "model default"
+            "tokenizer_used": trained_tok_name if trained_tok_name else "model default"
         }
     
     except ValueError as e:
