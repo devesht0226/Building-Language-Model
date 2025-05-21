@@ -95,13 +95,23 @@ libraries to look at for rule tokenization:
 
 ### NOTES
 
+### TODOs
 
+- [ ] Dataset: Gutenberg ready to use for training + implement text loading interface (see week 16)
+- rule-based tokenizer (see week 18)
+- [x] fix pipeline: move stuff to classes that are responsible (see TODO, talk to each other!)
+- [x] Make ngram model configurable (same as tokenizer)
+- [x] Contrastive Search decoding
+
+# Week 21
+
+### NOTES
 
 ### TODOs
 
-- Dataset: Gutenberg ready to use for training + implement text loading interface (see week 16)
-- rule-based tokenizer (see week 18)
+- Dataset: Gutenberg preprocessing/loading
+- Dataset: English Wikipedia
+- rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do - create a list of rules/steps (for example: split before ', don't split after . if the there number before and after)
 - BytePair: Read Paper/Slides, determine parameters (needed/optional)
-- fix pipeline: move stuff to classes that are responsible (see TODO, talk to each other!)
-- Make ngram model configurable (same as tokenizer)
-- Contrastive Search decoding
+- FF neural network language model
+- RNN 

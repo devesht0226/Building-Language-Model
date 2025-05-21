@@ -17,6 +17,7 @@
 
 ## TODO 2
 
+-[ ] Good-Turing, Kneser-Ney
 -[ ] Instruction tuning
 - Reinforcement learning from human feedback
 - Alignment
