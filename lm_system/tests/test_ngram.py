@@ -15,6 +15,8 @@ def small_dataset(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def whitespace_tokenizer():
+    # maybe create this tokenizer to be independent?
+    # all tests fail if this tokenizer is not there
     return Tokenizer.get("whitespace-dev-100")
 
 def test_model_init_valid_invalid(whitespace_tokenizer):

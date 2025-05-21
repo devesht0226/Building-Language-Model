@@ -229,3 +229,7 @@ class AutoModel:
             DeprecationWarning
         )
         return cls.from_pretrained(trained_model_name)
+    
+    # TODO cli interface here, like done in tokenizers
+    # m = Model.get_class('ngram')
+    # m.train(**parameters)
