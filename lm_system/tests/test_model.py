@@ -1,57 +1,62 @@
-"""Tests for the base Model class in lm_system.models.model."""
-
 import pytest
-import os
+import torch
+import yaml
 from pathlib import Path
-from unittest.mock import patch
-
-from lm_system.models.model import Model
-
-
-def test_model_getter():
-    """Test if the Model.get() factory method works correctly"""
-    # Test that invalid models raise an error
-    with pytest.raises(ValueError):
-        Model.get("not_a_model")
+from lm_system.models.model import Model, AutoModel
+from lm_system.models.ngram import NgramModel
+from lm_system.tokenizer import Tokenizer
+from lm_system.dataset import Dataset
+import lm_system.settings as cfg
 
 
-def test_model_get_class():
-    """Test if the Model.get_class() factory method works correctly"""
-    # Test that invalid models raise an error
-    with pytest.raises(ValueError):
-        Model.get_class("not_a_model")
+@pytest.fixture(scope="module")
+def dummy_dataset(tmp_path_factory):
+    path = tmp_path_factory.mktemp("modeldata") / "small.txt"
+    path.write_text("the quick brown fox")
+    Dataset.register("model_test_set", str(path))
+    return "model_test_set"
+
+@pytest.fixture(scope="module")
+def whitespace_tokenizer():
+    return Tokenizer.get("whitespace-dev-100")
 
 
-def test_model_available():
-    """Test that Model.available() returns a list of available models"""
-    # This test mostly verifies that the method doesn't raise an error
-    available_models = Model.available()
-    # The result could be empty if no models are trained, but it should be a list
-    assert isinstance(available_models, list)
+def test_model_get_class_and_get(whitespace_tokenizer):
+    # Registered class
+    klass = Model.get_class("ngram")
+    assert issubclass(klass, Model)
+
+    # Instantiation through get()
+    instance = Model.get("ngram")
+    assert isinstance(instance, Model)
 
 
-def test_model_is_available():
-    """Test the is_available class method"""
-    # Create a mock subclass of Model for testing
-    class MockModel(Model):
-        model_name = "mock_model"
-        
-        def __call__(self, input_ids):
-            pass
-        
-        def train_model(self, dataset, tokenizer):
-            pass
-        
-        def save_model(self, path=None):
-            pass
-        
-        def load_model(self, path=None):
-            pass
-    
-    # Test with missing model file
-    with patch('os.path.exists', return_value=False):
-        assert not MockModel.is_available()
-    
-    # Test with existing model file
-    with patch('os.path.exists', return_value=True):
-        assert MockModel.is_available() 
+def test_model_available(tmp_path):
+    # Simulate a YAML config
+    config_dir = Path(cfg.MODEL_PATH) / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_path = config_dir / "ngram-2-test.yaml"
+    config_content = {
+        "model_type": "ngram",
+        "n": 2,
+        "tokenizer_type": "whitespace",
+        "smoothing_method": "laplace"
+    }
+    with open(config_path, "w") as f:
+        yaml.dump(config_content, f)
+
+    available = Model.available()
+    assert any(m["model_type"] == "ngram" for m in available)
+
+
+def test_automodel_from_pretrained(dummy_dataset, whitespace_tokenizer):
+    # Train and save an ngram model
+    model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="laplace")
+    model.train(dummy_dataset, whitespace_tokenizer)
+    model.save()
+
+    # Now load it back using AutoModel
+    loaded = AutoModel.from_pretrained(model.trained_model_name)
+    assert isinstance(loaded, NgramModel)
+    assert loaded.vocab == model.vocab
+    assert loaded.n == model.n

@@ -1,267 +1,290 @@
-from typing import List, Dict, Any, Optional
+"""Pipeline implementations for various NLP tasks in the lm_system package.
+
+This module provides different pipeline classes for working with language models:
+1. TextGenerationPipeline - For generating text from a prompt
+
+Usage examples:
+>>> from lm_system.pipeline import TextGenerationPipeline
+>>> from lm_system.models import AutoModel
+>>> model = AutoModel.from_config("ngram-2-scientific")
+>>> pipeline = TextGenerationPipeline(model)
+>>> generated_text = pipeline("This is a test", max_length=20)
+"""
+
+from typing import List, Dict, Any, Optional, Union
 import torch
-import os
-import click
 import json
+import logging
+from pathlib import Path
 
 from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
 from lm_system.preprocessor import Preprocessor
-from lm_system.decoding.sampling import Sampling
+from lm_system.decoding.sampling import Sampling, GreedySampling, TopKSampling, TopPSampling, BeamSearch
 import lm_system.settings as cfg
+
+# Initialize preprocessor - updated to use "input" instead of "input_preprocessor"
+PREPROCESSOR = Preprocessor.get("input")
+
+# Set up module-level logger
+logger = logging.getLogger(__name__)
 
 
 class Pipeline:
-    """A pipeline that assembles all components for language model inference"""
-
-    def __init__(self, model_name: str, tokenizer_name: str = "whitespace", 
-                 preprocessor_name: str = "input", sampling_name: str = "greedy"):
-        """Instantiate the pipeline with all necessary components
+    """Base class for all NLP pipelines.
+    
+    This class defines the common interface for all pipeline implementations.
+    Subclasses should implement the __call__ method to provide specific functionality.
+    """
+    
+    def __init__(self, model: Model, tokenizer: Optional[Tokenizer] = None):
+        """Initialize the pipeline with a model and optional tokenizer.
         
-        Args:
-            model_name: Name of the model to use
-            tokenizer_name: Name of the tokenizer to use
-            preprocessor_name: Name of the preprocessor to use
-            sampling_name: Name of the sampling method to use for decoding
+        :param model: A language model instance
+        :type model: Model
+        :param tokenizer: Optional tokenizer instance. If None, will use model's methods
+        :type tokenizer: Optional[Tokenizer]
         """
-        # Load the model
-        self.model = Model.get(model_name)
+        self.model = model
+        self.tokenizer = tokenizer
+    
+    def __call__(self, *args, **kwargs):
+        """Execute the pipeline.
         
-        # Load the tokenizer
-        self.tokenizer = Tokenizer.get(tokenizer_name)
+        This method should be implemented by subclasses.
         
-        # Load the preprocessor
-        self.preprocessor = Preprocessor.get(preprocessor_name)
-        
-        # Load the sampling method
-        self.sampler = Sampling.get(sampling_name)
-        
-        # Store configuration
-        self.config = {
-            "model": model_name,
-            "tokenizer": tokenizer_name,
-            "preprocessor": preprocessor_name,
-            "sampling": sampling_name
-        }
-        
-        print(f"Pipeline initialized with: {self.config}")
-
-    def set_sampler(self, sampling_name: str, **kwargs):
-        """Change the sampling method
-        
-        Args:
-            sampling_name: Name of the sampling method
-            **kwargs: Additional parameters for the sampling method
+        :raises NotImplementedError: If the subclass does not implement this method
         """
-        sampler_class = Sampling.get_class(sampling_name)
-        self.sampler = sampler_class(**kwargs)
-        self.config["sampling"] = sampling_name
-        print(f"Sampling method set to: {sampling_name}")
+        raise NotImplementedError("Subclasses must implement __call__")
 
-    def __call__(self, prompt: str, max_length: int = 50) -> str:
-        """Run the pipeline on the prompt to generate text
+
+class TextGenerationPipeline(Pipeline):
+    """Pipeline for text generation tasks.
+    
+    This pipeline takes a text prompt and generates additional text using the model.
+    It handles tokenization and text generation in a single call.
+    """
+    
+    def _tokenize(self, text: str) -> List[int]:
+        """Tokenize text using either the explicit tokenizer or model's method, returning token IDs."""
+        if self.tokenizer is not None:
+            tokens = self.tokenizer.tokenize(text)
+            # Convert tokens (strings) to token IDs (ints)
+            if hasattr(self.tokenizer, "token_to_id"):
+                return [self.tokenizer.token_to_id.get(tok, self.tokenizer.token_to_id.get("[UNK]", 0)) for tok in tokens]
+            else:
+                raise ValueError("Tokenizer does not have a token_to_id mapping.")
+        elif hasattr(self.model, 'tokenize'):
+            return self.model.tokenize(text)
+        else:
+            raise ValueError("No tokenizer available. Provide a tokenizer or use a model with tokenize method.")
+    
+    def _decode(self, tokens: List[int]) -> str:
+        """Decode tokens using either the explicit tokenizer or model's method.
         
-        Args:
-            prompt: The input text prompt
-            max_length: Maximum number of tokens to generate
-            
-        Returns:
-            str: The generated text
+        :param tokens: List of token IDs to decode
+        :type tokens: List[int]
+        :return: Decoded text
+        :rtype: str
+        :raises ValueError: If no decoding method is available
         """
-        # Preprocess the prompt
-        processed_text = self.preprocessor(prompt)
+        if self.tokenizer is not None:
+            # Pass list of token IDs directly, not a BatchEncoding
+            if hasattr(self.tokenizer, 'decode'):
+                return self.tokenizer.decode(tokens)
+            else:
+                raise ValueError("Tokenizer does not have a decode method.")
+        elif hasattr(self.model, 'decode'):
+            return self.model.decode(tokens)
+        else:
+            raise ValueError("No decoder available. Provide a tokenizer or use a model with decode method.")
+    
+    def __call__(self, text: str, max_length: int = 20, temperature: float = 1.0, 
+                top_k: Optional[int] = None, top_p: Optional[float] = None,
+                sampling: str = "greedy", num_beams: Optional[int] = None,
+                repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
+                early_stopping: bool = False, alpha: float = 0.6, 
+                history_size: int = 20, **kwargs) -> str:
+        """Generate text based on the provided prompt.
         
-        # Tokenize the processed text
-        encoding = self.tokenizer(processed_text)
-        input_ids = encoding["input_ids"]
+        :param text: The text prompt to continue from
+        :type text: str
+        :param max_length: Maximum number of new tokens to generate
+        :type max_length: int
+        :param temperature: Controls randomness (1.0 = normal, <1.0 = more deterministic)
+        :type temperature: float
+        :param top_k: Parameter for top-k sampling
+        :type top_k: Optional[int]
+        :param top_p: Parameter for nucleus sampling (top-p)
+        :type top_p: Optional[float]
+        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search', 'contrastive')
+        :type sampling: str
+        :param num_beams: Number of beams for beam search
+        :type num_beams: Optional[int]
+        :param repetition_penalty: Penalty for repeating tokens (1.0 = no penalty)
+        :type repetition_penalty: float
+        :param no_repeat_ngram_size: Size of n-grams that should not repeat
+        :type no_repeat_ngram_size: int
+        :param early_stopping: Whether to stop beam search early (for beam search only)
+        :type early_stopping: bool
+        :param alpha: Weight for the degeneration penalty in contrastive search (0-1)
+        :type alpha: float
+        :param history_size: Number of previous tokens to consider for similarity in contrastive search
+        :type history_size: int
+        :return: The generated text including the original prompt
+        :rtype: str
+        """
+        # Check if model has built-in generation with all needed parameters
+        if hasattr(self.model, 'generate'):
+            generation_config = {
+                'max_length': max_length,
+                'temperature': temperature,
+                'top_k': top_k,
+                'top_p': top_p,
+                'sampling': sampling,
+                'num_beams': num_beams,
+                'repetition_penalty': repetition_penalty,
+                'no_repeat_ngram_size': no_repeat_ngram_size,
+                'early_stopping': early_stopping,
+                'alpha': alpha,
+                'history_size': history_size,
+                'tokenizer': self.tokenizer  # Pass tokenizer to model if it supports it
+            }
+            return self.model.generate(text, **generation_config)
         
-        # Remember the length of the original prompt
-        original_length = input_ids.shape[1]
+        # Fallback implementation for models without built-in generation
+        logger.info(f"Using fallback text generation with {max_length} tokens and {sampling} sampling")
         
-        # Start with the tokenized prompt
-        generated_ids = input_ids[0].tolist()
+        # Tokenize the prompt
+        tokens = self._tokenize(text)
+        original_length = len(tokens)
+        input_tensor = None
         
-        # Track whether we're finished generating
-        is_done = False
+        # Track generated tokens to apply repetition penalty if needed
+        generated_token_history = []
+        
+        # Initialize appropriate sampler based on parameters
+        if sampling == "greedy":
+            sampler = GreedySampling()
+        elif sampling == "top_k" and top_k is not None:
+            sampler = TopKSampling(k=top_k, temperature=temperature)
+        elif sampling == "top_p" and top_p is not None:
+            sampler = TopPSampling(p=top_p, temperature=temperature)
+        elif sampling == "beam_search" and num_beams is not None:
+            sampler = BeamSearch(beam_width=num_beams, max_length=max_length)
+            # Initialize beam search with current tokens and model
+            sampler.initialize(tokens, model=self.model, tokenizer=self.tokenizer)
+            return self._generate_with_beam_search(sampler, tokens, max_length, early_stopping)
+        elif sampling == "contrastive":
+            from lm_system.decoding.sampling import ContrastiveSearch
+            # Try to load embeddings if available
+            embeddings = kwargs.get('embeddings', None)
+            sampler = ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
+        else:
+            # Default to temperature sampling
+            sampler = Sampling.get("temperature", temperature=temperature)
         
         # Generate tokens one by one
-        for i in range(max_length):
-            # Convert the current sequence to a tensor
-            current_ids = torch.tensor([generated_ids])
+        for _ in range(max_length):
+            # Prepare input for model
+            input_tensor = torch.tensor([tokens])
             
-            # Get model predictions
+            # Get logits for next token
             with torch.no_grad():
-                logits = self.model(current_ids)
+                outputs = self.model(input_tensor)
             
-            # Get the logits for the next token (last position)
-            next_token_logits = logits[0, -1, :]
+            if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
+                next_token_logits = outputs[0, -1, :]
+            else:  # [batch, vocab]
+                next_token_logits = outputs[0, :]
             
-            # Sample the next token using the chosen sampling method
-            next_token_id = self.sampler(next_token_logits)
+            # Apply repetition penalty if needed
+            if repetition_penalty != 1.0 and len(generated_token_history) > 0:
+                for token_id in set(generated_token_history):
+                    next_token_logits[token_id] /= repetition_penalty
             
-            # Append the new token to the sequence
-            generated_ids.append(next_token_id)
+            # Apply n-gram repetition prevention if needed
+            if no_repeat_ngram_size > 0 and len(tokens) >= no_repeat_ngram_size:
+                self._prevent_ngram_repetition(tokens, next_token_logits, no_repeat_ngram_size)
             
-            # Check if we've generated an end token or special sequence
-            if next_token_id == self.tokenizer.token_to_id.get("[END]", -1):
-                is_done = True
+            # Sample next token
+            next_token_id = sampler(next_token_logits)
+            
+            # Add to generated sequence
+            tokens.append(next_token_id)
+            generated_token_history.append(next_token_id)
+            
+            # Check for EOS token or other stopping criteria
+            if hasattr(self.model, 'eos_token_id') and next_token_id == self.model.eos_token_id:
                 break
-            
-            # For safety, also stop if we've generated too many special tokens in a row
-            if i >= 5:
-                last_5_ids = generated_ids[-5:]
-                last_5_tokens = [self.tokenizer.decode_token(id) for id in last_5_ids]
-                special_count = sum(1 for t in last_5_tokens if t in ["[UNK]", "[PAD]", "[START]", "[END]"])
-                if special_count >= 4:
-                    break
+            elif self.tokenizer is not None and hasattr(self.tokenizer, 'eos_token_id') and next_token_id == self.tokenizer.eos_token_id:
+                break
         
-        # Decode the generated tokens back to text
-        # Create a BatchEncoding with the generated IDs
-        full_encoding = {
-            "input_ids": torch.tensor([generated_ids]),
-            "attention_mask": torch.ones(1, len(generated_ids))
-        }
-        tokens = self.tokenizer.decode(full_encoding)
+        # Reset sampler state if it has a reset method (for stateful samplers)
+        if hasattr(sampler, 'reset'):
+            sampler.reset()
         
-        # Special tokens to filter out
-        special_tokens = ["[UNK]", "[PAD]", "[START]", "[END]"]
+        # Decode the full sequence
+        return self._decode(tokens)
+    
+    def _prevent_ngram_repetition(self, tokens: List[int], logits: torch.Tensor, n: int):
+        """Prevent repeating n-grams by setting their probabilities to -inf.
         
-        # Split into prompt tokens and generated tokens
-        prompt_tokens = tokens[:original_length]
-        generated_tokens = tokens[original_length:]
-        
-        # Filter out special tokens from the generated part
-        output_tokens = [t for t in generated_tokens if t not in special_tokens]
-        
-        # If no tokens were generated or all were special tokens, try to return at least something
-        if not output_tokens:
-            # Try to get at least the first non-special token if one exists
-            all_non_special = [t for t in generated_tokens if t not in special_tokens]
-            if all_non_special:
-                return " ".join(all_non_special)
-            
-            # If we have nothing, as a last resort return a default message
-            return "<no text generated>"
-        
-        # Build the output string from the filtered tokens
-        generated_str = " ".join(output_tokens)
-        
-        # Return just the generated part
-        return generated_str
-
-    def save_config(self, path: Optional[str] = None):
-        """Save the pipeline configuration
-        
-        Args:
-            path: Path to save the configuration, defaults to cfg.MODEL_PATH/pipeline.json
+        :param tokens: List of current tokens
+        :param logits: Logits tensor to modify
+        :param n: Size of n-grams to prevent
         """
-        if path is None:
-            path = os.path.join(cfg.MODEL_PATH, "pipeline.json")
-        
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        
-        with open(path, "w") as f:
-            json.dump(self.config, f, indent=2)
-        
-        print(f"Pipeline configuration saved to: {path}")
-    
-    @classmethod
-    def from_config(cls, path: str):
-        """Load a pipeline from a configuration file
-        
-        Args:
-            path: Path to the configuration file
+        if len(tokens) < n:
+            return
             
-        Returns:
-            Pipeline: A new pipeline instance
+        # Get all n-grams from the token sequence
+        current_ngrams = {}
+        for i in range(len(tokens) - n + 1):
+            ngram = tuple(tokens[i:i+n-1])
+            if ngram in current_ngrams:
+                current_ngrams[ngram].append(tokens[i+n-1])
+            else:
+                current_ngrams[ngram] = [tokens[i+n-1]]
+                
+        # Check if generating any token would create a repeating n-gram
+        if len(tokens) >= n - 1:
+            last_ngram = tuple(tokens[-(n-1):])
+            if last_ngram in current_ngrams:
+                for token_id in current_ngrams[last_ngram]:
+                    logits[token_id] = float('-inf')
+    
+    def _generate_with_beam_search(self, beam_search, initial_tokens, max_length, early_stopping=False):
+        """Helper method for beam search generation.
+        
+        :param beam_search: Initialized beam search sampler
+        :param initial_tokens: Initial token sequence
+        :param max_length: Maximum generation length
+        :param early_stopping: Whether to stop when all beams are finished
+        :return: Generated text
         """
-        with open(path, "r") as f:
-            config = json.load(f)
+        # First step is already done in the initialization
         
-        return cls(
-            model_name=config["model"],
-            tokenizer_name=config["tokenizer"],
-            preprocessor_name=config["preprocessor"],
-            sampling_name=config["sampling"]
-        )
-
-
-@click.group()
-def cli():
-    """Command-line interface for the language model pipeline"""
-    pass
-
-
-@cli.command()
-@click.option("--model", type=str, required=True, help="Model name")
-@click.option("--tokenizer", type=str, default="whitespace", help="Tokenizer name")
-@click.option("--preprocessor", type=str, default="input", help="Preprocessor name")
-@click.option("--sampling", type=str, default="greedy", help="Sampling method")
-@click.option("--output", type=str, default=None, help="Path to save the configuration")
-def create(model: str, tokenizer: str, preprocessor: str, sampling: str, output: str):
-    """Create a new pipeline with the specified components"""
-    pipeline = Pipeline(
-        model_name=model,
-        tokenizer_name=tokenizer,
-        preprocessor_name=preprocessor,
-        sampling_name=sampling
-    )
-    
-    pipeline.save_config(output)
-    
-    print(f"Pipeline created successfully with model={model}, tokenizer={tokenizer}, "
-          f"preprocessor={preprocessor}, sampling={sampling}")
-
-
-@cli.command()
-@click.option("--config", type=str, default=None, help="Path to the pipeline configuration file")
-@click.option("--model", type=str, default=None, help="Model name")
-@click.option("--tokenizer", type=str, default=None, help="Tokenizer name")
-@click.option("--preprocessor", type=str, default=None, help="Preprocessor name")
-@click.option("--sampling", type=str, default=None, help="Sampling method")
-@click.option("--temperature", type=float, default=1.0, help="Temperature for sampling")
-@click.option("--max-length", type=int, default=50, help="Maximum generation length")
-@click.argument("prompt", required=True)
-def generate(config: str, model: str, tokenizer: str, preprocessor: str, 
-             sampling: str, temperature: float, max_length: int, prompt: str):
-    """Generate text using the language model pipeline"""
-    if config is not None:
-        # Load pipeline from config
-        pipeline = Pipeline.from_config(config)
-    else:
-        # Use provided components or defaults
-        model = model or "bigram"
-        tokenizer = tokenizer or "whitespace"
-        preprocessor = preprocessor or "input"
-        sampling = sampling or "greedy"
+        # Continue until max length or until beam search is finished
+        for _ in range(max_length):
+            if beam_search.is_finished() and early_stopping:
+                break
+                
+            # Generate next step
+            next_token_id = beam_search()
+            
+            # If beam search returns None, it means it's finished
+            if next_token_id is None:
+                break
         
-        pipeline = Pipeline(
-            model_name=model,
-            tokenizer_name=tokenizer,
-            preprocessor_name=preprocessor,
-            sampling_name=sampling
-        )
-    
-    # Set temperature if using a temperature-based sampler
-    if sampling in ["random", "top-k"]:
-        pipeline.set_sampler(sampling, temperature=temperature)
-    
-    # Generate text
-    generated_text = pipeline(prompt, max_length=max_length)
-    
-    # Display results
-    print("\n" + "="*50)
-    print(f"Prompt: \"{prompt}\"")
-    print("-"*50)
-    if generated_text:
-        print(f"Generated: \"{generated_text}\"")
-        print(f"Complete text: \"{prompt} {generated_text}\"")
-    else:
-        print("No text was generated.")
-    print("="*50 + "\n")
-    
-    return generated_text
+        # Get the best sequence
+        best_sequence = beam_search.get_best_sequence()
+        
+        # Reset beam search state
+        beam_search.reset()
+        
+        # Decode the best sequence
+        return self._decode(best_sequence)
 
 
 if __name__ == "__main__":
-    cli()
+    pass

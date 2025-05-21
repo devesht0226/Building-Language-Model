@@ -13,3 +13,5 @@ MODEL_PATH.mkdir(exist_ok=True, parents=True)
 
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
 TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
+
+# TODO code that loads all of the configurations in variables

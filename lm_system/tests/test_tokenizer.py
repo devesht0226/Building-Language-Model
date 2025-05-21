@@ -7,8 +7,10 @@ def test_tokenizer_getter():
     with pytest.raises(ValueError):
         Tokenizer.get("not_a_tokenizer")
 
+    # TODO changed due to configuration, update test to reflect this. 
     for tokenizer_name in Tokenizer.available():
-        Tokenizer.get(tokenizer_name)
+        #Tokenizer.get(tokenizer_name)
+        Tokenizer.get(tokenizer_name, trained_tok_name=tokenizer_name)
 
 def test_batch_encoding():
     """ TODO """
@@ -17,6 +19,7 @@ def test_batch_encoding():
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
     tokenizer = Tokenizer.get('whitespace')
+    #tokenizer = Tokenizer.get('whitespace-dev-100')
     test_text = "the quick brown fox"
     
     # Test the internal _tokenize method which returns raw tokens
@@ -35,3 +38,27 @@ def test_whitespace():
     tokens = tokenizer.decode(encoding)
     print("Decoded tokens:", tokens)
     assert tokens == ["the", "quick", "brown", "fox"]
+    tokenizer = Tokenizer.get('whitespace', trained_tok_name='whitespace')
+    tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
+    assert tokens == ["the", "quick", "brown", "fox"]
+
+def test_penntreebank(): #rule-based-tokenizer
+    """Test if the penntreebank tokenizer works as expected"""
+    tok = Tokenizer.get("penntreebank")
+    text = "He can't visit John's house, can he?"
+    raw = tok._tokenize(text)
+    assert raw == ["He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]
+    enc = tok(text)
+    assert isinstance(enc["input_ids"], torch.Tensor)
+    assert isinstance(enc["attention_mask"], torch.Tensor)
+    assert tok.decode(enc) == raw
+
+# TODO make test for training whitespace tokenizer
+# data = "lorem impsum"
+# check if files are there
+# check if vocabulary is correct
+
+# TODO
+# Test creating a dummy tokenizer whitespace-dev-100 (all files there, all files correct)
+# Test what when files are already there/not there/ parent directories don't exist
+# Test loading the config: Tokenizer.available() returns `whitespace-dev-100` if and only if the files (config, vocab) are there

@@ -47,14 +47,61 @@ libraries to look at for rule tokenization:
 - nltk
 - textblob
 
+### TODOs
+
+- Dataset: Gutenberg ready to use for training + implement text loading interface
+-[x] define pipeline and common interface for decoder + lm output
+-[x] decoder: combine scoring and sampling
+-[x] train dev whitespace tokenizers with different voc sizes and load them
+- whitespace tokenizer training tests
+- rule-based tokenizer
+- Make ngram model configurable (same as tokenizer)
+-[x] generalize bi to n gram with parameters
+
+# Week 18
+
+### NOTES
+
+- Do not commit data to git repositories ever
+- Work with paths: https://docs.python.org/3/library/pathlib.html
+- logging: https://docs.python.org/3/library/logging.html
+- logging https://github.com/explosion/wasabi
+- config saving: https://pyyaml.org/wiki/PyYAMLDocumentation
+- Docstrings: https://sphinx-rtd-tutorial.readthedocs.io/en/latest/docstrings.html
+
+libraries to look at for rule tokenization:
+- nltk
+- textblob
+
 
 ### TODOs
 
 - Dataset: Gutenberg ready to use for training + implement text loading interface
-- define pipeline and common interface for decoder + lm output
-- decoder: combine scoring and sampling
-- train dev whitespace tokenizers with different voc sizes and load them
-- whitespace tokenizer training tests
-- rule-based tokenizer
+-[x] use logging framework instead of print (to also write logs to file)
+-[x] change all pathing to pathlib
+-[x] tokenizer configuration and loading
+-[x] whitespace tokenizer training tests
+-[] rule-based tokenizer
+-[x] decoding: implement, look at TODOs
+-[] Make ngram model configurable (same as tokenizer)
+
+# Week 19
+
+- Skipped because Matti was not there.
+
+# Week 20
+
+- Asker, Hevin, and Shubham excused
+
+### NOTES
+
+
+
+### TODOs
+
+- Dataset: Gutenberg ready to use for training + implement text loading interface (see week 16)
+- rule-based tokenizer (see week 18)
+- BytePair: Read Paper/Slides, determine parameters (needed/optional)
+- fix pipeline: move stuff to classes that are responsible (see TODO, talk to each other!)
 - Make ngram model configurable (same as tokenizer)
-- generalize bi to n gram with parameters
+- Contrastive Search decoding
