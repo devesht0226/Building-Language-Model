@@ -9,7 +9,8 @@ def test_tokenizer_getter():
 
     # TODO changed due to configuration, update test to reflect this. 
     for tokenizer_name in Tokenizer.available():
-        Tokenizer.get(tokenizer_name)
+        #Tokenizer.get(tokenizer_name)
+        Tokenizer.get(tokenizer_name, trained_tok_name=tokenizer_name)
 
 def test_batch_encoding():
     """ TODO """
@@ -17,7 +18,8 @@ def test_batch_encoding():
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
-    tokenizer = Tokenizer.get('whitespace-dev-100')
+    tokenizer = Tokenizer.get('whitespace')
+    #tokenizer = Tokenizer.get('whitespace-dev-100')
     test_text = "the quick brown fox"
     
     # Test the internal _tokenize method which returns raw tokens
@@ -36,9 +38,20 @@ def test_whitespace():
     tokens = tokenizer.decode(encoding)
     print("Decoded tokens:", tokens)
     assert tokens == ["the", "quick", "brown", "fox"]
-    tokenizer = Tokenizer.get('whitespace') # TODO fails probabaly, update to load via 'trained_tok_name"
+    tokenizer = Tokenizer.get('whitespace', trained_tok_name='whitespace')
     tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
     assert tokens == ["the", "quick", "brown", "fox"]
+
+def test_penntreebank(): #rule-based-tokenizer
+    """Test if the penntreebank tokenizer works as expected"""
+    tok = Tokenizer.get("penntreebank")
+    text = "He can't visit John's house, can he?"
+    raw = tok._tokenize(text)
+    assert raw == ["He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]
+    enc = tok(text)
+    assert isinstance(enc["input_ids"], torch.Tensor)
+    assert isinstance(enc["attention_mask"], torch.Tensor)
+    assert tok.decode(enc) == raw
 
 # TODO make test for training whitespace tokenizer
 # data = "lorem impsum"
