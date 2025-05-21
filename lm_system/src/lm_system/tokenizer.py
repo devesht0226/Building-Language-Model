@@ -275,9 +275,14 @@ class WhitespaceTokenizer(Tokenizer):
                            encoding="utf-8")
 
         # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
-        logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")    
+        logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
+    
     def decode(self, encoding: BatchEncoding) -> List[str]:
-        """ Takes a `BatchEncoding`, decodes the token_ids, and returns a string.  """
+        """Takes a BatchEncoding or a list of token IDs and returns a string."""
+        # If input is a list of ints, decode directly
+        if isinstance(encoding, list):
+            return " ".join([self.id_to_token.get(i, '[UNK]') for i in encoding])
+        # Otherwise, assume BatchEncoding
         ids = encoding['input_ids'].tolist()
         seq_ids = ids[0] if isinstance(ids[0], list) else ids
         # Convert IDs to tokens but exclude special tokens [START] and [END]
@@ -293,6 +298,10 @@ class WhitespaceTokenizer(Tokenizer):
         # TODO This check should not check the class, but return a list of all availabel configurations
         """        
         return True
+
+    def tokenize(self, text: str) -> list:
+        """Public method to tokenize text, matching pipeline/model expectations."""
+        return self._tokenize(text)
 
 
 class PennTreebankTokenizer(Tokenizer):

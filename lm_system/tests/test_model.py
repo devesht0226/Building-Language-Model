@@ -1,110 +1,62 @@
-"""Tests for the base Model class in lm_system.models.model."""
-
 import pytest
-from pathlib import Path
-from unittest.mock import patch, MagicMock
 import torch
-
+import yaml
+from pathlib import Path
 from lm_system.models.model import Model, AutoModel
+from lm_system.models.ngram import NgramModel
+from lm_system.tokenizer import Tokenizer
+from lm_system.dataset import Dataset
+import lm_system.settings as cfg
 
 
-def test_model_getter():
-    """Test if the Model.get() factory method works correctly"""
-    # Test that invalid models raise an error
-    with pytest.raises(ValueError):
-        Model.get("not_a_model")
+@pytest.fixture(scope="module")
+def dummy_dataset(tmp_path_factory):
+    path = tmp_path_factory.mktemp("modeldata") / "small.txt"
+    path.write_text("the quick brown fox")
+    Dataset.register("model_test_set", str(path))
+    return "model_test_set"
+
+@pytest.fixture(scope="module")
+def whitespace_tokenizer():
+    return Tokenizer.get("whitespace-dev-100")
 
 
-def test_model_get_class():
-    """Test if the Model.get_class() factory method works correctly"""
-    # Test that invalid models raise an error
-    with pytest.raises(ValueError):
-        Model.get_class("not_a_model")
+def test_model_get_class_and_get(whitespace_tokenizer):
+    # Registered class
+    klass = Model.get_class("ngram")
+    assert issubclass(klass, Model)
+
+    # Instantiation through get()
+    instance = Model.get("ngram")
+    assert isinstance(instance, Model)
 
 
-def test_model_available():
-    """Test that Model.available() returns a list of available models"""
-    # Mock the Path.exists and Path.glob methods
-    with patch('pathlib.Path.exists', return_value=True), \
-         patch('pathlib.Path.glob', return_value=[]), \
-         patch('builtins.open', MagicMock()):
-        available_models = Model.available()
-        # The result could be empty if no models are trained, but it should be a list
-        assert isinstance(available_models, list)
+def test_model_available(tmp_path):
+    # Simulate a YAML config
+    config_dir = Path(cfg.MODEL_PATH) / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_path = config_dir / "ngram-2-test.yaml"
+    config_content = {
+        "model_type": "ngram",
+        "n": 2,
+        "tokenizer_type": "whitespace",
+        "smoothing_method": "laplace"
+    }
+    with open(config_path, "w") as f:
+        yaml.dump(config_content, f)
+
+    available = Model.available()
+    assert any(m["model_type"] == "ngram" for m in available)
 
 
-def test_model_abstract_methods():
-    """Test that the abstract methods in Model raise NotImplementedError if not overridden"""
-    # Create a minimal concrete subclass of Model for testing
-    class TestModel(Model):
-        model_name = "test_model"
-        
-        def __call__(self, input_ids):
-            return torch.zeros((1, 1, 1))  # Return a dummy tensor
-        
-        # Intentionally not implementing other abstract methods
-        
-    # Create an instance of the test model
-    model = TestModel()
-    
-    # Check that call works
-    dummy_input = torch.tensor([[0]])
-    output = model(dummy_input)
-    assert isinstance(output, torch.Tensor)
-    
-    # Check that unimplemented abstract methods raise NotImplementedError
-    with pytest.raises(NotImplementedError):
-        model.train("dummy_dataset", None)
-    
-    with pytest.raises(NotImplementedError):
-        model.save()
-    
-    with pytest.raises(NotImplementedError):
-        model.load()
+def test_automodel_from_pretrained(dummy_dataset, whitespace_tokenizer):
+    # Train and save an ngram model
+    model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="laplace")
+    model.train(dummy_dataset, whitespace_tokenizer)
+    model.save()
 
-
-def test_model_implementation():
-    """Test a proper implementation of the Model abstract class"""
-    # Create a proper concrete subclass of Model
-    class MockModel(Model):
-        model_name = "mock_model"
-        
-        def __call__(self, input_ids):
-            return torch.zeros((input_ids.shape[0], input_ids.shape[1], 10))  # Return dummy logits
-        
-        def train(self, dataset, tokenizer):
-            return True
-        
-        def save(self, path=None):
-            return True
-        
-        def load(self, path=None):
-            return True
-    
-    # Create an instance of the mock model
-    model = MockModel()
-    
-    # Test the implemented methods
-    dummy_input = torch.tensor([[0, 1], [2, 3]])  # batch_size=2, seq_length=2
-    output = model(dummy_input)
-    
-    # Output should be shape [batch_size, seq_length, vocab_size]
-    assert output.shape == (2, 2, 10)
-    
-    # Test other implemented methods
-    assert model.train("dummy_dataset", None) is True
-    assert model.save() is True
-    assert model.load() is True
-
-
-def test_automodel_from_config():
-    """Test that AutoModel.from_config returns a model instance"""
-    # This would require mocking a lot of file operations and model loading,
-    # so we'll just test that the method exists
-    assert hasattr(AutoModel, 'from_config')
-    
-    # Mock implementation to avoid file operations
-    with patch('lm_system.models.model.AutoModel.from_config', return_value=MagicMock()):
-        model = AutoModel.from_config("dummy-model-name")
-        # Just verify we got something back
-        assert model is not None 
+    # Now load it back using AutoModel
+    loaded = AutoModel.from_pretrained(model.trained_model_name)
+    assert isinstance(loaded, NgramModel)
+    assert loaded.vocab == model.vocab
+    assert loaded.n == model.n

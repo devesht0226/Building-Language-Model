@@ -2,8 +2,6 @@
 
 This module provides different pipeline classes for working with language models:
 1. TextGenerationPipeline - For generating text from a prompt
-2. TextCompletionPipeline - For predicting the next word/token in a sequence
-3. PerplexityPipeline - For calculating perplexity of text sequences
 
 Usage examples:
 >>> from lm_system.pipeline import TextGenerationPipeline
@@ -11,9 +9,6 @@ Usage examples:
 >>> model = AutoModel.from_config("ngram-2-scientific")
 >>> pipeline = TextGenerationPipeline(model)
 >>> generated_text = pipeline("This is a test", max_length=20)
-
->>> from lm_system.pipeline import PerplexityPipeline 
->>> perplexity_results = PerplexityPipeline(model)("The model will calculate perplexity for this text")
 """
 
 from typing import List, Dict, Any, Optional, Union
@@ -71,16 +66,14 @@ class TextGenerationPipeline(Pipeline):
     """
     
     def _tokenize(self, text: str) -> List[int]:
-        """Tokenize text using either the explicit tokenizer or model's method.
-        
-        :param text: Text to tokenize
-        :type text: str
-        :return: List of token IDs
-        :rtype: List[int]
-        :raises ValueError: If no tokenization method is available
-        """
+        """Tokenize text using either the explicit tokenizer or model's method, returning token IDs."""
         if self.tokenizer is not None:
-            return self.tokenizer.tokenize(text)
+            tokens = self.tokenizer.tokenize(text)
+            # Convert tokens (strings) to token IDs (ints)
+            if hasattr(self.tokenizer, "token_to_id"):
+                return [self.tokenizer.token_to_id.get(tok, self.tokenizer.token_to_id.get("[UNK]", 0)) for tok in tokens]
+            else:
+                raise ValueError("Tokenizer does not have a token_to_id mapping.")
         elif hasattr(self.model, 'tokenize'):
             return self.model.tokenize(text)
         else:
@@ -96,17 +89,22 @@ class TextGenerationPipeline(Pipeline):
         :raises ValueError: If no decoding method is available
         """
         if self.tokenizer is not None:
-            return self.tokenizer.decode(tokens)
+            # Pass list of token IDs directly, not a BatchEncoding
+            if hasattr(self.tokenizer, 'decode'):
+                return self.tokenizer.decode(tokens)
+            else:
+                raise ValueError("Tokenizer does not have a decode method.")
         elif hasattr(self.model, 'decode'):
             return self.model.decode(tokens)
         else:
             raise ValueError("No decoder available. Provide a tokenizer or use a model with decode method.")
     
     def __call__(self, text: str, max_length: int = 20, temperature: float = 1.0, 
-                 top_k: Optional[int] = None, top_p: Optional[float] = None,
-                 sampling: str = "greedy", num_beams: Optional[int] = None,
-                 repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
-                 early_stopping: bool = False, **kwargs) -> str:
+                top_k: Optional[int] = None, top_p: Optional[float] = None,
+                sampling: str = "greedy", num_beams: Optional[int] = None,
+                repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
+                early_stopping: bool = False, alpha: float = 0.6, 
+                history_size: int = 20, **kwargs) -> str:
         """Generate text based on the provided prompt.
         
         :param text: The text prompt to continue from
@@ -119,7 +117,7 @@ class TextGenerationPipeline(Pipeline):
         :type top_k: Optional[int]
         :param top_p: Parameter for nucleus sampling (top-p)
         :type top_p: Optional[float]
-        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search')
+        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search', 'contrastive')
         :type sampling: str
         :param num_beams: Number of beams for beam search
         :type num_beams: Optional[int]
@@ -129,6 +127,10 @@ class TextGenerationPipeline(Pipeline):
         :type no_repeat_ngram_size: int
         :param early_stopping: Whether to stop beam search early (for beam search only)
         :type early_stopping: bool
+        :param alpha: Weight for the degeneration penalty in contrastive search (0-1)
+        :type alpha: float
+        :param history_size: Number of previous tokens to consider for similarity in contrastive search
+        :type history_size: int
         :return: The generated text including the original prompt
         :rtype: str
         """
@@ -144,6 +146,8 @@ class TextGenerationPipeline(Pipeline):
                 'repetition_penalty': repetition_penalty,
                 'no_repeat_ngram_size': no_repeat_ngram_size,
                 'early_stopping': early_stopping,
+                'alpha': alpha,
+                'history_size': history_size,
                 'tokenizer': self.tokenizer  # Pass tokenizer to model if it supports it
             }
             return self.model.generate(text, **generation_config)
@@ -171,6 +175,11 @@ class TextGenerationPipeline(Pipeline):
             # Initialize beam search with current tokens and model
             sampler.initialize(tokens, model=self.model, tokenizer=self.tokenizer)
             return self._generate_with_beam_search(sampler, tokens, max_length, early_stopping)
+        elif sampling == "contrastive":
+            from lm_system.decoding.sampling import ContrastiveSearch
+            # Try to load embeddings if available
+            embeddings = kwargs.get('embeddings', None)
+            sampler = ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
         else:
             # Default to temperature sampling
             sampler = Sampling.get("temperature", temperature=temperature)
@@ -210,6 +219,10 @@ class TextGenerationPipeline(Pipeline):
                 break
             elif self.tokenizer is not None and hasattr(self.tokenizer, 'eos_token_id') and next_token_id == self.tokenizer.eos_token_id:
                 break
+        
+        # Reset sampler state if it has a reset method (for stateful samplers)
+        if hasattr(sampler, 'reset'):
+            sampler.reset()
         
         # Decode the full sequence
         return self._decode(tokens)
@@ -271,160 +284,6 @@ class TextGenerationPipeline(Pipeline):
         
         # Decode the best sequence
         return self._decode(best_sequence)
-
-
-class TextCompletionPipeline(Pipeline):
-    """Pipeline for text completion tasks.
-    
-    This pipeline predicts the next word or token given a context.
-    """
-    
-    def _tokenize(self, text: str) -> List[int]:
-        """Tokenize text using either the explicit tokenizer or model's method.
-        
-        :param text: Text to tokenize
-        :type text: str
-        :return: List of token IDs
-        :rtype: List[int]
-        :raises ValueError: If no tokenization method is available
-        """
-        if self.tokenizer is not None:
-            return self.tokenizer.tokenize(text)
-        elif hasattr(self.model, 'tokenize'):
-            return self.model.tokenize(text)
-        else:
-            raise ValueError("No tokenizer available. Provide a tokenizer or use a model with tokenize method.")
-    
-    def _decode(self, tokens: List[int]) -> str:
-        """Decode tokens using either the explicit tokenizer or model's method.
-        
-        :param tokens: List of token IDs to decode
-        :type tokens: List[int]
-        :return: Decoded text
-        :rtype: str
-        :raises ValueError: If no decoding method is available
-        """
-        if self.tokenizer is not None:
-            return self.tokenizer.decode(tokens)
-        elif hasattr(self.model, 'decode'):
-            return self.model.decode(tokens)
-        else:
-            raise ValueError("No decoder available. Provide a tokenizer or use a model with decode method.")
-    
-    def __call__(self, text: str, num_completions: int = 1, **kwargs) -> Union[str, List[str]]:
-        """Predict the next word or token after the provided text.
-        
-        :param text: The text context to complete
-        :type text: str
-        :param num_completions: Number of different completions to return
-        :type num_completions: int
-        :return: The predicted completion(s)
-        :rtype: Union[str, List[str]]
-        """
-        # Use model's built-in method if available
-        if hasattr(self.model, 'predict_next_word'):
-            if num_completions == 1:
-                return self.model.predict_next_word(text)
-            else:
-                # If model doesn't support multiple completions directly,
-                # we would need to implement this based on token probabilities
-                raise NotImplementedError("Multiple completions not yet supported")
-        
-        # Fallback implementation
-        tokens = self._tokenize(text)
-        
-        # Prepare input for model
-        input_tensor = torch.tensor([tokens])
-        
-        # Get logits for next token
-        with torch.no_grad():
-            outputs = self.model(input_tensor)
-        
-        if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
-            next_token_logits = outputs[0, -1, :]
-        else:  # [batch, vocab]
-            next_token_logits = outputs[0, :]
-        
-        # Get top-k logits for multiple completions
-        if num_completions > 1:
-            top_k_values, top_k_indices = torch.topk(next_token_logits, num_completions)
-            completions = []
-            for token_id in top_k_indices:
-                completion_tokens = tokens + [token_id.item()]
-                completions.append(self._decode(completion_tokens))
-            return completions
-        else:
-            # Get most likely token
-            next_token_id = torch.argmax(next_token_logits).item()
-            completion_tokens = tokens + [next_token_id]
-            return self._decode(completion_tokens)
-
-
-class PerplexityPipeline(Pipeline):
-    """Pipeline for calculating perplexity of text.
-    
-    This pipeline evaluates how well the model predicts a given text.
-    """
-    
-    def _tokenize(self, text: str) -> List[int]:
-        """Tokenize text using either the explicit tokenizer or model's method.
-        
-        :param text: Text to tokenize
-        :type text: str
-        :return: List of token IDs
-        :rtype: List[int]
-        :raises ValueError: If no tokenization method is available
-        """
-        if self.tokenizer is not None:
-            return self.tokenizer.tokenize(text)
-        elif hasattr(self.model, 'tokenize'):
-            return self.model.tokenize(text)
-        else:
-            raise ValueError("No tokenizer available. Provide a tokenizer or use a model with tokenize method.")
-    
-    def __call__(self, text: str, **kwargs) -> Dict[str, float]:
-        """Calculate perplexity and related metrics for the provided text.
-        
-        :param text: The text to evaluate
-        :type text: str
-        :return: Dictionary of metrics including perplexity
-        :rtype: Dict[str, float]
-        """
-        import torch
-        import numpy as np
-        
-        # Tokenize the text
-        tokens = self._tokenize(text)
-        
-        if len(tokens) < 2:
-            logger.warning("Text is too short for meaningful perplexity calculation")
-            return {"perplexity": float('nan'), "log_likelihood": 0.0, "num_tokens": len(tokens)}
-        
-        # Get model predictions
-        input_ids = tokens[:-1]  # All but last token
-        target_ids = tokens[1:]  # All but first token
-        
-        # Get log probabilities from model
-        input_tensor = torch.tensor([input_ids])
-        logits = self.model(input_tensor)
-        
-        # Calculate log likelihood
-        log_likelihood = 0.0
-        for i, target_id in enumerate(target_ids):
-            token_logits = logits[0, i]
-            token_log_prob = token_logits[target_id].item()  # Log probability of the actual next token
-            log_likelihood += token_log_prob
-        
-        # Calculate perplexity
-        avg_log_likelihood = log_likelihood / len(target_ids)
-        perplexity = np.exp(-avg_log_likelihood)
-        
-        return {
-            "perplexity": perplexity,
-            "log_likelihood": log_likelihood,
-            "avg_log_likelihood": avg_log_likelihood,
-            "num_tokens": len(target_ids)
-        }
 
 
 if __name__ == "__main__":
