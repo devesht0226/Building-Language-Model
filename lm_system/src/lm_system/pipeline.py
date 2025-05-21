@@ -100,10 +100,11 @@ class TextGenerationPipeline(Pipeline):
             raise ValueError("No decoder available. Provide a tokenizer or use a model with decode method.")
     
     def __call__(self, text: str, max_length: int = 20, temperature: float = 1.0, 
-                 top_k: Optional[int] = None, top_p: Optional[float] = None,
-                 sampling: str = "greedy", num_beams: Optional[int] = None,
-                 repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
-                 early_stopping: bool = False, **kwargs) -> str:
+                top_k: Optional[int] = None, top_p: Optional[float] = None,
+                sampling: str = "greedy", num_beams: Optional[int] = None,
+                repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
+                early_stopping: bool = False, alpha: float = 0.6, 
+                history_size: int = 20, **kwargs) -> str:
         """Generate text based on the provided prompt.
         
         :param text: The text prompt to continue from
@@ -116,7 +117,7 @@ class TextGenerationPipeline(Pipeline):
         :type top_k: Optional[int]
         :param top_p: Parameter for nucleus sampling (top-p)
         :type top_p: Optional[float]
-        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search')
+        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search', 'contrastive')
         :type sampling: str
         :param num_beams: Number of beams for beam search
         :type num_beams: Optional[int]
@@ -126,6 +127,10 @@ class TextGenerationPipeline(Pipeline):
         :type no_repeat_ngram_size: int
         :param early_stopping: Whether to stop beam search early (for beam search only)
         :type early_stopping: bool
+        :param alpha: Weight for the degeneration penalty in contrastive search (0-1)
+        :type alpha: float
+        :param history_size: Number of previous tokens to consider for similarity in contrastive search
+        :type history_size: int
         :return: The generated text including the original prompt
         :rtype: str
         """
@@ -141,6 +146,8 @@ class TextGenerationPipeline(Pipeline):
                 'repetition_penalty': repetition_penalty,
                 'no_repeat_ngram_size': no_repeat_ngram_size,
                 'early_stopping': early_stopping,
+                'alpha': alpha,
+                'history_size': history_size,
                 'tokenizer': self.tokenizer  # Pass tokenizer to model if it supports it
             }
             return self.model.generate(text, **generation_config)
@@ -168,6 +175,11 @@ class TextGenerationPipeline(Pipeline):
             # Initialize beam search with current tokens and model
             sampler.initialize(tokens, model=self.model, tokenizer=self.tokenizer)
             return self._generate_with_beam_search(sampler, tokens, max_length, early_stopping)
+        elif sampling == "contrastive":
+            from lm_system.decoding.sampling import ContrastiveSearch
+            # Try to load embeddings if available
+            embeddings = kwargs.get('embeddings', None)
+            sampler = ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
         else:
             # Default to temperature sampling
             sampler = Sampling.get("temperature", temperature=temperature)
@@ -207,6 +219,10 @@ class TextGenerationPipeline(Pipeline):
                 break
             elif self.tokenizer is not None and hasattr(self.tokenizer, 'eos_token_id') and next_token_id == self.tokenizer.eos_token_id:
                 break
+        
+        # Reset sampler state if it has a reset method (for stateful samplers)
+        if hasattr(sampler, 'reset'):
+            sampler.reset()
         
         # Decode the full sequence
         return self._decode(tokens)
