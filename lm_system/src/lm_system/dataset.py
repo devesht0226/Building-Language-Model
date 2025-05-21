@@ -9,6 +9,10 @@ Usage:
 import lm_system.settings as cfg
 from abc import ABC
 import re
+from pathlib import Path
+from gutenbergpy.gutenbergcache import GutenbergCache
+from gutenbergpy.textget import get_text_by_id
+from gutenbergpy.strip_headers import strip_headers_from_etext
 
 
 class Dataset(ABC):
@@ -66,6 +70,39 @@ class DevDataset(Dataset):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
 
+class GutenbergProjectDataset(Dataset):
+    
+    dataset_name = "gutenberg"
+
+    def __init__(self, book_ids=None, cache_dir="gutenberg_cache"):
+        super().__init__()
+        self.book_ids = book_ids
+        self.cache_dir = cache_dir
+        
+
+        GutenbergCache.set_cache_path(self.cache_dir)
+        GutenbergCache.load()
+
+    def __iter__(self):
+        for book_id in self.book_ids:
+            try:
+                raw_bytes = get_text_by_id(book_id)
+                clean_text = strip_headers_from_etext(raw_bytes).decode("utf-8")
+
+                for paragraph in clean_text.split("\n\n"):
+                    cleaned = paragraph.strip()
+                    if cleaned:
+                        yield cleaned
+            except Exception as e:
+                print(f"Skipping book {book_id}: {e}")
+                continue
+
+    @classmethod
+    def is_available(cls):
+        cache_path = Path("gutenberg_cache")
+        return cache_path.exists() and any(cache_path.glob("*.rdf"))
+
+
 class HarryPotterDataset(Dataset):
     
     dataset_name = "harry-potter"
@@ -76,7 +113,6 @@ class HarryPotterDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
 
