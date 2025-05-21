@@ -424,6 +424,9 @@ class ContrastiveSearch(Sampling):
         # Get token scores based on log probabilities
         token_scores = log_probs.clone()
         
+        # Apply a stronger diversity penalty
+        diversity_scale = 2.0  # Amplify the diversity penalty
+        
         # Calculate similarity penalty for each token
         for token_id in range(vocab_size):
             # Get token embedding
@@ -432,8 +435,9 @@ class ContrastiveSearch(Sampling):
             # Calculate maximum similarity with previous tokens
             max_similarity = self._max_similarity(token_embedding)
             
-            # Apply contrastive formula: (1-alpha)*log_prob - alpha*max_similarity
-            token_scores[token_id] = (1 - self.alpha) * token_scores[token_id] - self.alpha * max_similarity
+            # Apply contrastive formula with stronger diversity penalty:
+            # (1-alpha)*log_prob - alpha*diversity_scale*max_similarity
+            token_scores[token_id] = (1 - self.alpha) * token_scores[token_id] - self.alpha * diversity_scale * max_similarity
         
         # Select the token with highest score
         next_token_id = torch.argmax(token_scores).item()
