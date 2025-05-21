@@ -9,6 +9,7 @@ The module provides the following strategies:
 3. Top-P (Nucleus) Sampling: Sample from top tokens until cumulative probability exceeds P
 4. Temperature Sampling: Adjust probability distribution using temperature
 5. Beam Search: Maintain and evaluate multiple sequences
+6. Contrastive Search: Balance between model confidence and diversity
 
 Usage examples:
 >>> from lm_system.decoding.sampling import Sampling
