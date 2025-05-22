@@ -19,12 +19,18 @@ if src_path not in sys.path:
     sys.path.append(src_path)
 
 # Now import the modules
-from lm_system.models import NgramModel, AutoModel
+from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.pipeline import TextGenerationPipeline
 from lm_system.decoding.sampling import (
     GreedySampling, TemperatureSampling, TopKSampling, 
     TopPSampling, BeamSearch, ContrastiveSearch
+)
+from lm_system.decoding import (
+    GreedyDecoder,
+    TopKDecoder,
+    TopPDecoder,
+    RandomSamplingDecoder
 )
 
 
@@ -46,21 +52,9 @@ def whitespace_tokenizer():
 
 
 @pytest.fixture
-def small_model(whitespace_tokenizer):
-    """Create a small model for testing decoding methods."""
-    try:
-        # Try to load a pre-trained model if available
-        return AutoModel.from_pretrained("ngram-2-dev")
-    except Exception:
-        # Create a minimal model for testing
-        model = NgramModel(
-            n=2, 
-            tokenizer=whitespace_tokenizer,
-            smoothing_method="laplace"
-        )
-        # Initialize with minimal vocabulary
-        model.vocab = set(range(10))  # Simple vocab of 10 tokens
-        return model
+def model():
+    """Return a pre-trained model for testing."""
+    return Model.from_pretrained("ngram-2-dev")
 
 
 def test_greedy_sampling(logits_tensor):
@@ -239,9 +233,9 @@ def test_token_similarity():
     assert token2 != 3, f"Expected token different from 3 (similar to 1), got {token2}"
 
 
-def test_pipeline_decoding_strategies(small_model, whitespace_tokenizer):
+def test_pipeline_decoding_strategies(model, whitespace_tokenizer):
     """Test that pipeline can use different decoding strategies."""
-    pipeline = TextGenerationPipeline(small_model, whitespace_tokenizer)
+    pipeline = TextGenerationPipeline(model, whitespace_tokenizer)
     
     # Test with different sampling methods
     test_prompt = "The quick brown"

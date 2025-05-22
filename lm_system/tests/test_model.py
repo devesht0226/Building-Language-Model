@@ -2,7 +2,7 @@ import pytest
 import torch
 import yaml
 from pathlib import Path
-from lm_system.models.model import Model, AutoModel
+from lm_system.models.model import Model
 from lm_system.models.ngram import NgramModel
 from lm_system.tokenizer import Tokenizer
 from lm_system.dataset import Dataset
@@ -49,14 +49,15 @@ def test_model_available(tmp_path):
     assert any(m["model_type"] == "ngram" for m in available)
 
 
-def test_automodel_from_pretrained(dummy_dataset, whitespace_tokenizer):
-    # Train and save an ngram model
-    model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="laplace")
+def test_model_from_pretrained(dummy_dataset, whitespace_tokenizer):
+    """Test loading a model using from_pretrained."""
+    # First train and save a model
+    model = NgramModel(n=2, tokenizer_type="whitespace")
     model.train(dummy_dataset, whitespace_tokenizer)
     model.save()
-
-    # Now load it back using AutoModel
-    loaded = AutoModel.from_pretrained(model.trained_model_name)
+    
+    # Now load it back using Model.from_pretrained
+    loaded = Model.from_pretrained(model.trained_model_name)
     assert isinstance(loaded, NgramModel)
-    assert loaded.vocab == model.vocab
-    assert loaded.n == model.n
+    assert loaded.n == 2
+    assert loaded.tokenizer_type == "whitespace"

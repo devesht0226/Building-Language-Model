@@ -1,13 +1,17 @@
 """Language model implementations for the lm_system package."""
 
-from lm_system.models import Model, AutoModel, NgramModel
+from lm_system.tokenizer import Tokenizer
+from lm_system.models import Model, NgramModel
+from lm_system.dataset import Dataset
 from lm_system.pipeline import Pipeline, TextGenerationPipeline
 import logging
 import sys
 from pathlib import Path
 
 __all__ = [
-    'Model', 'AutoModel', 'NgramModel',
+    'Tokenizer',
+    'Model', 'NgramModel',
+    'Dataset',
     'Pipeline', 'TextGenerationPipeline'
 ]
 

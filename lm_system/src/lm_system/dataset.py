@@ -10,15 +10,12 @@ import lm_system.settings as cfg
 from abc import ABC
 import re
 from pathlib import Path
-<<<<<<< HEAD
 from gutenbergpy.gutenbergcache import GutenbergCache
 from gutenbergpy.textget import get_text_by_id
 from gutenbergpy.strip_headers import strip_headers_from_etext
-=======
 import logging
 
 logger = logging.getLogger(__name__)
->>>>>>> 49914f9efdd55af0e1e960f2bdb09c87d2d592fc
 
 
 class Dataset(ABC):
@@ -115,8 +112,8 @@ class HarryPotterDataset(Dataset):
 
     def __init__(self):
         super().__init__()
-        # Path to the file in the project structure
-        file_path = Path(__file__).parent / "datasets" / self.dataset_name / "01-sorcers-stone.txt"
+        # Path to the file in shared storage
+        file_path = cfg.DATA_PATH / self.dataset_name / "01-sorcers-stone.txt"
         try:
             self.text = open(file_path, encoding='utf-8').read()
             self.documents = [self.text]
@@ -144,13 +141,8 @@ class HarryPotterDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-<<<<<<< HEAD
+        """Check if the dataset file exists in shared storage"""
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
-=======
-        # Check if the file exists in the correct location
-        file_path = Path(__file__).parent / "datasets" / cls.dataset_name / "01-sorcers-stone.txt"
-        return file_path.exists()
->>>>>>> 49914f9efdd55af0e1e960f2bdb09c87d2d592fc
     
 
 if __name__ == "__main__":

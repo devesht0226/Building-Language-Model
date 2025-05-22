@@ -5,10 +5,11 @@ This module provides different pipeline classes for working with language models
 
 Usage examples:
 >>> from lm_system.pipeline import TextGenerationPipeline
->>> from lm_system.models import AutoModel
->>> model = AutoModel.from_config("ngram-2-scientific")
->>> pipeline = TextGenerationPipeline(model)
->>> generated_text = pipeline("This is a test", max_length=20)
+>>> from lm_system.models import Model
+>>> tokenizer = Tokenizer.from_pretrained("whitespace-scientific")
+>>> model = Model.from_pretrained("ngram-2-scientific")
+>>> pipeline = TextGenerationPipeline(model, tokenizer)
+>>> text = pipeline("The cat", max_length=10)
 """
 
 from typing import List, Dict, Any, Optional, Union

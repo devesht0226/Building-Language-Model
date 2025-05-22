@@ -24,7 +24,7 @@ from fastapi import FastAPI, Query, HTTPException
 from pydantic import BaseModel
 
 from lm_system.pipeline import TextGenerationPipeline
-from lm_system.models import AutoModel, Model
+from lm_system.models import Model
 from lm_system.tokenizer import Tokenizer
 import lm_system.settings as cfg
 

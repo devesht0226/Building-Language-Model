@@ -35,6 +35,40 @@ from lm_system.tokenizer import Tokenizer
 # Set up module-level logger
 logger = logging.getLogger(__name__)
 
+class ModelSettings:
+    """Helper for model file paths and directories."""
+    base_dir: Path = Path(cfg.MODEL_PATH)
+    config_dir: Path = base_dir / "config"
+    
+    @classmethod
+    def ensure_dirs(cls):
+        """Ensure all necessary directories exist."""
+        cls.base_dir.mkdir(parents=True, exist_ok=True)
+        cls.config_dir.mkdir(parents=True, exist_ok=True)
+    
+    @classmethod
+    def model_path(cls, model_name: str, trained_model_name: str) -> Path:
+        """Get the path for the model file.
+        
+        :param model_name: The name of the model (e.g., 'ngram')
+        :param trained_model_name: The name of the trained model instance
+        :return: Path to the model file
+        """
+        cls.ensure_dirs()
+        # Create path: base_dir/model_name/trained_model_name/ngram_counts.pkl
+        model_dir = cls.base_dir / model_name / trained_model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
+        return model_dir / "ngram_counts.pkl"
+        
+    @classmethod
+    def config_path(cls, trained_model_name: str) -> Path:
+        """Get the path for the model configuration file.
+        
+        :param trained_model_name: The name of the trained model instance
+        :return: Path to the configuration file
+        """
+        cls.ensure_dirs()
+        return cls.config_dir / f"{trained_model_name}.yaml"
 
 class Model(ABC):
     """Model Base class
@@ -44,6 +78,7 @@ class Model(ABC):
     set the `model_name` property, and implement the required methods.
     """
     
+    # Class Methods
     @classmethod
     def get(cls, model_name: str):
         """Getter. Return a new instance of the `Model` subclass
@@ -74,47 +109,7 @@ class Model(ABC):
             if model_name == model_cls.model_name:
                 return model_cls
         raise ValueError(f"No registered model with the name {model_name}")
-    
-    @abstractmethod
-    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Forward pass of the model.
-        
-        :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
-        :type input_ids: torch.Tensor
-        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
-        :rtype: torch.Tensor
-        """
-        pass
 
-    @abstractmethod
-    def train(self, dataset: str, tokenizer: Tokenizer):
-        """Train the model on the provided dataset.
-
-        :param dataset: The identifier of the dataset
-        :type dataset: str
-        :param tokenizer: An instance of the Tokenizer class to use for tokenization
-        :type tokenizer: Tokenizer
-        """
-        pass
-    
-    @abstractmethod
-    def save(self, path: Optional[str] = None):
-        """Save the model to the specified path or default location.
-        
-        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
-        :type path: str, optional
-        """
-        pass
-    
-    @abstractmethod
-    def load(self, path: Optional[str] = None):
-        """Load the model from the specified path or default location.
-        
-        :param path: Path from where to load the model, defaults to cfg.MODEL_PATH/{model_name}
-        :type path: str, optional
-        """
-        pass
-    
     @classmethod
     def available(cls) -> List[Dict[str, Any]]:
         """Return configurations of available models
@@ -146,27 +141,6 @@ class Model(ABC):
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
 
-
-class AutoModel:
-    """Factory class for creating and loading model instances based on configuration.
-    
-    This class is responsible for loading pre-trained models based on a configuration file.
-    It provides a unified interface for loading models regardless of their specific type,
-    making it easier to switch between different model architectures.
-    
-    The configuration file (config.json) should contain:
-    - model_type: The type of model (e.g., "ngram")
-    - Additional model-specific parameters needed for initialization
-    
-    Example config.json for an ngram model:
-    {
-        "model_type": "ngram",
-        "n": 2,
-        "tokenizer_type": "whitespace",
-        "smoothing_method": "laplace"
-    }
-    """
-
     @classmethod
     def from_pretrained(cls, model_path_or_name: str):
         """Load a pre-trained model from a directory or a configuration name (Hugging Face style).
@@ -178,7 +152,6 @@ class AutoModel:
         :raises FileNotFoundError: If the config file is not found
         :raises ValueError: If the model type is unknown or necessary parameters are missing
         """
-        import warnings
         path = Path(model_path_or_name)
         if path.exists() and path.is_dir():
             # Try YAML config first (new format)
@@ -193,7 +166,7 @@ class AutoModel:
             else:
                 raise FileNotFoundError(f"No config file found at {path}")
         else:
-            # Treat as config name (old from_config logic)
+            # Treat as configuration name
             config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_path_or_name}.yaml"
             if not config_path.exists():
                 raise FileNotFoundError(f"No configuration found for {model_path_or_name}")
@@ -220,16 +193,48 @@ class AutoModel:
         else:
             raise ValueError(f"Unknown model type '{model_type}' in config.")
 
+    # Abstract Methods
+    @abstractmethod
+    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Forward pass of the model.
+        
+        :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
+        :type input_ids: torch.Tensor
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
+        """
+        pass
+
+    @abstractmethod
     @classmethod
-    def from_config(cls, trained_model_name: str):
-        import warnings
-        warnings.warn(
-            "from_config is deprecated and will be removed in a future release. "
-            "Use from_pretrained instead.",
-            DeprecationWarning
-        )
-        return cls.from_pretrained(trained_model_name)
+    def train(cls, dataset: str, tokenizer: Tokenizer):
+        """Train the model on the provided dataset.
+
+        :param dataset: The identifier of the dataset
+        :type dataset: str
+        :param tokenizer: An instance of the Tokenizer class to use for tokenization
+        :type tokenizer: Tokenizer
+        """
+        pass
     
+    @abstractmethod
+    def save(self, path: Optional[str] = None):
+        """Save the model to the specified path or default location.
+        
+        :param path: Path where to save the model, defaults to cfg.MODEL_PATH/{model_name}
+        :type path: str, optional
+        """
+        pass
+    
+    @abstractmethod
+    def load(self, path: Optional[str] = None):
+        """Load the model from the specified path or default location.
+        
+        :param path: Path from where to load the model, defaults to cfg.MODEL_PATH/{model_name}
+        :type path: str, optional
+        """
+        pass
+
     # TODO cli interface here, like done in tokenizers
     # m = Model.get_class('ngram')
     # m.train(**parameters)
