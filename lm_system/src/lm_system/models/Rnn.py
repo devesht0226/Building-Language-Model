@@ -1,12 +1,33 @@
 import torch
 import torch.nn as nn
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader
 from lm_system.tokenizer import Tokenizer
+from lm_system.dataset import Dataset  
 
 
-class LanguageModelingDataset(Dataset):
-    def __init__(self, token_ids, seq_len=20):
+class LanguageModelingDataset(torch.utils.data.Dataset):
+    """
+    Wraps tokenized documents from Dataset.get(<name>)
+    and returns (x, y) training samples for language modeling.
+    """
+    def __init__(self, dataset_name, tokenizer, seq_len=20):
         self.seq_len = seq_len
+        self.tokenizer = tokenizer
+
+        # Get base dataset (e.g., "dev", "harry-potter", etc.)
+        base_dataset = Dataset.get(dataset_name)
+
+        # Collect and tokenize all text
+        token_ids = []
+        for document in base_dataset:
+            encoded = tokenizer(document)["input_ids"]
+            if encoded.dim() > 1:
+                encoded = encoded.squeeze(0)  # Handle tokenizer returning [1, N] shape
+            token_ids.extend(encoded.tolist())
+
+        if len(token_ids) <= seq_len:
+            raise ValueError("Dataset too small for given sequence length.")
+
         self.data = token_ids
 
     def __len__(self):
@@ -27,14 +48,12 @@ class CustomRNNModel(nn.Module):
 
         for i in range(num_layers):
             input_dim = embedding_dim if i == 0 else hidden_dim
-            self.rnn_layers.append(
-                nn.Linear(input_dim + hidden_dim, hidden_dim)
-            )
+            self.rnn_layers.append(nn.Linear(input_dim + hidden_dim, hidden_dim))
 
         self.output_layer = nn.Linear(hidden_dim, vocab_size)
 
     def forward(self, x, hidden=None):
-        emb = self.embedding(x)
+        emb = self.embedding(x)  # (batch, seq_len, embed_dim)
         batch_size, seq_len, _ = emb.size()
 
         if hidden is None:
@@ -53,8 +72,8 @@ class CustomRNNModel(nn.Module):
             hidden = new_hidden
             outputs.append(h_t.unsqueeze(1))
 
-        out = torch.cat(outputs, dim=1)
-        logits = self.output_layer(out)
+        out = torch.cat(outputs, dim=1)  # (batch, seq_len, hidden_dim)
+        logits = self.output_layer(out)  # (batch, seq_len, vocab_size)
         return logits, hidden
 
 
@@ -90,34 +109,35 @@ class TextGenerator:
         self.device = device
 
     def generate(self, seed_tokens, max_tokens=50):
-        ids = [self.tokenizer.token_to_id.get(tok, 0) for tok in seed_tokens]
+        unk_id = self.tokenizer.token_to_id.get("[UNK]", 0)
+        ids = [self.tokenizer.token_to_id.get(tok, unk_id) for tok in seed_tokens]
         input_ids = torch.tensor([ids], dtype=torch.long).to(self.device)
         hidden = None
         result = seed_tokens.copy()
 
-        for _ in range(max_tokens):
-            logits, hidden = self.model(input_ids, hidden)
-            next_token_id = torch.argmax(logits[:, -1, :], dim=-1).item()
-            next_token = self.tokenizer.id_to_token.get(next_token_id, "[UNK]")
-            result.append(next_token)
-            input_ids = torch.tensor([[next_token_id]], dtype=torch.long).to(self.device)
-            if next_token == "[END]":
-                break
+        with torch.no_grad():  
+            for _ in range(max_tokens):
+                logits, hidden = self.model(input_ids, hidden)
+                next_token_id = torch.argmax(logits[:, -1, :], dim=-1).item()
+                next_token = self.tokenizer.id_to_token.get(next_token_id, "[UNK]")
+                result.append(next_token)
+                input_ids = torch.tensor([[next_token_id]], dtype=torch.long).to(self.device)
+                if next_token == "[END]":
+                    break
         return " ".join(result)
 
 
 # === MAIN ===
 def main():
-    # Load tokenizer and data
-    tokenizer = Tokenizer.get("whitespace-dev-50000")
-    with open("lm_system/material/datasets/dev/sample.txt", encoding="utf-8") as f:
-        text = f.read()
-    token_ids = tokenizer(text)["input_ids"].squeeze(0).tolist()
+    from lm_system.tokenizer import Tokenizer
+    from lm_system.dataset import Dataset
 
-    dataset = LanguageModelingDataset(token_ids, seq_len=20)
+    # Load tokenizer and dataset
+    tokenizer = Tokenizer.get("whitespace-dev-50000")
+    dataset = LanguageModelingDataset(dataset_name="dev", tokenizer=tokenizer, seq_len=20)
     dataloader = DataLoader(dataset, batch_size=64, shuffle=True)
 
-    # Model, optimizer, etc.
+    # Setup model and trainer
     vocab_size = len(tokenizer.vocab)
     model = CustomRNNModel(vocab_size)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
@@ -127,6 +147,7 @@ def main():
     trainer = Trainer(model, dataloader, optimizer, criterion, device)
     trainer.train(epochs=3)
 
+    # Generate text
     generator = TextGenerator(model, tokenizer, device)
     print(generator.generate(["The", "weather", "is"], max_tokens=50))
 
