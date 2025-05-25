@@ -1,7 +1,7 @@
 """Various model classes for language modeling.
 Each model should inherit from `Model` and declare a `model_name`
 
-The module provides two main classes:
+The module provides two main classes: (Description needs to be changed)
 1. Model - Abstract base class for all language models
 2. AutoModel - Factory class for loading models from configuration files
 
