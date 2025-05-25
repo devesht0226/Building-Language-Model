@@ -35,8 +35,7 @@ import click
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset
 from lm_system.tokenizer import Tokenizer
-from lm_system.models.model import Model
-from lm_system.models.model_settings import ModelSettings
+from lm_system.models.model import Model, ModelSettings
 
 # Set up module-level logger
 logger = logging.getLogger(__name__)
@@ -50,6 +49,7 @@ EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
 
+@Model.register("ngram")
 class NgramModel(Model):
     """An n-gram language model that predicts the next word based on the previous n-1 words.
     
@@ -74,9 +74,20 @@ class NgramModel(Model):
     """
     model_name = "ngram"
     
-    def __init__(self, n: int = 2, tokenizer=None, smoothing_method: str = "laplace", trained_model_name: Optional[str] = None):
+    def __init__(
+        self,
+        n: int = 2,
+        tokenizer: Optional[Tokenizer] = None,
+        tokenizer_type: Optional[str] = None,
+        trained_tokenizer_name: Optional[str] = None,
+        smoothing_method: str = "laplace",
+        trained_model_name: Optional[str] = None
+    ):
         if tokenizer is None:
-            raise ValueError("A tokenizer must be provided!")
+            if tokenizer_type is not None:
+                tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tokenizer_name)
+            else:
+                raise ValueError("A tokenizer or tokenizer_type must be provided!")
         self.n = n
         self.tokenizer = tokenizer
         self.tokenizer_type = tokenizer.tokenizer_name
@@ -95,12 +106,6 @@ class NgramModel(Model):
         self.unigram_counts = self.ngram_counts[0]
         self.vocab = set()
         self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
-        # Try to load pretrained model if trained_model_name is provided
-        if trained_model_name is not None:
-            try:
-                self._load()
-            except Exception as e:
-                logger.info(f"No pretrained model loaded: {str(e)}")
     
     def __call__(self, input_data: Union[str, torch.Tensor, List[int], dict]) -> torch.Tensor:
         if isinstance(input_data, dict) and 'input_ids' in input_data:
@@ -370,8 +375,8 @@ class NgramModel(Model):
         :rtype: bool
         """
         if trained_model_name:
-            config_path = Path(cfg.MODEL_PATH) / cls.config_filename_tmpl.format(trained_model_name=trained_model_name)
-            model_path = Path(cfg.MODEL_PATH) / cls.model_file_tmpl.format(trained_model_name=trained_model_name)
+            config_path = ModelSettings.config_path(trained_model_name)
+            model_path = ModelSettings.model_path(cls.model_name, trained_model_name)
             return config_path.exists() and model_path.exists()
         else:
             # Check for any model files in the default location
@@ -500,6 +505,31 @@ class NgramModel(Model):
         model._save()
         
         return model
+
+    def save(self, path: Optional[str] = None):
+        """Public method to save the model, as required by the Model base class."""
+        # Optionally, allow saving to a custom path in the future
+        self._save()
+
+    def load(self, path: Optional[str] = None):
+        """Public method to load the model, as required by the Model base class."""
+        # Optionally, allow loading from a custom path in the future
+        self._load()
+
+    def _load_tokenizer(self):
+        """Load the tokenizer using tokenizer_type and trained_tokenizer_name if not already set."""
+        if self.tokenizer is None:
+            self.tokenizer = Tokenizer.get(self.tokenizer_type, trained_tok_name=self.trained_tokenizer_name)
+
+    @classmethod
+    def from_config(cls, config):
+        return cls(
+            n=config["n"],
+            tokenizer_type=config["tokenizer_type"],
+            trained_tokenizer_name=config.get("trained_tokenizer_name"),
+            smoothing_method=config["smoothing_method"],
+            trained_model_name=config.get("trained_model_name")
+        )
 
 
 @click.group()

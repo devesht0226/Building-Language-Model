@@ -35,6 +35,8 @@ from lm_system.tokenizer import Tokenizer
 # Set up module-level logger
 logger = logging.getLogger(__name__)
 
+MODEL_REGISTRY = {}
+
 class ModelSettings:
     """Helper for model file paths and directories."""
     base_dir: Path = Path(cfg.MODEL_PATH)
@@ -79,6 +81,13 @@ class Model(ABC):
     """
     
     # Class Methods
+    @classmethod
+    def register(cls, name):
+        def decorator(subclass):
+            MODEL_REGISTRY[name] = subclass
+            return subclass
+        return decorator
+
     @classmethod
     def get(cls, model_name: str):
         """Getter. Return a new instance of the `Model` subclass
@@ -154,7 +163,6 @@ class Model(ABC):
         """
         path = Path(model_path_or_name)
         if path.exists() and path.is_dir():
-            # Try YAML config first (new format)
             yaml_config_path = path / "config.yaml"
             config_path = path / "config.json"
             if yaml_config_path.exists():
@@ -166,7 +174,6 @@ class Model(ABC):
             else:
                 raise FileNotFoundError(f"No config file found at {path}")
         else:
-            # Treat as configuration name
             config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_path_or_name}.yaml"
             if not config_path.exists():
                 raise FileNotFoundError(f"No configuration found for {model_path_or_name}")
@@ -176,22 +183,19 @@ class Model(ABC):
         model_type = config.get("model_type")
         logger.info(f"Loading pre-trained model of type '{model_type}' from '{model_path_or_name}'")
 
-        if model_type == "ngram":
-            from lm_system.models.ngram import NgramModel
-            if path.exists() and path.is_dir():
-                model = NgramModel(
-                    n=config["n"],
-                    tokenizer_type=config["tokenizer_type"],
-                    smoothing_method=config["smoothing_method"]
-                )
-                model.load(model_path_or_name)
-            else:
-                model = NgramModel(trained_model_name=model_path_or_name)
-            if hasattr(model, '_load_tokenizer'):
-                model._load_tokenizer()
-            return model
-        else:
+        if model_type not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model type '{model_type}' in config.")
+        model_class = MODEL_REGISTRY[model_type]
+        model = model_class.from_config(config)
+        if hasattr(model, '_load_tokenizer'):
+            model._load_tokenizer()
+        return model
+
+    @classmethod
+    @abstractmethod
+    def from_config(cls, config: dict):
+        """Instantiate the model from a config dictionary."""
+        pass
 
     # Abstract Methods
     @abstractmethod
@@ -205,8 +209,8 @@ class Model(ABC):
         """
         pass
 
-    @abstractmethod
     @classmethod
+    @abstractmethod
     def train(cls, dataset: str, tokenizer: Tokenizer):
         """Train the model on the provided dataset.
 
