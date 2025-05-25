@@ -4,9 +4,7 @@ from lm_system.tokenizer import Tokenizer
 from lm_system.models import Model, NgramModel
 from lm_system.dataset import Dataset
 from lm_system.pipeline import Pipeline, TextGenerationPipeline
-import logging
-import sys
-from pathlib import Path
+from lm_system.settings import get_logger
 
 __all__ = [
     'Tokenizer',
@@ -15,31 +13,7 @@ __all__ = [
     'Pipeline', 'TextGenerationPipeline'
 ]
 
-
-
-# Set up basic logging configuration for the package
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S',
-    stream=sys.stdout
-)
-
-# Create a logger for this package
-logger = logging.getLogger(__name__)
-
-# Create a file handler that logs even debug messages
-log_dir = Path(__file__).parent.parent.parent / "logs"
-log_dir.mkdir(exist_ok=True)
-log_file = log_dir / "lm_system.log"
-
-file_handler = logging.FileHandler(log_file)
-file_handler.setLevel(logging.DEBUG)
-file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-file_handler.setFormatter(file_formatter)
-
-# Add the handlers to the logger
-logger.addHandler(file_handler)
-
-logger.info(f"Language Model System package initialized. Logs will be written to {log_file}")
+# Use centralized logging from settings
+logger = get_logger(__name__)
+logger.info("Language Model System package initialized with centralized logging")
 

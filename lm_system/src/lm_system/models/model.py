@@ -21,7 +21,6 @@ Usage examples:
 import json
 import pickle
 import yaml
-import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from pathlib import Path
@@ -31,9 +30,10 @@ import torch
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset
 from lm_system.tokenizer import Tokenizer
+from lm_system.settings import get_logger
 
-# Set up module-level logger
-logger = logging.getLogger(__name__)
+# Use centralized logging
+logger = get_logger(__name__)
 
 MODEL_REGISTRY = {}
 

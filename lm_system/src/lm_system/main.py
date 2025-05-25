@@ -16,7 +16,6 @@ Usage example:
    GET /generate?trained_model_name=ngram-2&prompt=Hello%20world&max_length=20
 """
 
-import logging
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
@@ -27,9 +26,10 @@ from lm_system.pipeline import TextGenerationPipeline
 from lm_system.models import Model
 from lm_system.tokenizer import Tokenizer
 import lm_system.settings as cfg
+from lm_system.settings import get_logger
 
-# Set up module-level logger
-logger = logging.getLogger(__name__)
+# Use centralized logging
+logger = get_logger(__name__)
 
 app = FastAPI(title="Language Model System API", 
              description="API for text generation using various language models")

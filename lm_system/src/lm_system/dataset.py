@@ -13,9 +13,9 @@ from pathlib import Path
 from gutenbergpy.gutenbergcache import GutenbergCache
 from gutenbergpy.textget import get_text_by_id
 from gutenbergpy.strip_headers import strip_headers_from_etext
-import logging
+from lm_system.settings import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class Dataset(ABC):

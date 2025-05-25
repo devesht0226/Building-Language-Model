@@ -15,7 +15,6 @@ Usage examples:
 from typing import List, Dict, Any, Optional, Union
 import torch
 import json
-import logging
 from pathlib import Path
 
 from lm_system.models.model import Model
@@ -23,12 +22,13 @@ from lm_system.tokenizer import Tokenizer
 from lm_system.preprocessor import Preprocessor
 from lm_system.decoding.sampling import Sampling, GreedySampling, TopKSampling, TopPSampling, BeamSearch
 import lm_system.settings as cfg
+from lm_system.settings import get_logger
 
 # Initialize preprocessor - updated to use "input" instead of "input_preprocessor"
 PREPROCESSOR = Preprocessor.get("input")
 
-# Set up module-level logger
-logger = logging.getLogger(__name__)
+# Use centralized logging
+logger = get_logger(__name__)
 
 
 class Pipeline:

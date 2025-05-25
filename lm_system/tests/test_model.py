@@ -52,8 +52,7 @@ def test_model_available(tmp_path):
 def test_model_from_pretrained(dummy_dataset, whitespace_tokenizer):
     """Test loading a model using from_pretrained."""
     # First train and save a model
-    model = NgramModel(n=2, tokenizer_type="whitespace")
-    model.train(dummy_dataset, whitespace_tokenizer)
+    model = NgramModel.train(dummy_dataset, whitespace_tokenizer, n=2, tokenizer_type="whitespace")
     model.save()
     
     # Now load it back using Model.from_pretrained
