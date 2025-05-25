@@ -6,8 +6,11 @@ Currently, only the ngram model is implemented, but additional models can be add
 """
 
 import click
+from pathlib import Path
 from lm_system.models.ngram import NgramModel
+from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
+import lm_system.settings as cfg
 
 @click.group()
 def cli():
@@ -26,20 +29,36 @@ def ngram():
 @click.option('--smoothing', type=str, required=True, help='Smoothing method (laplace or stupid_backoff)')
 def train(dataset, tokenizer, n, smoothing):
     """Train the Ngram model."""
-    tokenizer_type = tokenizer.split('-')[0]
-    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=tokenizer)
-    NgramModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, n=n, smoothing_method=smoothing)
+    # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
+    if '-' in tokenizer:
+        # Format is likely "tokenizer_type-dataset-size"
+        tokenizer_type = tokenizer.split('-')[0]
+        trained_tok_name = tokenizer
+    else:
+        # Just a tokenizer type was provided
+        tokenizer_type = tokenizer
+        trained_tok_name = None
+    
+    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    trained_model = NgramModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, n=n, smoothing_method=smoothing)
+    print(f"Model trained successfully: {trained_model.trained_model_name}")
 
 @ngram.command()
 @click.option('--dataset', required=True, help='Dataset to use for evaluation')
-@click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
-@click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
-@click.option('--smoothing', type=str, required=True, help='Smoothing method (laplace or stupid_backoff)')
-def evaluate(dataset, tokenizer, n, smoothing):
-    """Evaluate the Ngram model."""
-    model = NgramModel(n=n, tokenizer=tokenizer, smoothing_method=smoothing)
-    metrics = model.evaluate(dataset_name=dataset, tokenizer=tokenizer)
-    print(f"Evaluation results on {dataset}:")
+@click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ngram-2-train-whitespace-laplace-50000)')
+def evaluate(dataset, model_name):
+    """Evaluate a trained Ngram model."""
+    # Check if the model exists before attempting to load
+    if not NgramModel.is_available(model_name):
+        raise click.ClickException(f"Trained model '{model_name}' not found. Please check the model name.")
+    
+    # Load the trained model
+    model = Model.from_pretrained(model_name)
+    
+    # Evaluate using the model's own tokenizer
+    metrics = model.evaluate(dataset_name=dataset, tokenizer=model.tokenizer)
+    
+    print(f"Evaluation results for model '{model_name}' on dataset '{dataset}':")
     for metric, value in metrics.items():
         if isinstance(value, float):
             print(f"  {metric}: {value:.4f}")

@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Any, List, Union
 import numpy as np
 import torch
-import click
 
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset
@@ -532,86 +531,4 @@ class NgramModel(Model):
         )
 
 
-@click.group()
-def cli():
-    """Command-line interface for n-gram language models."""
-    pass
-
-
-@cli.command()
-@click.option('--dataset', default='dev', help='Dataset to use for training')
-@click.option('--tokenizer', help='Tokenizer to use (can be tokenizer type or trained tokenizer name)')
-@click.option('--n', type=int, required=True, help='N-gram size (required)')
-@click.option('--smoothing', type=str, required=True, 
-                help=f'Smoothing method ({LAPLACE_SMOOTHING} or {STUPID_BACKOFF})')
-def train_ngram(dataset, tokenizer, n, smoothing):
-    """Train the n-gram model with customized parameters."""
-    # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
-    if '-' in tokenizer:
-        # Format is likely "tokenizer_type-dataset-size"
-        tokenizer_type = tokenizer.split('-')[0]
-        trained_tok_name = tokenizer
-    else:
-        # Just a tokenizer type was provided
-        tokenizer_type = tokenizer
-        trained_tok_name = None
-    
-    # Get tokenizer instance
-    try:
-        tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
-    except ValueError as e:
-        logger.error(f"Failed to get tokenizer: {e}")
-        logger.info(f"Available tokenizer types: {Tokenizer.available()}")
-        raise
-    
-    # Create model with the tokenizer type
-    model = NgramModel(n=n, tokenizer=tokenizer_obj, smoothing_method=smoothing)
-    
-    # Train model
-    model.train(dataset_name=dataset, tokenizer=tokenizer_obj)
-
-
-@cli.command()
-@click.option('--dataset', default='dev', help='Dataset to use for evaluation')
-@click.option('--tokenizer', help='Tokenizer to use (can be tokenizer type or trained tokenizer name)')
-@click.option('--n', type=int, required=True, help='N-gram size (required)')
-@click.option('--smoothing', type=str, required=True, 
-                help=f'Smoothing method ({LAPLACE_SMOOTHING} or {STUPID_BACKOFF})')
-def evaluate_ngram(dataset, tokenizer, n, smoothing):
-    """Evaluate the n-gram model on a dataset."""
-    # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
-    if '-' in tokenizer:
-        # Format is likely "tokenizer_type-dataset-size"
-        tokenizer_type = tokenizer.split('-')[0]
-        trained_tok_name = tokenizer
-    else:
-        # Just a tokenizer type was provided
-        tokenizer_type = tokenizer
-        trained_tok_name = None
-    
-    # Get tokenizer instance
-    try:
-        tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
-    except ValueError as e:
-        logger.error(f"Failed to get tokenizer: {e}")
-        logger.info(f"Available tokenizer types: {Tokenizer.available()}")
-        raise
-    
-    # Create model with the tokenizer type
-    model = NgramModel(n=n, tokenizer=tokenizer_obj, smoothing_method=smoothing)
-    
-    # Evaluate model
-    metrics = model.evaluate(dataset_name=dataset, tokenizer=tokenizer_obj)
-    
-    # Display detailed metrics
-    print(f"Evaluation results on {dataset}:")
-    for metric, value in metrics.items():
-        if isinstance(value, float):
-            print(f"  {metric}: {value:.4f}")
-        else:
-            print(f"  {metric}: {value}")
-            
-
-# CLI commands for the NgramModel
-if __name__ == "__main__":
-    cli() 
+ 
