@@ -1,21 +1,21 @@
 """Various model classes for language modeling.
-Each model should inherit from `Model` and declare a `model_name`
 
-The module provides two main classes: (Description needs to be changed)
-1. Model - Abstract base class for all language models
-2. AutoModel - Factory class for loading models from configuration files
+Each model should inherit from `Model` and declare a `model_name`.
+
+The module provides the main Model class:
+- Model - Abstract base class for all language models
 
 Usage examples:
-# Getting a model by name (requires instantiation with appropriate parameters)
->>> from lm_system.models import Model
->>> model_class = Model.get_class(<model_name>)
->>> model = model_class(**params)
->>> logits = model(<input_ids>)
+    Getting a model by name (requires instantiation with appropriate parameters):
+    >>> from lm_system.models import Model
+    >>> model_class = Model.get_class(<model_name>)
+    >>> model = model_class(**params)
+    >>> logits = model(<input_ids>)
 
-# Loading a pre-trained model
->>> from lm_system.models import AutoModel
->>> model = AutoModel.from_pretrained(<model_path>)
->>> logits = model(<input_ids>)
+    Loading a pre-trained model:
+    >>> from lm_system.models import Model
+    >>> model = Model.from_pretrained("ngram-2-scientific")
+    >>> logits = model(<input_ids>)
 """
 
 import json
@@ -38,7 +38,7 @@ logger = get_logger(__name__)
 MODEL_REGISTRY = {}
 
 class ModelSettings:
-    """Helper for model file paths and directories."""
+    """Helper class for model file paths and directories."""
     base_dir: Path = Path(cfg.MODEL_PATH)
     config_dir: Path = base_dir / "config"
     
@@ -53,8 +53,11 @@ class ModelSettings:
         """Get the path for the model file.
         
         :param model_name: The name of the model (e.g., 'ngram')
+        :type model_name: str
         :param trained_model_name: The name of the trained model instance
+        :type trained_model_name: str
         :return: Path to the model file
+        :rtype: Path
         """
         cls.ensure_dirs()
         # Create path: base_dir/model_name/trained_model_name/ngram_counts.pkl
@@ -67,13 +70,15 @@ class ModelSettings:
         """Get the path for the model configuration file.
         
         :param trained_model_name: The name of the trained model instance
+        :type trained_model_name: str
         :return: Path to the configuration file
+        :rtype: Path
         """
         cls.ensure_dirs()
         return cls.config_dir / f"{trained_model_name}.yaml"
 
 class Model(ABC):
-    """Model Base class
+    """Abstract base class for all language models.
     
     This is the abstract base class that all language models should inherit from.
     To add a new model, create a new class that inherits from `Model`,
@@ -83,6 +88,13 @@ class Model(ABC):
     # Class Methods
     @classmethod
     def register(cls, name):
+        """Register a model class in the MODEL_REGISTRY.
+        
+        :param name: Name to register the model under
+        :type name: str
+        :return: Decorator function
+        :rtype: function
+        """
         def decorator(subclass):
             MODEL_REGISTRY[name] = subclass
             return subclass
@@ -90,8 +102,7 @@ class Model(ABC):
 
     @classmethod
     def get(cls, model_name: str):
-        """Getter. Return a new instance of the `Model` subclass
-        with the matching `model_name`
+        """Get a new instance of the Model subclass with the matching model_name.
         
         :param model_name: The name identifier of the model to get
         :type model_name: str
@@ -106,7 +117,7 @@ class Model(ABC):
     
     @classmethod
     def get_class(cls, model_name: str):
-        """Getter. Return the `Model` subclass with the matching `model_name`
+        """Get the Model subclass with the matching model_name.
         
         :param model_name: The name identifier of the model class to get
         :type model_name: str
@@ -121,7 +132,7 @@ class Model(ABC):
 
     @classmethod
     def available(cls) -> List[Dict[str, Any]]:
-        """Return configurations of available models
+        """Return configurations of available models.
         
         Look in the config directory for available model configurations,
         similar to the tokenizer approach.
@@ -151,50 +162,48 @@ class Model(ABC):
         return configurations
 
     @classmethod
-    def from_pretrained(cls, model_path_or_name: str):
-        """Load a pre-trained model from a directory or a configuration name (Hugging Face style).
+    def from_pretrained(cls, model_name: str):
+        """Load a pre-trained model from a configuration name.
         
-        :param model_path_or_name: Path to the model directory or a trained model configuration name.
-        :type model_path_or_name: str
+        :param model_name: Name of the trained model configuration to load
+        :type model_name: str
         :return: A model instance of the appropriate type, loaded with pre-trained weights
         :rtype: Model
         :raises FileNotFoundError: If the config file is not found
         :raises ValueError: If the model type is unknown or necessary parameters are missing
         """
-        path = Path(model_path_or_name)
-        if path.exists() and path.is_dir():
-            yaml_config_path = path / "config.yaml"
-            config_path = path / "config.json"
-            if yaml_config_path.exists():
-                with open(yaml_config_path, "r") as f:
-                    config = yaml.safe_load(f)
-            elif config_path.exists():
-                with open(config_path, "r") as f:
-                    config = json.load(f)
-            else:
-                raise FileNotFoundError(f"No config file found at {path}")
-        else:
-            config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_path_or_name}.yaml"
-            if not config_path.exists():
-                raise FileNotFoundError(f"No configuration found for {model_path_or_name}")
-            with open(config_path, "r") as f:
-                config = yaml.safe_load(f)
+        # Load config file by name
+        config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_name}.yaml"
+        if not config_path.exists():
+            raise FileNotFoundError(f"No configuration found for '{model_name}' at {config_path}")
+        
+        with open(config_path, "r") as f:
+            config = yaml.safe_load(f)
 
         model_type = config.get("model_type")
-        logger.info(f"Loading pre-trained model of type '{model_type}' from '{model_path_or_name}'")
+        logger.info(f"Loading pre-trained model of type '{model_type}' with name '{model_name}'")
 
         if model_type not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model type '{model_type}' in config.")
+        
         model_class = MODEL_REGISTRY[model_type]
         model = model_class.from_config(config)
+        
         if hasattr(model, '_load_tokenizer'):
             model._load_tokenizer()
+        
         return model
 
     @classmethod
     @abstractmethod
     def from_config(cls, config: dict):
-        """Instantiate the model from a config dictionary."""
+        """Instantiate the model from a config dictionary.
+        
+        :param config: Configuration dictionary containing model parameters
+        :type config: dict
+        :return: Model instance created from the configuration
+        :rtype: Model
+        """
         pass
 
     # Abstract Methods
@@ -218,6 +227,8 @@ class Model(ABC):
         :type dataset: str
         :param tokenizer: An instance of the Tokenizer class to use for tokenization
         :type tokenizer: Tokenizer
+        :return: Trained model instance
+        :rtype: Model
         """
         pass
     

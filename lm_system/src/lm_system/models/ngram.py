@@ -12,7 +12,7 @@ The model can be used directly:
 
 Or loaded from a pre-trained model:
 >>> from lm_system.models import Model
->>> model = Model.from_pretrained("path/to/model")
+>>> model = Model.from_pretrained("ngram-2-scientific")
 >>> logits = model(input_ids)
 
 Features:
