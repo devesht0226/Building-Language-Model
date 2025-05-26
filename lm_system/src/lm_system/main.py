@@ -63,7 +63,15 @@ async def generate(
     no_repeat_ngram_size: int = Query(0, description="Size of n-grams that should not repeat"),
     early_stopping: bool = Query(False, description="Whether to stop beam search early")
 ):
-    """Generate text based on the provided configuration and prompt."""
+    """Generate text based on the provided configuration and prompt.
+    
+    This endpoint loads a pre-trained language model and generates text continuation
+    for the given prompt using various sampling strategies and parameters.
+    
+    :return: Dictionary containing generated text, model used, and tokenizer used
+    :rtype: Dict[str, str]
+    :raises HTTPException: If model config not found (400) or generation fails (500)
+    """
     try:
         logger.info(f"Generating text with model '{trained_model_name}' and tokenizer '{tokenizer_name or 'default'}'")
         
@@ -113,8 +121,8 @@ async def generate(
             "early_stopping": early_stopping
         }
         
-        # Create pipeline with the specified tokenizer
-        pipeline = TextGenerationPipeline(model, tokenizer)
+        # Create pipeline (model contains its own tokenizer)
+        pipeline = TextGenerationPipeline(model)
         
         # Generate text
         generated_text = pipeline(prompt, **generation_config)
@@ -137,7 +145,14 @@ async def generate(
 
 @app.get("/config")
 async def config():
-    """Return available model configurations and generation options."""
+    """Return available model configurations and generation options.
+    
+    This endpoint provides metadata about available models, tokenizers, and
+    generation parameters that can be used with the /generate endpoint.
+    
+    :return: Dictionary containing available models, tokenizers, and generation options
+    :rtype: Dict[str, Any]
+    """
     # Get available models
     available_models = Model.available()
     
@@ -169,7 +184,14 @@ async def config():
 
 @app.get("/")
 async def root():
-    """Root endpoint with API information."""
+    """Root endpoint with API information.
+    
+    This endpoint provides basic information about the API including
+    available endpoints and their descriptions.
+    
+    :return: Dictionary containing API metadata and endpoint information
+    :rtype: Dict[str, Any]
+    """
     return {
         "name": "Language Model System API",
         "version": "1.0",

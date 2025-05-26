@@ -233,9 +233,9 @@ def test_token_similarity():
     assert token2 != 3, f"Expected token different from 3 (similar to 1), got {token2}"
 
 
-def test_pipeline_decoding_strategies(model, whitespace_tokenizer):
+def test_pipeline_decoding_strategies(model):
     """Test that pipeline can use different decoding strategies."""
-    pipeline = TextGenerationPipeline(model, whitespace_tokenizer)
+    pipeline = TextGenerationPipeline(model)
     
     # Test with different sampling methods
     test_prompt = "The quick brown"
