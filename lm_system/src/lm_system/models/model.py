@@ -175,7 +175,19 @@ class Model(ABC):
         # Load config file by name
         config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_name}.yaml"
         if not config_path.exists():
-            raise FileNotFoundError(f"No configuration found for '{model_name}' at {config_path}")
+            # Get available models for helpful error message
+            available_models = cls.available()
+            available_names = [config["trained_model_name"] for config in available_models]
+            
+            error_msg = f"Model '{model_name}' not found.\n"
+            if available_names:
+                error_msg += "\nAvailable models:\n"
+                for name in available_names:
+                    error_msg += f"- {name}\n"
+            else:
+                error_msg += "\nNo models available."
+            
+            raise FileNotFoundError(error_msg)
         
         with open(config_path, "r") as f:
             config = yaml.safe_load(f)

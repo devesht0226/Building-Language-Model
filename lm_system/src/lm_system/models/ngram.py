@@ -280,14 +280,13 @@ class NgramModel(Model):
             return sum(self.unigram_counts.values())  # Total token count
         elif order == 1:
             return self.unigram_counts[ngram[0]]
+        elif order > self.n:
+            logger.warning(f"Requested n-gram order {order} exceeds model order {self.n}")
+            return 0
         
-        # For higher order n-grams, we need to navigate nested dictionaries
+        # For higher order n-grams, use tuple as dictionary key
         current_dict = self.ngram_counts[order-1]
-        
-        # Convert from a tuple to a string key for the dictionary
-        key = "_".join(map(str, ngram))
-        return current_dict.get(key, 0)
-    
+        return current_dict.get(ngram, 0)
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
         """Update the count for an n-gram.
         
@@ -303,10 +302,12 @@ class NgramModel(Model):
         elif order == 1:
             self.unigram_counts[ngram[0]] += count
             return
+        elif order > self.n:
+            logger.warning(f"Attempted to update n-gram order {order} exceeds model order {self.n}")
+            return
         
         # For higher order n-grams, update the corresponding dictionary
-        key = "_".join(map(str, ngram))
-        self.ngram_counts[order-1][key] += count
+        self.ngram_counts[order-1][ngram] += count
     
     def _save(self):
         """Save the model to disk."""
