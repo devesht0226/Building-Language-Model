@@ -1,7 +1,13 @@
 # # NOTE: Change these to where the data is on the local machines
-base_path: /Users/apoorvagupta/Developer/Code/Git/project-lm-ss25
-data_path: /Users/apoorvagupta/Developer/Code/Git/project-lm-ss25/datasets
+ base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
+ data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
 
 # NOTE: Settings for local development
-# base_path: "C:/Users"
-# data_path: "C:/Users"
+# base_path: "C:/Users/anupam/Downloads/LM"
+# data_path: "C:/Users/anupam/Downloads/LM/Dataset"
+
+
+# NOTE: gutenberg zip in ceph
+# base_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+# data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+

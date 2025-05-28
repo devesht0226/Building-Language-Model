@@ -6,14 +6,16 @@ Usage:
 >>> dataset = Dataset.get(<dataset_name>)
 >>> TODO
 """
-import lm_system.settings as cfg
+import settings as cfg
 from abc import ABC
-import re
 from pathlib import Path
 #from gutenbergpy.gutenbergcache import GutenbergCache
 #from gutenbergpy.textget import get_text_by_id
 #from gutenbergpy.strip_headers import strip_headers_from_etext
 from lm_system.settings import get_logger
+import json
+import gzip
+import zipfile
 
 logger = get_logger(__name__)
 
@@ -110,36 +112,85 @@ class DevDataset(Dataset):
     
 
 class GutenbergProjectDataset(Dataset):
-    
+
     dataset_name = "gutenberg"
 
-    def __init__(self, book_ids=None, cache_dir="gutenberg_cache"):
+    def __init__(self):
         super().__init__()
-        self.book_ids = book_ids
-        self.cache_dir = cache_dir
-        
+        self.file_path = cfg.DATA_PATH / "GUTINDEX.zip"
+        self.documents = []
+        self.current_index = 0
 
-        GutenbergCache.set_cache_path(self.cache_dir)
-        GutenbergCache.load()
+        if not self.file_path.exists():
+            logger.warning((f"Gutenberg dataset file not found: {self.file_path}"))
+            return #skipping loading
+        
+        # valid_count = 0
+        # skipped = 0
+        
+        try:
+            # with gzip.open(self.file_path, 'rt', encoding= 'utf-8') as gzip_file:
+            with zipfile.ZipFile(self.file_path, 'r') as archive:
+                archive.extractall(cfg.DATA_PATH)
+                logger.info("Extracted ZIP archive.")
+
+                extracted_file = cfg.DATA_PATH / "GUTINDEX.ALL"
+                if not extracted_file.exists():
+                    logger.error("Expected file GUTINDEX.ALL not found after extraction.")
+                    return
+                
+                with open(extracted_file, 'r', encoding='utf-8', errors='ignore') as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            self.documents.append(line)
+                        if len(self.documents) >= 100:
+                            break
+
+
+            logger.info(f"Loaded {len(self.documents)} Gutenberg entries.")
+
+        except Exception as e:
+            logger.error(f"Failed to load Gutenberg dataset: {str(e)}")
+            self.documents = []
+
 
     def __iter__(self):
-        for book_id in self.book_ids:
-            try:
-                raw_bytes = get_text_by_id(book_id)
-                clean_text = strip_headers_from_etext(raw_bytes).decode("utf-8")
+        self.current_index = 0
+        return self
 
-                for paragraph in clean_text.split("\n\n"):
-                    cleaned = paragraph.strip()
-                    if cleaned:
-                        yield cleaned
-            except Exception as e:
-                print(f"Skipping book {book_id}: {e}")
-                continue
+    def __next__(self):
+        if self.current_index < len(self.documents):
+            document = self.documents[self.current_index]
+            self.current_index += 1
+            return document
+        else:
+            raise StopIteration
 
     @classmethod
     def is_available(cls):
-        cache_path = Path("gutenberg_cache")
-        return cache_path.exists() and any(cache_path.glob("*.rdf"))
+        # return (cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz").exists()
+        return (cfg.DATA_PATH / "GUTINDEX.zip").exists()
+    
+    def save_to_json(self, filename: str = "sample_1_gutenberg.json.gz", split_paragraphs: bool = False):
+        # save 100 documents to one big file
+
+        output_path = cfg.DATA_PATH / filename
+        structured = []
+
+        for i, doc in enumerate(self.documents):
+            if split_paragraphs:
+                paragraphs = [p.strip() for p in doc.split('\n') if p.strip()]
+                structured.append({"id": i, "paragraphs": paragraphs})
+            else:
+                structured.append({"id": i, "text": doc})
+
+        try:
+            with gzip.open(output_path, 'wt', encoding='utf-8') as out:
+                json.dump(structured, out, ensure_ascii=False, indent=2)
+            logger.info(f"Saved {len(structured)} entries to: {output_path}")
+        except Exception as e:
+            logger.error(f"Failed to save output file: {str(e)}")
 
 
 class HarryPotterDataset(Dataset):
@@ -184,3 +235,11 @@ class HarryPotterDataset(Dataset):
 if __name__ == "__main__":
     print('Available Datasets: ')
     print(Dataset.available())
+
+    dataset = Dataset.get("gutenberg")
+
+    for i, doc in enumerate(dataset):
+        print(f"\n--- Document {i + 1} ---\n")
+        print(doc)
+        if i == 2:
+            break
