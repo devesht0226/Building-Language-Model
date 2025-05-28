@@ -1,4 +1,11 @@
 data/
+logs/
+generated/
+.pytest_cache/
+material/
+
+tests/
+
 .idea/
 .venv/
 .git/
