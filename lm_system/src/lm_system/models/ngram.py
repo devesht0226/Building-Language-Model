@@ -33,7 +33,7 @@ import torch
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset
 from lm_system.tokenizer import Tokenizer
-from lm_system.models.model import Model, ModelSettings
+from lm_system.models.model import Model
 from lm_system.settings import get_logger
 
 # Use centralized logging
@@ -48,7 +48,6 @@ EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
 
-@Model.register("ngram")
 class NgramModel(Model):
     """An n-gram language model that predicts the next word based on the previous n-1 words.
     
@@ -162,12 +161,6 @@ class NgramModel(Model):
                     logits[batch_idx, pos_idx, output_idx] = np.log(prob + EPSILON)
         
         return logits
-    
-    def tokenize(self, text: str) -> List[int]:
-        return self.tokenizer.tokenize(text)
-    
-    def decode(self, token_ids: List[int]) -> str:
-        return self.tokenizer.decode(token_ids)
     
     def get_probability(self, context: Tuple[int, ...], next_token_id: int) -> float:
         """Calculate the probability of a token given its context.
@@ -315,7 +308,9 @@ class NgramModel(Model):
             raise ValueError("Cannot save model without a trained_model_name")
 
         # Save model state
-        model_path = ModelSettings.model_path(self.model_name, self.trained_model_name)
+        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
+        model_path = model_dir / "ngram_counts.pkl"
         
         with open(model_path, 'wb') as f:
             pickle.dump({
@@ -328,6 +323,10 @@ class NgramModel(Model):
             }, f)
 
         # Save configuration
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        config_path = config_dir / f"{self.trained_model_name}.yaml"
+        
         config = {
             'model_type': self.model_name,  # Changed from model_name to model_type for consistency
             'trained_model_name': self.trained_model_name,
@@ -338,7 +337,6 @@ class NgramModel(Model):
             'vocab_size': len(self.vocab)
         }
         
-        config_path = ModelSettings.config_path(self.trained_model_name)
         with open(config_path, 'w', encoding='utf-8') as f:
             yaml.dump(config, f, default_flow_style=False)
 
@@ -350,7 +348,7 @@ class NgramModel(Model):
         if not self.trained_model_name:
             raise ValueError("Cannot load model without a trained_model_name")
 
-        model_path = ModelSettings.model_path(self.model_name, self.trained_model_name)
+        model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
         if not model_path.exists():
             raise FileNotFoundError(f"No model file found at {model_path}")
 
@@ -366,22 +364,14 @@ class NgramModel(Model):
         logger.info(f"Model loaded from {model_path}")
 
     @classmethod
-    def is_available(cls, trained_model_name: Optional[str] = None) -> bool:
-        """Check if the model is available with the given configuration.
+    def is_available(cls) -> bool:
+        """Check if this model class is available.
         
-        :param trained_model_name: Name of a trained model configuration to check for
-        :type trained_model_name: str, optional
-        :return: True if the model is available, False otherwise
+        
+        :return: True if the model class is available, False otherwise
         :rtype: bool
         """
-        if trained_model_name:
-            config_path = ModelSettings.config_path(trained_model_name)
-            model_path = ModelSettings.model_path(cls.model_name, trained_model_name)
-            return config_path.exists() and model_path.exists()
-        else:
-            # Check for any model files in the default location
-            model_dir = Path(cfg.MODEL_PATH) / cls.model_name
-            return model_dir.exists() and any(model_dir.glob('*_model.pkl'))
+        return True
 
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
         """Evaluate the model on a dataset.

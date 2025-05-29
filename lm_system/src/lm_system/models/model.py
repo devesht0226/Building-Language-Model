@@ -35,48 +35,6 @@ from lm_system.settings import get_logger
 # Use centralized logging
 logger = get_logger(__name__)
 
-MODEL_REGISTRY = {}
-
-class ModelSettings:
-    """Helper class for model file paths and directories."""
-    base_dir: Path = Path(cfg.MODEL_PATH)
-    config_dir: Path = base_dir / "config"
-    
-    @classmethod
-    def ensure_dirs(cls):
-        """Ensure all necessary directories exist."""
-        cls.base_dir.mkdir(parents=True, exist_ok=True)
-        cls.config_dir.mkdir(parents=True, exist_ok=True)
-    
-    @classmethod
-    def model_path(cls, model_name: str, trained_model_name: str) -> Path:
-        """Get the path for the model file.
-        
-        :param model_name: The name of the model (e.g., 'ngram')
-        :type model_name: str
-        :param trained_model_name: The name of the trained model instance
-        :type trained_model_name: str
-        :return: Path to the model file
-        :rtype: Path
-        """
-        cls.ensure_dirs()
-        # Create path: base_dir/model_name/trained_model_name/ngram_counts.pkl
-        model_dir = cls.base_dir / model_name / trained_model_name
-        model_dir.mkdir(parents=True, exist_ok=True)
-        return model_dir / "ngram_counts.pkl"
-        
-    @classmethod
-    def config_path(cls, trained_model_name: str) -> Path:
-        """Get the path for the model configuration file.
-        
-        :param trained_model_name: The name of the trained model instance
-        :type trained_model_name: str
-        :return: Path to the configuration file
-        :rtype: Path
-        """
-        cls.ensure_dirs()
-        return cls.config_dir / f"{trained_model_name}.yaml"
-
 class Model(ABC):
     """Abstract base class for all language models.
     
@@ -86,20 +44,6 @@ class Model(ABC):
     """
     
     # Class Methods
-    @classmethod
-    def register(cls, name):
-        """Register a model class in the MODEL_REGISTRY.
-        
-        :param name: Name to register the model under
-        :type name: str
-        :return: Decorator function
-        :rtype: function
-        """
-        def decorator(subclass):
-            MODEL_REGISTRY[name] = subclass
-            return subclass
-        return decorator
-
     @classmethod
     def get(cls, model_name: str):
         """Get a new instance of the Model subclass with the matching model_name.
@@ -153,10 +97,15 @@ class Model(ABC):
         for config_file in config_dir.glob("*.yaml"):
             with open(config_file, "r") as f:
                 config = yaml.safe_load(f)
-                if "model_type" in config and config["model_type"] in [model.model_name for model in cls.__subclasses__()]:
-                    # Add the config filename (without extension) as the trained_model_name
-                    config["trained_model_name"] = config_file.stem
-                    configurations.append(config)
+                model_type = config.get("model_type")
+                
+                # Find the corresponding model class and check if it's available
+                for model_class in cls.__subclasses__():
+                    if model_class.model_name == model_type and model_class.is_available():
+                        # Add the config filename (without extension) as the trained_model_name
+                        config["trained_model_name"] = config_file.stem
+                        configurations.append(config)
+                        break
                     
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
@@ -195,10 +144,11 @@ class Model(ABC):
         model_type = config.get("model_type")
         logger.info(f"Loading pre-trained model of type '{model_type}' with name '{model_name}'")
 
-        if model_type not in MODEL_REGISTRY:
+        try:
+            model_class = cls.get_class(model_type)
+        except ValueError:
             raise ValueError(f"Unknown model type '{model_type}' in config.")
         
-        model_class = MODEL_REGISTRY[model_type]
         model = model_class.from_config(config)
         
         if hasattr(model, '_load_tokenizer'):

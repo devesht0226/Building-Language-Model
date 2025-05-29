@@ -118,7 +118,7 @@ class TextGenerationPipeline(Pipeline):
         logger.info(f"Using fallback text generation with {max_length} tokens and {sampling} sampling")
         
         # Tokenize the prompt
-        tokens = self.model.tokenize(text)
+        tokens = self.model.tokenizer.tokenize(text)
         original_length = len(tokens)
         input_tensor = None
         
@@ -185,7 +185,7 @@ class TextGenerationPipeline(Pipeline):
             sampler.reset()
         
         # Decode the full sequence
-        return self.model.decode(tokens)
+        return self.model.tokenizer.decode(tokens)
     
     def _prevent_ngram_repetition(self, tokens: List[int], logits: torch.Tensor, n: int):
         """Prevent repeating n-grams by setting their probabilities to -inf.
@@ -251,7 +251,7 @@ class TextGenerationPipeline(Pipeline):
         beam_search.reset()
         
         # Decode the best sequence
-        return self.model.decode(best_sequence)
+        return self.model.tokenizer.decode(best_sequence)
 
 
 if __name__ == "__main__":

@@ -46,8 +46,10 @@ def train(dataset, tokenizer, n, smoothing):
 @click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ngram-2-train-whitespace-laplace-50000)')
 def evaluate(dataset, model_name):
     """Evaluate a trained Ngram model."""
-    # Check if the model exists before attempting to load
-    if not NgramModel.is_available(model_name):
+    # Check if the model exists by looking at available configs
+    available_models = Model.available()
+    available_names = [config["trained_model_name"] for config in available_models]
+    if model_name not in available_names:
         raise click.ClickException(f"Trained model '{model_name}' not found. Please check the model name.")
     
     # Load the trained model
