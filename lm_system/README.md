@@ -23,3 +23,26 @@ Dependencies are managed via poetry, see the documentation for installation note
 ### Tests
 
 - To run the test, go to `./tests` and run `pytest`
+
+### Build container (i.e. for Slurm)
+
+From this directory (`/lm_system`), run:
+
+- Build the base image. Do this only once, unless the dependencies change. 
+
+    `make build-base`
+
+- Build the image with the local code:
+
+    `make build-base`
+
+- Push the image to the gitlab registry:
+
+    `make publish`
+
+Note: The working-directory in the container is `/lm_system/src/lm_system`
+
+You can test if the container works with: 
+
+`docker run registry.webis.de/code-teaching/projects/project-lm-ss25:0.0.1 python3 -c "import torch; print(torch.cuda.is_available())"`
+

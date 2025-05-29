@@ -110,8 +110,30 @@ libraries to look at for rule tokenization:
 ### TODOs
 
 - Dataset: Gutenberg preprocessing/loading
-- Dataset: English Wikipedia
+-[x] Dataset: English Wikipedia (started)
 - rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do - create a list of rules/steps (for example: split before ', don't split after . if the there number before and after)
 - BytePair: Read Paper/Slides, determine parameters (needed/optional)
+-[] FF neural network language model
+-[] RNN 
+
+# Week 22
+
+### NOTES
+
+- Absent: Aditya (excused), Apoorva (excused)
+- Slurm user guide: https://kb.webis.de/services/slurm/user-guide.html#slurm-user-guide
+    - See the template for an sbatch script in this repo
+- building the docker container -> see lm_system/README.md
+- bash scripting:
+    - https://www.w3schools.com/bash/bash_script.php
+    - https://ysap.sh/episodes
+    - https://style.ysap.sh/
+
+### TODOs
+
+- Dataset: Gutenberg preprocessing/loading
+- Dataset: English Wikipedia (continued)
+- rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do - create a list of rules/steps (for example: split before ', don't split after . if the there number before and after) (see week 21)
+- BytePair: Read Paper/Slides, determine parameters (needed/optional) (see week 21)
 - FF neural network language model
-- RNN 
+- RNN - integrate + deploy on slurm
