@@ -57,15 +57,15 @@ def test_forward_input_formats(whitespace_tokenizer, small_dataset):
     logits_from_text = model("the quick")
     assert logits_from_text.ndim == 3
 
-    # List[int] format
-    ids = whitespace_tokenizer("the quick")["input_ids"][0].tolist()
-    logits_from_list = model(ids)
-    assert logits_from_list.ndim == 3
+    # Tensor format (the proper PyTorch way)
+    input_tensor = whitespace_tokenizer("the quick")["input_ids"][0]  # Get tensor directly
+    logits_from_tensor = model(input_tensor)
+    assert logits_from_tensor.ndim == 3
 
-    # Tensor format
-    tensor_input = torch.tensor([ids])
-    logits_from_tensor = model(tensor_input)
-    assert logits_from_tensor.shape == logits_from_text.shape
+    # Test with 2D tensor format (batch format)
+    tensor_input_2d = torch.tensor([whitespace_tokenizer("the quick")["input_ids"][0].tolist()])
+    logits_from_tensor_2d = model(tensor_input_2d)
+    assert logits_from_tensor_2d.shape == logits_from_text.shape
 
 def test_save_and_reload_preserves_state(whitespace_tokenizer, small_dataset):
     model = NgramModel.train(small_dataset, whitespace_tokenizer, n=2, smoothing_method="laplace")

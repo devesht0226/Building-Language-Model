@@ -26,7 +26,7 @@ import json
 import yaml
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Any, List, Union
+from typing import Dict, Optional, Tuple, Any, List
 import numpy as np
 import torch
 
@@ -105,16 +105,31 @@ class NgramModel(Model):
         self.vocab = set()
         self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
     
-    def __call__(self, input_data: Union[str, torch.Tensor, List[int], dict]) -> torch.Tensor:
-        if isinstance(input_data, dict) and 'input_ids' in input_data:
-            input_ids = input_data['input_ids']
-        elif isinstance(input_data, str):
-            encoding = self.tokenizer(input_data)
-            input_ids = encoding['input_ids']
-        elif isinstance(input_data, list):
-            input_ids = torch.tensor([input_data])
+    def __call__(self, inputs) -> torch.Tensor:
+        """Forward pass of the model.
+        
+        :param inputs: Input can be:
+            - str: Text to be tokenized (e.g., "Hello world")
+            - torch.Tensor: Token IDs, shape (batch_size, seq_length) or (seq_length,)
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
+        """
+        if isinstance(inputs, str):
+            # Handle string input by tokenizing
+            tokenized = self.tokenizer(inputs)
+            input_ids = tokenized["input_ids"][0]  # Remove batch dimension from tokenizer
+        elif isinstance(inputs, torch.Tensor):
+            # Handle tensor input
+            input_ids = inputs
         else:
-            input_ids = input_data
+            raise TypeError(f"Expected str or torch.Tensor, got {type(inputs)}")
+        
+        # Ensure proper shape: convert 1D to 2D if needed
+        if input_ids.dim() == 1:
+            input_ids = input_ids.unsqueeze(0)  # [seq_length] -> [1, seq_length]
+        elif input_ids.dim() != 2:
+            raise ValueError(f"Expected 1D or 2D tensor, got {input_ids.dim()}D")
+        
         return self._forward(input_ids)
     
     def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
