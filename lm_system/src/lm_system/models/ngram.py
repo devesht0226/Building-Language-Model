@@ -120,6 +120,8 @@ class NgramModel(Model):
     def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Internal forward pass implementation.
         
+        For text generation, we only calculate probabilities for the last position
+       
         :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
         :type input_ids: torch.Tensor
         :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
@@ -143,22 +145,24 @@ class NgramModel(Model):
         for batch_idx in range(batch_size):
             sequence = input_ids[batch_idx]
             
-            # Calculate logits for each position in the sequence
-            for pos_idx in range(seq_length):
-                # Extract context (previous n-1 tokens)
-                context_start = max(0, pos_idx - (self.n - 1))
-                context = tuple(sequence[context_start:pos_idx].tolist())
+            # ONLY calculate for the LAST position (what text generation actually needs)
+            # The pipeline only uses outputs[0, -1, :] for next token prediction
+            pos_idx = seq_length - 1
+            
+            # Extract context (previous n-1 tokens)
+            context_start = max(0, pos_idx - (self.n - 1))
+            context = tuple(sequence[context_start:pos_idx].tolist())
+            
+            # Calculate probabilities for all tokens in vocabulary at LAST position only
+            for token_id in vocab_list:
+                # Calculate probability
+                prob = self.get_probability(context, token_id)
                 
-                # Calculate probabilities for all tokens in vocabulary
-                for token_id in vocab_list:
-                    # Calculate probability
-                    prob = self.get_probability(context, token_id)
-                    
-                    # Map to the correct output position using vocab_to_idx
-                    output_idx = vocab_to_idx[token_id]
-                    
-                    # Convert to log probability and store
-                    logits[batch_idx, pos_idx, output_idx] = np.log(prob + EPSILON)
+                # Map to the correct output position using vocab_to_idx
+                output_idx = vocab_to_idx[token_id]
+                
+                # Convert to log probability and store
+                logits[batch_idx, pos_idx, output_idx] = np.log(prob + EPSILON)
         
         return logits
     
