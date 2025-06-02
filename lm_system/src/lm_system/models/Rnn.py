@@ -4,10 +4,12 @@ from torch.utils.data import DataLoader
 from lm_system.tokenizer import Tokenizer
 from lm_system.dataset import Dataset
 import lm_system.settings as cfg
+import json
+import os
 
 
 class LanguageModelingDataset(torch.utils.data.Dataset):
-    def __init__(self, dataset_name, tokenizer, seq_len=20):
+    def __init__(self, dataset_name, tokenizer, seq_len=6):
         self.seq_len = seq_len
         self.tokenizer = tokenizer
         base_dataset = Dataset.get(dataset_name)
@@ -33,7 +35,7 @@ class LanguageModelingDataset(torch.utils.data.Dataset):
 
 
 class CustomRNNModel(nn.Module):
-    def __init__(self, vocab_size, embedding_dim=128, hidden_dim=256, num_layers=2, dropout=0.3):
+    def __init__(self, vocab_size, embedding_dim=64, hidden_dim=128, num_layers=1, dropout=0.3):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, embedding_dim)
         self.rnn_layers = nn.ModuleList()
@@ -46,7 +48,7 @@ class CustomRNNModel(nn.Module):
         self.output_layer = nn.Linear(hidden_dim, vocab_size)
 
     def forward(self, x, hidden=None):
-        emb = self.embedding(x)
+        emb = self.embedding(x).to(x.device)
         batch_size, seq_len, _ = emb.size()
 
         if hidden is None:
@@ -85,7 +87,8 @@ class Trainer:
         for epoch in range(epochs):
             total_loss = 0
             for x, y in self.dataloader:
-                x, y = x.to(self.device), y.to(self.device)
+                x = x.to(self.device, non_blocking=True)
+                y = y.to(self.device, non_blocking=True)
                 self.optimizer.zero_grad()
                 logits, _ = self.model(x)
                 loss = self.criterion(logits.view(-1, logits.size(-1)), y.view(-1))
@@ -102,7 +105,15 @@ class TextGenerator:
         self.tokenizer = tokenizer
         self.device = device
 
-    def generate(self, seed_tokens, max_tokens=50):
+    def top_k_sampling(self, logits, top_k=10, temperature=1.0):
+        logits = logits / temperature
+        top_k = min(top_k, logits.size(-1))
+        top_logits, top_indices = torch.topk(logits, top_k)
+        probs = torch.softmax(top_logits, dim=-1)
+        sampled_index = torch.multinomial(probs, 1).item()
+        return top_indices[sampled_index].item()
+
+    def generate(self, seed_tokens, max_tokens=50, temperature=1.0, top_k=10):
         unk_id = self.tokenizer.token_to_id.get("[UNK]", 0)
         ids = [self.tokenizer.token_to_id.get(tok, unk_id) for tok in seed_tokens]
         input_ids = torch.tensor([ids], dtype=torch.long).to(self.device)
@@ -112,13 +123,20 @@ class TextGenerator:
         with torch.no_grad():
             for _ in range(max_tokens):
                 logits, hidden = self.model(input_ids, hidden)
-                next_token_id = torch.argmax(logits[:, -1, :], dim=-1).item()
+                last_logits = logits[:, -1, :].squeeze(0)
+                next_token_id = self.top_k_sampling(last_logits, top_k=top_k, temperature=temperature)
                 next_token = self.tokenizer.id_to_token.get(next_token_id, "[UNK]")
                 result.append(next_token)
                 input_ids = torch.tensor([[next_token_id]], dtype=torch.long).to(self.device)
                 if next_token == "[END]":
                     break
         return " ".join(result)
+
+
+def save_config(config, path="config.json"):
+    with open(path, "w") as f:
+        json.dump(config, f, indent=4)
+    print(f"\n✅ Model config saved to {path}")
 
 
 def main():
@@ -129,12 +147,26 @@ def main():
     learning_rate = 0.001
     epochs = 3
 
-    tokenizer = Tokenizer.get(tokenizer_name)
+    from lm_system.tokenizer import WhitespaceTokenizer
+    tokenizer = WhitespaceTokenizer(trained_tok_name=tokenizer_name)
+
     dataset = LanguageModelingDataset(dataset_name=dataset_name, tokenizer=tokenizer, seq_len=seq_len)
-    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=4, pin_memory=True)
 
     vocab_size = len(tokenizer.token_to_id)
-    model = CustomRNNModel(vocab_size)
+    embedding_dim = 64
+    hidden_dim = 128
+    num_layers = 1
+    dropout = 0.3
+
+    model = CustomRNNModel(
+        vocab_size=vocab_size,
+        embedding_dim=embedding_dim,
+        hidden_dim=hidden_dim,
+        num_layers=num_layers,
+        dropout=dropout,
+    )
+
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -142,8 +174,25 @@ def main():
     trainer = Trainer(model, dataloader, optimizer, criterion, device)
     trainer.train(epochs=epochs)
 
+    # Save model config
+    save_config({
+        "vocab_size": vocab_size,
+        "embedding_dim": embedding_dim,
+        "hidden_dim": hidden_dim,
+        "num_layers": num_layers,
+        "dropout": dropout
+    })
+
     generator = TextGenerator(model, tokenizer, device)
-    print("\nGenerated Text:\n", generator.generate(["like", "an", "ill"], max_tokens=50))
+
+    # === Only Prompt from User ===
+    prompt = input("Enter your prompt (space-separated tokens): ").strip().split()
+
+    # Fixed temperature and top_k
+    temperature = 1.0
+    top_k = 10
+
+    print("\nGenerated Text:\n", generator.generate(prompt, max_tokens=50, temperature=temperature, top_k=top_k))
 
 
 if __name__ == "__main__":
