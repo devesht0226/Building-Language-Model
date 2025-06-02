@@ -10,9 +10,9 @@ import lm_system.settings as cfg
 from abc import ABC
 import re
 from pathlib import Path
-from gutenbergpy.gutenbergcache import GutenbergCache
-from gutenbergpy.textget import get_text_by_id
-from gutenbergpy.strip_headers import strip_headers_from_etext
+#from gutenbergpy.gutenbergcache import GutenbergCache
+#from gutenbergpy.textget import get_text_by_id
+#from gutenbergpy.strip_headers import strip_headers_from_etext
 from lm_system.settings import get_logger
 
 logger = get_logger(__name__)
@@ -74,28 +74,27 @@ class ShakespeareDataset(Dataset):
         file_path = cfg.DATA_PATH / cls.dataset_name / "tiny_shakespeare.txt"
         return file_path.exists()
 
-class ShakespeareDataset(Dataset):
-    dataset_name = "shakespeare"
+class DevDataset(Dataset):
+    """The development dataset. 
+    The dataset consists of a small, single file of lorem ipsum
+    """
+    dataset_name = "dev"
 
     def __init__(self):
         super().__init__()
-        file_path = Path("data-in-progress/data-teaching/projects/project-lm-ss25/datasets/Wikipedia_dump/tiny_shakespeare.txt")
-        try:
-            self.text = open(file_path, encoding='utf-8').read()
-            self.documents = [self.text]
-            self.current_index = 0
-            logger.info(f"Successfully loaded Shakespeare dataset from {file_path}")
-        except Exception as e:
-            logger.error(f"Failed to load Shakespeare dataset: {str(e)}")
-            self.text = ""
-            self.documents = []
-            self.current_index = 0
+        self.text = open(cfg.DATA_PATH / self.dataset_name / "lorem-ipsum.txt").read()
+        # Split text into sentences or paragraphs if needed
+        # For simplicity, we'll just use the entire text as a single document
+        self.documents = [self.text]
+        self.current_index = 0
 
     def __iter__(self):
+        """Make the dataset iterable"""
         self.current_index = 0
         return self
 
     def __next__(self):
+        """Return the next document"""
         if self.current_index < len(self.documents):
             document = self.documents[self.current_index]
             self.current_index += 1
@@ -105,8 +104,9 @@ class ShakespeareDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-        file_path = Path("data-in-progress/data-teaching/projects/project-lm-ss25/datasets/Wikipedia_dump/tiny_shakespeare.txt")
-        return file_path.exists()
+        """ Check if the static/prepared resources to load this dataset are available """
+        return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
+
     
 
 class GutenbergProjectDataset(Dataset):
