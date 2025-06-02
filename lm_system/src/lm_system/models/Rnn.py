@@ -2,32 +2,25 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from lm_system.tokenizer import Tokenizer
-from lm_system.dataset import Dataset  
+from lm_system.dataset import Dataset
+import lm_system.settings as cfg
 
 
 class LanguageModelingDataset(torch.utils.data.Dataset):
-    """
-    Wraps tokenized documents from Dataset.get(<name>)
-    and returns (x, y) training samples for language modeling.
-    """
     def __init__(self, dataset_name, tokenizer, seq_len=20):
         self.seq_len = seq_len
         self.tokenizer = tokenizer
-
-        # Get base dataset (e.g., "dev", "harry-potter", etc.)
         base_dataset = Dataset.get(dataset_name)
 
-        # Collect and tokenize all text
         token_ids = []
         for document in base_dataset:
             encoded = tokenizer(document)["input_ids"]
             if encoded.dim() > 1:
-                encoded = encoded.squeeze(0)  # Handle tokenizer returning [1, N] shape
+                encoded = encoded.squeeze(0)
             token_ids.extend(encoded.tolist())
 
         if len(token_ids) <= seq_len:
             raise ValueError("Dataset too small for given sequence length.")
-
         self.data = token_ids
 
     def __len__(self):
@@ -53,11 +46,12 @@ class CustomRNNModel(nn.Module):
         self.output_layer = nn.Linear(hidden_dim, vocab_size)
 
     def forward(self, x, hidden=None):
-        emb = self.embedding(x)  # (batch, seq_len, embed_dim)
+        emb = self.embedding(x)
         batch_size, seq_len, _ = emb.size()
 
         if hidden is None:
-            hidden = [torch.zeros(batch_size, self.rnn_layers[0].out_features, device=emb.device) for _ in self.rnn_layers]
+            hidden = [torch.zeros(batch_size, self.rnn_layers[0].out_features, device=emb.device)
+                      for _ in self.rnn_layers]
 
         outputs = []
         for t in range(seq_len):
@@ -72,8 +66,8 @@ class CustomRNNModel(nn.Module):
             hidden = new_hidden
             outputs.append(h_t.unsqueeze(1))
 
-        out = torch.cat(outputs, dim=1)  # (batch, seq_len, hidden_dim)
-        logits = self.output_layer(out)  # (batch, seq_len, vocab_size)
+        out = torch.cat(outputs, dim=1)
+        logits = self.output_layer(out)
         return logits, hidden
 
 
@@ -99,7 +93,7 @@ class Trainer:
                 self.optimizer.step()
                 total_loss += loss.item()
             avg = total_loss / len(self.dataloader)
-            print(f"[Epoch {epoch+1}] Loss: {avg:.4f}")
+            print(f"[Epoch {epoch + 1}] Loss: {avg:.4f}")
 
 
 class TextGenerator:
@@ -115,7 +109,7 @@ class TextGenerator:
         hidden = None
         result = seed_tokens.copy()
 
-        with torch.no_grad():  
+        with torch.no_grad():
             for _ in range(max_tokens):
                 logits, hidden = self.model(input_ids, hidden)
                 next_token_id = torch.argmax(logits[:, -1, :], dim=-1).item()
@@ -127,29 +121,29 @@ class TextGenerator:
         return " ".join(result)
 
 
-# === MAIN ===
 def main():
-    from lm_system.tokenizer import Tokenizer
-    from lm_system.dataset import Dataset
+    tokenizer_name = "whitespace-shakespeare-50000"
+    dataset_name = "shakespeare"
+    seq_len = 20
+    batch_size = 64
+    learning_rate = 0.001
+    epochs = 3
 
-    # Load tokenizer and dataset
-    tokenizer = Tokenizer.get("whitespace-dev-50000")
-    dataset = LanguageModelingDataset(dataset_name="dev", tokenizer=tokenizer, seq_len=20)
-    dataloader = DataLoader(dataset, batch_size=64, shuffle=True)
+    tokenizer = Tokenizer.get(tokenizer_name)
+    dataset = LanguageModelingDataset(dataset_name=dataset_name, tokenizer=tokenizer, seq_len=seq_len)
+    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
 
-    # Setup model and trainer
-    vocab_size = len(tokenizer.vocab)
+    vocab_size = len(tokenizer.token_to_id)
     model = CustomRNNModel(vocab_size)
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     criterion = nn.CrossEntropyLoss()
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     trainer = Trainer(model, dataloader, optimizer, criterion, device)
-    trainer.train(epochs=3)
+    trainer.train(epochs=epochs)
 
-    # Generate text
     generator = TextGenerator(model, tokenizer, device)
-    print(generator.generate(["The", "weather", "is"], max_tokens=50))
+    print("\nGenerated Text:\n", generator.generate(["like", "an", "ill"], max_tokens=50))
 
 
 if __name__ == "__main__":
