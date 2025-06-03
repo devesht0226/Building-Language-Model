@@ -30,3 +30,7 @@
 
 -[ ] Unigram
 -[ ] SentencePiece
+
+## Resources
+
+- PennrTreeBank - https://www.nltk.org/_modules/nltk/tokenize/treebank.html#TreebankWordTokenizer
