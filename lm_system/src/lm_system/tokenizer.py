@@ -20,7 +20,6 @@ To train:
 import lm_system.settings as cfg
 from pathlib import Path
 import torch
-import logging
 from lm_system.dataset import Dataset
 from collections import UserDict
 from typing import List, Optional, Dict, Any
@@ -32,21 +31,9 @@ import os
 import yaml
 import json
 
-# Logging Setup
-# Ensure the vocab directory exists before creating the log file
-# Path(cfg.TOKENIZER_PATH).mkdir(parents=True, exist_ok=True)
-vocab_dir = Path(cfg.TOKENIZER_PATH)
-vocab_dir.mkdir(parents=True, exist_ok=True)
-LOG_FILE = Path(cfg.TOKENIZER_PATH) / "tokenizer.log"
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler(LOG_FILE, mode="a", encoding="utf-8"),
-    ],
-)
-logger = logging.getLogger(__name__)
+# Use centralized logging from settings
+from lm_system.settings import get_logger
+logger = get_logger(__name__)
 
 
 class SettingX:

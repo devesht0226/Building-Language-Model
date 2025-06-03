@@ -1,0 +1,120 @@
+"""
+Unified CLI for all language models in the lm_system package.
+
+This CLI is designed to support multiple models (e.g., ngram, rnn, lstm) via nested subcommands.
+Currently, only the ngram model is implemented, but additional models can be added as new groups.
+"""
+
+import click
+from lm_system.models.ngram import NgramModel
+from lm_system.models.FFNN import FFNNModel
+from lm_system.models.model import Model
+from lm_system.tokenizer import Tokenizer
+
+@click.group()
+def cli():
+    """Unified CLI for all language models."""
+    pass
+
+@cli.group()
+def ngram():
+    """Commands for the Ngram model."""
+    pass
+
+@ngram.command()
+@click.option('--dataset', required=True, help='Dataset to use for training')
+@click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
+@click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
+@click.option('--smoothing', type=str, required=True, help='Smoothing method (laplace or stupid_backoff)')
+def train(dataset, tokenizer, n, smoothing):
+    """Train the Ngram model."""
+    # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
+    if '-' in tokenizer:
+        # Format is likely "tokenizer_type-dataset-size"
+        tokenizer_type = tokenizer.split('-')[0]
+        trained_tok_name = tokenizer
+    else:
+        # Just a tokenizer type was provided
+        tokenizer_type = tokenizer
+        trained_tok_name = None
+    
+    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    trained_model = NgramModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, n=n, smoothing_method=smoothing)
+    print(f"Model trained successfully: {trained_model.trained_model_name}")
+
+@ngram.command()
+@click.option('--dataset', required=True, help='Dataset to use for evaluation')
+@click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ngram-2-train-whitespace-laplace-50000)')
+def evaluate(dataset, model_name):
+    """Evaluate a trained Ngram model."""
+    # Check if the model exists by looking at available configs
+    available_models = Model.available()
+    available_names = [config["trained_model_name"] for config in available_models]
+    if model_name not in available_names:
+        raise click.ClickException(f"Trained model '{model_name}' not found. Please check the model name.")
+    
+    # Load the trained model
+    model = Model.from_pretrained(model_name)
+    
+    # Evaluate using the model's own tokenizer
+    metrics = model.evaluate(dataset_name=dataset, tokenizer=model.tokenizer)
+    
+    print(f"Evaluation results for model '{model_name}' on dataset '{dataset}':")
+    for metric, value in metrics.items():
+        if isinstance(value, float):
+            print(f"  {metric}: {value:.4f}")
+        else:
+            print(f"  {metric}: {value}")
+
+@cli.group()
+def ffnn():
+    """Commands for the FFNN model."""
+    pass
+
+@ffnn.command()
+@click.option('--dataset', required=True, help='Dataset to use for training')
+@click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
+@click.option('--context-size', type=int, required=True, help='Context window size (e.g., 3 for trigram-like)')
+@click.option('--activation', type=str, default='tanh', help='Activation function (tanh, relu, sigmoid)')
+def train(dataset, tokenizer, context_size, activation):
+    """Train the FFNN model."""
+    # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
+    if '-' in tokenizer:
+        # Format is likely "tokenizer_type-dataset-size"
+        tokenizer_type = tokenizer.split('-')[0]
+        trained_tok_name = tokenizer
+    else:
+        # Just a tokenizer type was provided
+        tokenizer_type = tokenizer
+        trained_tok_name = None
+    
+    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    trained_model = FFNNModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, context_size=context_size, activation=activation)
+    print(f"Model trained successfully: {trained_model.trained_model_name}")
+
+@ffnn.command()
+@click.option('--dataset', required=True, help='Dataset to use for evaluation')
+@click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ffnn-3-train-whitespace-tanh-50000)')
+def evaluate(dataset, model_name):
+    """Evaluate a trained FFNN model."""
+    # Check if the model exists by looking at available configs
+    available_models = Model.available()
+    available_names = [config["trained_model_name"] for config in available_models]
+    if model_name not in available_names:
+        raise click.ClickException(f"Trained model '{model_name}' not found. Please check the model name.")
+    
+    # Load the trained model
+    model = Model.from_pretrained(model_name)
+    
+    # Evaluate using the model's own tokenizer
+    metrics = model.evaluate(dataset_name=dataset, tokenizer=model.tokenizer)
+    
+    print(f"Evaluation results for model '{model_name}' on dataset '{dataset}':")
+    for metric, value in metrics.items():
+        if isinstance(value, float):
+            print(f"  {metric}: {value:.4f}")
+        else:
+            print(f"  {metric}: {value}")
+
+if __name__ == "__main__":
+    cli() 
