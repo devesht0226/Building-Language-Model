@@ -1,18 +1,17 @@
 """Feedforward Neural Network (FFNN) language model implementation.
 
-This module provides the FFNNModel class, which implements a feedforward neural network
-for language modeling. The model uses a fixed context window to predict the next word
-based on the previous n-1 words using learned embeddings and hidden layers.
+This module provides the FFNNModel class for language modeling using a feedforward 
+neural network with fixed context windows and learned embeddings.
 
-The model can be used directly:
+Example usage:
 >>> from lm_system.models import FFNNModel  
->>> model = FFNNModel(context_size=3, embedding_dim=100, hidden_dim=200)
->>> model.train_model(dataset_name="train", tokenizer=tokenizer)
+>>> model = FFNNModel(context_size=3, embedding_dim=128, hidden_dim=256)
+>>> FFNNModel.train(dataset_name="train", tokenizer=tokenizer)
 >>> logits = model(input_ids)
 
-Or loaded from a pre-trained model:
+Or load from pre-trained model:
 >>> from lm_system.models import Model
->>> model = Model.from_pretrained("ffnn-3-scientific")
+>>> model = Model.from_pretrained("ffnn-3-shakespeare-whitespace-tanh-100")
 >>> logits = model(input_ids)
 
 Features:
@@ -24,10 +23,8 @@ Features:
 """
 
 import pickle
-import json
 import yaml
 import math
-from collections import defaultdict, Counter
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Any, List, Union
 import numpy as np
@@ -39,7 +36,7 @@ from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset
-from lm_system.tokenizer import Tokenizer
+from lm_system.tokenizer import Tokenizer, SettingX
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
 
@@ -48,23 +45,22 @@ logger = get_logger(__name__)
 
 # Constants
 DEFAULT_CONTEXT_SIZE = 3
-DEFAULT_EMBEDDING_DIM = 100
-DEFAULT_HIDDEN_DIM = 200
+DEFAULT_EMBEDDING_DIM = 128
+DEFAULT_HIDDEN_DIM = 256
 DEFAULT_NUM_HIDDEN_LAYERS = 1
 DEFAULT_ACTIVATION = "tanh"
 DEFAULT_DROPOUT = 0.1
 DEFAULT_LEARNING_RATE = 0.001
-DEFAULT_BATCH_SIZE = 64
-DEFAULT_EPOCHS = 10
+DEFAULT_BATCH_SIZE = 32
+DEFAULT_EPOCHS = 5
 DEFAULT_MAX_VOCAB_SIZE = 50000
-EPSILON = 1e-10  # Small value to avoid log(0)
 
 
 class FFNNDataset(TorchDataset):
     """PyTorch Dataset for FFNN language modeling.
     
-    This dataset creates context-target pairs for training the FFNN model.
-    Each sample consists of a context window of n tokens and the target next token.
+    Creates context-target pairs for training. Each sample consists of a context 
+    window of tokens and the target next token.
     """
     
     def __init__(self, token_ids: List[int], context_size: int):
@@ -72,7 +68,7 @@ class FFNNDataset(TorchDataset):
         
         Args:
             token_ids: List of all token IDs from the corpus
-            context_size: Size of context window (n in n-gram)
+            context_size: Size of context window for prediction
         """
         self.token_ids = token_ids
         self.context_size = context_size
@@ -85,9 +81,18 @@ class FFNNDataset(TorchDataset):
             self.samples.append((context, target))
     
     def __len__(self):
+        """Return the number of context-target pairs available for training."""
         return len(self.samples)
     
     def __getitem__(self, idx):
+        """Get a single training sample.
+        
+        Args:
+            idx: Index of the sample to retrieve
+            
+        Returns:
+            tuple: (context_tensor, target_tensor)
+        """
         context, target = self.samples[idx]
         return torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
 
@@ -95,8 +100,7 @@ class FFNNDataset(TorchDataset):
 class FFNNNetwork(nn.Module):
     """PyTorch neural network implementation for FFNN language model.
     
-    Architecture:
-    Input (context) -> Embedding -> Concatenate -> Hidden Layers -> Output -> Softmax
+    Architecture: Input -> Embedding -> Concatenate -> Hidden Layers -> Output -> Softmax
     """
     
     def __init__(self, vocab_size: int, context_size: int, embedding_dim: int, 
@@ -176,20 +180,20 @@ class FFNNNetwork(nn.Module):
         """
         batch_size = context_ids.size(0)
         
-        # Get embeddings for context tokens
+        # Extract word embeddings for each token in the context
         embeddings = self.embedding(context_ids)  # (batch_size, context_size, embedding_dim)
         
-        # Concatenate embeddings to form input vector
+        # Flatten embeddings into a single input vector per sample
         input_vector = embeddings.view(batch_size, -1)  # (batch_size, context_size * embedding_dim)
         
-        # Pass through hidden layers
+        # Apply hidden layers with activation and dropout
         hidden = input_vector
         for layer in self.hidden_layers:
             hidden = layer(hidden)
             hidden = self.activation(hidden)
             hidden = self.dropout(hidden)
         
-        # Output layer (logits)
+        # Generate final vocabulary distribution logits
         logits = self.output_layer(hidden)  # (batch_size, vocab_size)
         
         return logits
@@ -198,16 +202,8 @@ class FFNNNetwork(nn.Module):
 class FFNNModel(Model):
     """Feedforward Neural Network language model.
     
-    This model implements a feedforward neural network for language modeling.
-    It uses a fixed context window to predict the next word based on learned
-    embeddings and hidden representations.
-    
-    Key features:
-    - Configurable network architecture (embedding size, hidden layers, etc.)
-    - Word embeddings for distributed representations
-    - Support for different activation functions and optimization strategies
-    - Compatible with the Model interface for integration with the pipeline
-    - Handles training with backpropagation and evaluation with perplexity
+    Implements a feedforward neural network for language modeling using a fixed 
+    context window to predict the next word based on learned embeddings.
     
     Attributes:
         model_name: Name of the model ("ffnn")
@@ -270,8 +266,6 @@ class FFNNModel(Model):
         # Initialize model components
         self.network = None
         self.vocab = set()
-        self.vocab_to_idx = {}
-        self.idx_to_vocab = {}
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
         logger.info(f"Initialized FFNN model with context_size={context_size}, "
@@ -281,24 +275,22 @@ class FFNNModel(Model):
         """Forward pass of the model.
         
         Args:
-            inputs: Input can be:
-                - str: Text to be tokenized (e.g., "Hello world")
-                - torch.Tensor: Token IDs, shape (batch_size, seq_length) or (seq_length,)
+            inputs: Input can be str (text) or torch.Tensor (token IDs)
         
         Returns:
             Logits tensor of shape (batch_size, sequence_length, vocab_size)
         """
         if isinstance(inputs, str):
-            # Handle string input by tokenizing
+            # Convert text input to token IDs using the model's tokenizer
             tokenized = self.tokenizer(inputs)
             input_ids = tokenized["input_ids"][0]  # Remove batch dimension from tokenizer
         elif isinstance(inputs, torch.Tensor):
-            # Handle tensor input
+            # Use pre-tokenized tensor input directly
             input_ids = inputs
         else:
             raise TypeError(f"Expected str or torch.Tensor, got {type(inputs)}")
         
-        # Ensure proper shape: convert 1D to 2D if needed
+        # Ensure tensor has proper batch dimension for processing
         if input_ids.dim() == 1:
             input_ids = input_ids.unsqueeze(0)  # [seq_length] -> [1, seq_length]
         elif input_ids.dim() != 2:
@@ -309,8 +301,8 @@ class FFNNModel(Model):
     def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Internal forward pass implementation.
         
-        For the FFNN model, we calculate probabilities for each position where we have
-        sufficient context. For text generation, the pipeline uses the last position.
+        Computes logits for the last position in each sequence where sufficient 
+        context is available.
         
         Args:
             input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
@@ -323,73 +315,53 @@ class FFNNModel(Model):
         
         batch_size, seq_length = input_ids.shape
         vocab_size = len(self.vocab)
+        device = input_ids.device
         
-        # Create output tensor for logits
-        logits = torch.zeros(batch_size, seq_length, vocab_size, device=self.device)
+        # Initialize output tensor to store logits for all positions
+        logits = torch.zeros(batch_size, seq_length, vocab_size, device=device)
         
-        # Move input to device
-        input_ids = input_ids.to(self.device)
-        
-        # Process each sequence in the batch
-        for batch_idx in range(batch_size):
-            sequence = input_ids[batch_idx]
-            
-            # For each position where we have enough context
-            for pos_idx in range(self.context_size, seq_length):
-                # Extract context window
-                context_start = pos_idx - self.context_size
-                context = sequence[context_start:pos_idx]
+        # Process sequences only if they have sufficient context length
+        if seq_length >= self.context_size:
+            with torch.no_grad():
+                self.network.eval()
                 
-                # Convert to vocab indices
-                context_indices = []
-                for token_id in context.tolist():
-                    if token_id in self.vocab_to_idx:
-                        context_indices.append(self.vocab_to_idx[token_id])
-                    else:
-                        # Handle unknown tokens (shouldn't happen in practice)
-                        context_indices.append(0)  # Use first vocab item
+                # Build context windows from the last valid position in each sequence
+                contexts = []
+                for batch_idx in range(batch_size):
+                    sequence = input_ids[batch_idx]
+                    # Focus on the final position where full context is available
+                    pos_idx = seq_length - 1
+                    context_start = pos_idx - self.context_size
+                    context = sequence[context_start:pos_idx]
+                    contexts.append(context)
                 
-                # Prepare input for network
-                context_tensor = torch.tensor([context_indices], dtype=torch.long, device=self.device)
+                # Combine all contexts for efficient parallel processing
+                context_batch = torch.stack(contexts).to(device)  # (batch_size, context_size)
                 
-                # Get logits from network
-                with torch.no_grad():
-                    network_logits = self.network(context_tensor)  # (1, vocab_size)
-                    
-                # Store in output tensor
-                logits[batch_idx, pos_idx, :] = network_logits.squeeze(0)
+                # Compute predictions for all sequences simultaneously
+                network_logits = self.network(context_batch)  # (batch_size, vocab_size)
+                
+                # Place predictions at the final position of each sequence
+                logits[:, -1, :] = network_logits
         
         return logits
     
-    def _build_vocabulary(self, token_ids: List[int], max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-        """Build vocabulary from token IDs.
+    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
+        """Evaluate the model on a dataset and compute performance metrics.
+        
+        Processes the dataset in batches to efficiently compute perplexity and 
+        log-likelihood metrics.
         
         Args:
-            token_ids: List of all token IDs from corpus
-            max_vocab_size: Maximum vocabulary size
+            dataset_name: Name of the dataset to evaluate on
+            tokenizer: Tokenizer to use for text processing
+            
+        Returns:
+            Dictionary containing evaluation metrics:
+                - perplexity: Model perplexity on the dataset
+                - avg_log_likelihood: Average log-likelihood per token
+                - total_tokens: Number of tokens processed
         """
-        # Count token frequencies
-        token_counts = defaultdict(int)
-        for token_id in token_ids:
-            token_counts[token_id] += 1
-        
-        # Sort by frequency and take top tokens
-        sorted_tokens = sorted(token_counts.items(), key=lambda x: x[1], reverse=True)
-        
-        # Build vocabulary
-        self.vocab = set()
-        for token_id, count in sorted_tokens[:max_vocab_size]:
-            self.vocab.add(token_id)
-        
-        # Create mappings
-        vocab_list = sorted(list(self.vocab))
-        self.vocab_to_idx = {token: idx for idx, token in enumerate(vocab_list)}
-        self.idx_to_vocab = {idx: token for token, idx in self.vocab_to_idx.items()}
-        
-        logger.info(f"Built vocabulary with {len(self.vocab)} tokens")
-    
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Evaluate the model on a dataset following ngram pattern."""
         if self.network is None:
             raise RuntimeError("Model must be trained before evaluation")
         
@@ -398,8 +370,13 @@ class FFNNModel(Model):
         dataset = Dataset.get(dataset_name)
         total_log_likelihood = 0.0
         total_tokens = 0
+        vocab_size = len(self.vocab)
         
-        # Process each document like ngram does
+        # Collect all contexts and targets for batch processing
+        all_contexts = []
+        all_targets = []
+        
+        # Process each document
         for document in dataset:
             encoding = tokenizer(document)
             ids = encoding['input_ids'].tolist()
@@ -409,43 +386,51 @@ class FFNNModel(Model):
             if len(tokens) < self.context_size:
                 continue
             
-            # Calculate log-likelihood for each position in the document
+            # Extract all valid contexts and targets from this document
             for i in range(self.context_size, len(tokens)):
-                # Create context from previous tokens
                 context_start = i - self.context_size
                 context = tokens[context_start:i]
                 target_token = tokens[i]
                 
-                # Skip if target token not in vocabulary
-                if target_token not in self.vocab_to_idx:
+                # Skip if target token not in vocabulary (outside valid range)
+                if not (0 <= target_token < vocab_size):
                     continue
                 
-                # Convert context to vocab indices
-                context_indices = []
-                valid_context = True
-                for token_id in context:
-                    if token_id in self.vocab_to_idx:
-                        context_indices.append(self.vocab_to_idx[token_id])
-                    else:
-                        valid_context = False
-                        break
-                
-                if not valid_context:
+                # Skip if any context token is outside vocabulary range
+                if not all(0 <= token < vocab_size for token in context):
                     continue
                 
-                # Get model prediction
-                context_tensor = torch.tensor([context_indices], dtype=torch.long, device=self.device)
-                with torch.no_grad():
-                    self.network.eval()
-                    logits = self.network(context_tensor)  # (1, vocab_size)
-                    log_probs = F.log_softmax(logits, dim=-1)
-                    
-                    # Get log probability of target token
-                    target_idx = self.vocab_to_idx[target_token]
-                    log_prob = log_probs[0, target_idx].item()
-                    
-                    total_log_likelihood += log_prob
-                    total_tokens += 1
+                all_contexts.append(context)
+                all_targets.append(target_token)
+        
+        if not all_contexts:
+            logger.warning("No valid contexts found for evaluation")
+            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
+        
+        # Process in batches for efficiency
+        batch_size = 512  # Reasonable batch size for evaluation
+        
+        for batch_start in range(0, len(all_contexts), batch_size):
+            batch_end = min(batch_start + batch_size, len(all_contexts))
+            batch_contexts = all_contexts[batch_start:batch_end]
+            batch_targets = all_targets[batch_start:batch_end]
+            
+            # Convert to tensors
+            context_tensor = torch.tensor(batch_contexts, dtype=torch.long, device=self.device)
+            target_tensor = torch.tensor(batch_targets, dtype=torch.long, device=self.device)
+            
+            # Get batch predictions
+            with torch.no_grad():
+                self.network.eval()
+                logits = self.network(context_tensor)  # (batch_size, vocab_size)
+                log_probs = F.log_softmax(logits, dim=-1)
+                
+                # Get log probabilities for target tokens
+                target_log_probs = log_probs.gather(1, target_tensor.unsqueeze(1)).squeeze(1)
+                
+                # Accumulate results
+                total_log_likelihood += target_log_probs.sum().item()
+                total_tokens += len(batch_contexts)
         
         # Calculate metrics
         avg_log_likelihood = total_log_likelihood / max(total_tokens, 1)
@@ -472,7 +457,27 @@ class FFNNModel(Model):
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-        """Train the FFNN model on the provided dataset following ngram pattern."""
+        """Train the FFNN model on the provided dataset.
+        
+        Creates and trains a new FFNN model instance using the specified parameters.
+        
+        Args:
+            dataset_name: Name of the dataset to train on
+            tokenizer: Tokenizer instance for text processing
+            context_size: Size of context window for predictions
+            embedding_dim: Dimension of word embeddings
+            hidden_dim: Dimension of hidden layers
+            num_hidden_layers: Number of hidden layers in the network
+            activation: Activation function ("tanh", "relu", "sigmoid")
+            dropout: Dropout probability for regularization
+            learning_rate: Learning rate for the optimizer
+            batch_size: Batch size for training
+            epochs: Number of training epochs
+            max_vocab_size: Maximum vocabulary size to consider
+            
+        Returns:
+            Trained FFNN model instance ready for inference or evaluation
+        """
         logger.info(f"Training FFNN model on dataset: {dataset_name}")
         
         # Create model instance
@@ -492,7 +497,7 @@ class FFNNModel(Model):
         
         dataset = Dataset.get(dataset_name)
         
-        # Process each document directly following ngram pattern
+        # Process documents and extract token sequences
         all_token_ids = []
         document_count = 0
         for document in dataset:
@@ -503,14 +508,12 @@ class FFNNModel(Model):
             document_count += 1
         logger.info(f"Tokenized {document_count} documents, total {len(all_token_ids)} tokens")
         
-        # Read vocabulary size from tokenizer config - the authoritative source
+        # Determine vocabulary size from tokenizer configuration
         vocab_size = max_vocab_size  # default fallback
         if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
             try:
-                from lm_system.tokenizer import SettingX
                 cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
                 if cfg_file.exists():
-                    import yaml
                     with open(cfg_file, 'r', encoding='utf-8') as f:
                         cfg_data = yaml.safe_load(f)
                         vocab_size = cfg_data.get('max_size', max_vocab_size)
@@ -521,8 +524,6 @@ class FFNNModel(Model):
                 logger.warning(f"Could not read tokenizer config: {e}, using fallback")
         
         model.vocab = set(range(vocab_size))
-        model.vocab_to_idx = {i: i for i in range(vocab_size)}
-        model.idx_to_vocab = {i: i for i in range(vocab_size)}
         
         logger.info(f"Using vocabulary with {vocab_size} tokens")
         
@@ -577,7 +578,7 @@ class FFNNModel(Model):
             perplexity = math.exp(avg_loss)
             logger.info(f"Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f}, perplexity={perplexity:.4f}")
         
-        # Generate trained model name following exact ngram pattern
+        # Generate unique model name for identification and storage
         final_vocab_size = len(model.vocab)
         model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{model.tokenizer_type}-{activation}-{final_vocab_size}"
         
@@ -595,11 +596,18 @@ class FFNNModel(Model):
         self._load()
     
     def _save(self):
-        """Save the model to disk following ngram pattern."""
+        """Save the model to disk with all necessary components.
+        
+        Saves the model parameters, network weights, and configuration files
+        to the appropriate directories.
+        
+        Raises:
+            ValueError: If trained_model_name is not set
+        """
         if self.trained_model_name is None:
             raise ValueError("Cannot save model without a trained_model_name")
         
-        # Save model state following ngram directory structure
+        # Create directory structure for model storage
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
         model_dir.mkdir(parents=True, exist_ok=True)
         
@@ -613,8 +621,6 @@ class FFNNModel(Model):
             "dropout": self.dropout,
             "learning_rate": self.learning_rate,
             "vocab": list(self.vocab),
-            "vocab_to_idx": self.vocab_to_idx,
-            "idx_to_vocab": self.idx_to_vocab,
             "tokenizer_type": self.tokenizer_type,
             "trained_tokenizer_name": self.trained_tokenizer_name
         }
@@ -626,13 +632,13 @@ class FFNNModel(Model):
         if self.network is not None:
             torch.save(self.network.state_dict(), model_dir / "network_weights.pth")
         
-        # Save configuration following exact ngram pattern
+        # Create configuration file for model metadata
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_path = config_dir / f"{self.trained_model_name}.yaml"
         
         config = {
-            'model_type': self.model_name,  # Key change: model_type not model_name
+            'model_type': self.model_name,
             'trained_model_name': self.trained_model_name,
             'context_size': self.context_size,
             'embedding_dim': self.embedding_dim,
@@ -653,7 +659,15 @@ class FFNNModel(Model):
         logger.info(f"Config saved to {config_path}")
     
     def _load(self):
-        """Load the model from disk following ngram pattern."""
+        """Load the model from disk and restore all components.
+        
+        Restores the model parameters, initializes the network architecture,
+        and loads the trained weights.
+        
+        Raises:
+            ValueError: If trained_model_name is not set
+            FileNotFoundError: If model directory does not exist
+        """
         if self.trained_model_name is None:
             raise ValueError("Cannot load model without a trained_model_name")
         
@@ -674,8 +688,6 @@ class FFNNModel(Model):
         self.dropout = model_data["dropout"]
         self.learning_rate = model_data["learning_rate"]
         self.vocab = set(model_data["vocab"])
-        self.vocab_to_idx = model_data["vocab_to_idx"]
-        self.idx_to_vocab = model_data["idx_to_vocab"]
         self.tokenizer_type = model_data["tokenizer_type"]
         self.trained_tokenizer_name = model_data["trained_tokenizer_name"]
         
@@ -700,7 +712,11 @@ class FFNNModel(Model):
         logger.info(f"Model loaded from {model_dir}")
     
     def _load_tokenizer(self):
-        """Load the associated tokenizer."""
+        """Load the tokenizer associated with this model.
+        
+        Attempts to load the specific trained tokenizer if available,
+        otherwise falls back to the base tokenizer type.
+        """
         if self.trained_tokenizer_name:
             self.tokenizer = Tokenizer.get(self.tokenizer_type, trained_tok_name=self.trained_tokenizer_name)
         else:
@@ -742,11 +758,6 @@ class FFNNModel(Model):
         """Check if the FFNN model implementation is available.
         
         Returns:
-            True if PyTorch is available, False otherwise
+            True if the model class is available, False otherwise
         """
-        try:
-            import torch
-            import torch.nn
-            return True
-        except ImportError:
-            return False
+        return True
