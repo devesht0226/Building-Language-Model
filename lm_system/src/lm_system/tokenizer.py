@@ -18,7 +18,6 @@ To train:
 
 """
 import lm_system.settings as cfg
-from nltk.tokenize import TreebankWordTokenizer
 from pathlib import Path
 import torch
 import logging
@@ -311,7 +310,7 @@ class PennTreebankTokenizer(Tokenizer):
     def __init__(self, trained_tok_name: str = None):
         super().__init__()
         self.trained_tok_name = trained_tok_name
-        self._ptb = TreebankWordTokenizer()
+        #self._ptb = TreebankWordTokenizer()
 
         # If no pretrained name given, start with only [UNK]
         if not trained_tok_name:
@@ -328,8 +327,73 @@ class PennTreebankTokenizer(Tokenizer):
         self.token_to_id = {tok: i for i, tok in enumerate(self.vocab)}
         self.id_to_token = {i: tok for i, tok in enumerate(self.vocab)}
 
-    def _tokenize(self, text: str):
-        return self._ptb.tokenize(text)
+    #def _tokenize(self, text: str):
+    #    return self._ptb.tokenize(text)
+    def _tokenize(self, text: str) -> List[str]:
+        """
+        A simple regex‐based approximation of PTB tokenization:
+        splits words and punctuation into separate tokens.
+        """
+         # 1) Starting quotes
+        STARTING_QUOTES = [
+            (re.compile(r'^"'), r' `` '),
+            (re.compile(r"(``)"), r" \1 "),
+            (re.compile(r"([ \(\[{<])(\"|'{2})"), r"\1 `` "),
+        ]
+        for patt, repl in STARTING_QUOTES:
+            text = patt.sub(repl, text)
+
+        # 2) Punctuation handling
+        PUNCTUATION = [
+            (re.compile(r'([:,])([^\d])'), r' \1 \2'),
+            (re.compile(r'([:,])$'), r' \1 '),
+            (re.compile(r'\.\.\.'), r' ... '),
+            (re.compile(r'[;@#$%&]'), r' \g<0> '),
+            (
+                re.compile(r'([^\.])(\.)([\]\)}>"\']*)\s*$'),
+                r"\1 \2\3 ",
+            ),  # Final period, possibly followed by closing punctuation
+            (re.compile(r'[?!]'), r' \g<0> '),
+            (re.compile(r"([^'])' "), r"\1 ' "),
+        ]
+        for patt, repl in PUNCTUATION:
+            text = patt.sub(repl, text)
+
+        # 3) Double dashes
+        DOUBLE_DASHES = (re.compile(r"--"), r" -- ")
+        text = DOUBLE_DASHES[0].sub(DOUBLE_DASHES[1], text)
+
+        # 4) Parentheses and brackets
+        PARENS_BRACKETS = (re.compile(r"[\]\[\(\)\{\}\<\>]"), r" \g<0> ")
+        text = PARENS_BRACKETS[0].sub(PARENS_BRACKETS[1], text)
+
+        # 5) Convert parentheses to PTB symbols
+        CONVERT_PARENTHESES = [
+            (re.compile(r"\("), "-LRB-"),
+            (re.compile(r"\)"), "-RRB-"),
+            (re.compile(r"\["), "-LSB-"),
+            (re.compile(r"\]"), "-RSB-"),
+            (re.compile(r"\{"), "-LCB-"),
+            (re.compile(r"\}"), "-RCB-"),
+        ]
+        for patt, repl in CONVERT_PARENTHESES:
+            text = patt.sub(f" {repl} ", text)
+
+        # 6) Ending quotes
+        ENDING_QUOTES = [
+            (re.compile(r"''"), r" '' "),
+            (re.compile(r'"'), r" '' "),
+            (re.compile(r"([^' ])('s) "), r"\1 \2 "),
+            (re.compile(r"([^' ])('m) "), r"\1 \2 "),
+            (re.compile(r"([^' ])('d) "), r"\1 \2 "),
+            (re.compile(r"([^' ])('ll|'LL|'re|'RE|'ve|'VE|n't|N'T) "), r"\1 \2 "),
+        ]
+        for patt, repl in ENDING_QUOTES:
+            text = patt.sub(repl, text)
+
+        # 7) Split on whitespace
+        tokens = [tok for tok in text.split() if tok]
+        return tokens
 
     def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
         # load from file if path given
@@ -362,7 +426,7 @@ class PennTreebankTokenizer(Tokenizer):
 
         return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
 
-    def decode(self, encoding: BatchEncoding):
+    def decode(self, encoding: BatchEncoding) -> List[str]:
         seq = encoding["input_ids"].tolist()[0]
         tokens = [ self.id_to_token.get(i, "[UNK]") for i in seq ]
         # strip special tokens
@@ -388,10 +452,10 @@ class PennTreebankTokenizer(Tokenizer):
        
 
        freq = {}
-       tok = TreebankWordTokenizer()
+       tok = PennTreebankTokenizer()
        with open(corpus_path, encoding="utf-8") as f:
            for line in f:
-               for t in tok.tokenize(line):
+               for t in tok._tokenize(line):
                    freq[t] = freq.get(t, 0) + 1
 
        # apply threshold, sort tokens, assign IDs
@@ -403,21 +467,272 @@ class PennTreebankTokenizer(Tokenizer):
        logger.info(f"Wrote {len(vocab)} PTB tokens to {output_path!r}")
 
 
+class BpeTokenizer(Tokenizer):
+    """Byte-Pair Encoding tokenizer (subword-level).
+    Learns merges over characters + </w> and produces a subword vocabulary.
+    """
+    tokenizer_name = "bpe"
+
+    def __init__(self, trained_tok_name: str = None):
+        super().__init__() 
+        self.trained_tok_name = trained_tok_name
+
+        # If no trained_tok_name provided, fall back to a minimal default
+        if not trained_tok_name:
+            self.vocab = ["[UNK]"]
+            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+            self.bpe_merges = []
+            return
+
+        # Paths for vocab and merges
+        vocab_path = SettingX.vocab_path(self.trained_tok_name)
+        merges_path = vocab_path.parent / "merges.json"
+
+        # Load vocabulary
+        if vocab_path.is_file():
+            with open(vocab_path, 'r', encoding="utf-8") as f:
+                self.vocab = json.load(f)
+        else:
+            logger.warning(f"BPE vocab not found for '{trained_tok_name}', using [UNK]")
+            self.vocab = ["[UNK]"]
+
+        # Build lookup maps
+        self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+        self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+
+        # Load merge rules (list of tuples, e.g. [["c", "a"], ["ca", "t"], ...])
+        if merges_path.is_file():
+            with open(merges_path, 'r', encoding="utf-8") as mf:
+                self.bpe_merges = json.load(mf)
+        else:
+            logger.warning(f"BPE merges not found for '{trained_tok_name}', BPE will act as char-level")
+            self.bpe_merges = []
+
+    @classmethod
+    def train(cls, dataset: str, num_merges: int = 10000) -> None:
+        """
+        Build a BPE vocabulary & merge rules from the given Dataset.
+        - `dataset`: identifier for lm_system.dataset.Dataset
+        - `num_merges`: number of merge operations to perform
+        """
+
+        # Load raw text lines from the Dataset
+        ds = Dataset.get(dataset)
+
+        # 1) Build initial word-frequency dictionary, where each word is represented
+        #    as a tuple of symbols: characters + an end-of-word marker '</w>'.
+        #    E.g. "cat" -> ['c','a','t','</w>'].
+        word_freq = {}
+        for line in ds:
+            for word in re.split(r"\s+", line.strip()):
+                if not word:
+                    continue
+                symbols = list(word) + ["</w>"]
+                word_freq[tuple(symbols)] = word_freq.get(tuple(symbols), 0) + 1
+
+        # Helper: count all symbol‐pair frequencies in the corpus
+        def get_pair_counts(word_freq_dict):
+            pairs = {}
+            for symbols, freq in word_freq_dict.items():
+                for i in range(len(symbols) - 1):
+                    pair = (symbols[i], symbols[i+1])
+                    pairs[pair] = pairs.get(pair, 0) + freq
+            return pairs
+
+        # 2) Iteratively perform `num_merges` merges
+        merges = []
+        for _ in range(num_merges):
+            pair_counts = get_pair_counts(word_freq)
+            if not pair_counts:
+                break
+            # Find highest-frequency pair
+            best_pair = max(pair_counts, key=pair_counts.get)
+            merges.append(list(best_pair))
+
+            # Merge best_pair in all words
+            new_word_freq = {}
+            bigram = re.escape(best_pair[0] + " " + best_pair[1])
+            pattern = re.compile(rf"(?<!\S){best_pair[0]}\s{best_pair[1]}(?!\S)")
+            for symbols, freq in word_freq.items():
+                symbol_str = " ".join(symbols)
+                # Replace occurrences of "X Y" -> "XY"
+                new_symbol_str = pattern.sub(best_pair[0] + best_pair[1], symbol_str)
+                new_symbols = tuple(new_symbol_str.split(" "))
+                new_word_freq[new_symbols] = freq + new_word_freq.get(new_symbols, 0)
+            word_freq = new_word_freq
+
+        # 3) Build final vocabulary of subwords
+        subword_set = set()
+        for symbols in word_freq:
+            subword_set.update(symbols)
+        subword_list = sorted(list(subword_set))
+
+        # Ensure [UNK] is first token
+        if "[UNK]" not in subword_list:
+            subword_list.insert(0, "[UNK]")
+        else:
+            # Move existing "[UNK]" to front
+            subword_list.remove("[UNK]")
+            subword_list.insert(0, "[UNK]")
+
+        # 4) Save vocab & merges to disk
+        trained_name = f"{cls.tokenizer_name}-{dataset}-{num_merges}"
+        SettingX.ensure_dirs()
+        out_dir = SettingX.vocab_dir / trained_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        vocab_path = out_dir / "vocabulary.json"
+        merges_path = out_dir / "merges.json"
+
+        with open(vocab_path, "w", encoding="utf-8") as vf:
+            json.dump(subword_list, vf, ensure_ascii=False, indent=2)
+
+        with open(merges_path, "w", encoding="utf-8") as mf:
+            json.dump(merges, mf, ensure_ascii=False, indent=2)
+
+        # YAML config
+        cfg_file = SettingX.config_path(trained_name)
+        cfg_data = {
+            "trained_tok_name": trained_name,
+            "tokenizer_name": cls.tokenizer_name,
+            "dataset_name": dataset,
+            "num_merges": num_merges,
+        }
+        with open(cfg_file, "w", encoding="utf-8") as cf:
+            yaml.safe_dump(cfg_data, cf, default_flow_style=False)
+
+        logger.info(f"BPE tokenizer trained: vocab size={len(subword_list)}, merges={len(merges)}")
+        logger.info(f"  vocab path: {vocab_path!r}")
+        logger.info(f"  merges path: {merges_path!r}")
+
+    def _apply_bpe(self, word: str) -> List[str]:
+        """
+        Given a single word (string), apply the stored BPE merges iteratively
+        to produce a list of subword tokens.
+        E.g. 'low' -> ['l','ow','</w>'] depending on merges.
+        """
+        # Represent as list of symbols: characters + '</w>'
+        symbols = list(word) + ["</w>"]
+
+        # Build a mapping from (symbol_i, symbol_{i+1}) -> rank (merge order)
+        merge_ranks = {tuple(pair): idx for idx, pair in enumerate(self.bpe_merges)}
+
+        # Merge loop: repeatedly merge the highest‐priority adjacent pair
+        while True:
+            # Collect all adjacent pairs with their ranks
+            pairs = [(symbols[i], symbols[i+1]) for i in range(len(symbols)-1)]
+            candidate_ranks = {
+                pair: merge_ranks[pair]
+                for pair in pairs
+                if pair in merge_ranks
+            }
+            if not candidate_ranks:
+                break  # no more merges available
+
+            # Pick the best pair to merge (lowest rank index)
+            best_pair = min(candidate_ranks, key=lambda p: merge_ranks[p])
+            new_symbols = []
+            i = 0
+            while i < len(symbols):
+                if i < len(symbols) - 1 and (symbols[i], symbols[i+1]) == best_pair:
+                    new_symbols.append(symbols[i] + symbols[i+1])
+                    i += 2
+                else:
+                    new_symbols.append(symbols[i])
+                    i += 1
+            symbols = new_symbols
+
+        return symbols
+
+    def _tokenize(self, text: str) -> List[str]:
+        """Split text on whitespace, then apply BPE to each “word”."""
+        tokens = []
+        for word in re.split(r"\s+", text.strip()):
+            if not word:
+                continue
+            subwords = self._apply_bpe(word)
+            tokens.extend(subwords)
+        return tokens
+
+    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+        """Tokenize input string into BPE subword IDs + attention mask."""
+        text_path = Path(text)
+        if text_path.is_file():
+            text = text_path.read_text(encoding="utf-8")
+
+        subword_tokens = self._tokenize(text)
+        if add_special_tokens:
+            for special in ["[START]", "[END]"]:
+                if special not in self.token_to_id:
+                    idx = len(self.token_to_id)
+                    self.token_to_id[special] = idx
+                    self.id_to_token[idx] = special
+                    self.vocab.append(special)
+            subword_tokens = ["[START]"] + subword_tokens + ["[END]"]
+
+        # Extend vocab on the fly
+        for sw in subword_tokens:
+            if sw not in self.token_to_id:
+                idx = len(self.token_to_id)
+                self.token_to_id[sw] = idx
+                self.id_to_token[idx] = sw
+                self.vocab.append(sw)
+
+        # Convert tokens → IDs
+        ids = [self.token_to_id[sw] for sw in subword_tokens]
+        input_ids = torch.tensor([ids], dtype=torch.long)
+        attention_mask = torch.ones_like(input_ids)
+
+        return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
+
+    def decode(self, encoding: BatchEncoding) -> str:
+        """
+        Reconstruct a string from BPE IDs. 
+        Joins subwords, removing the end-of-word token. 
+        """
+        ids = encoding["input_ids"].tolist()[0]
+        subwords = [self.id_to_token.get(i, "[UNK]") for i in ids]
+        # Remove [START]/[END] if present
+        subwords = [sw for sw in subwords if sw not in ("[START]", "[END]")]
+        words = []
+        current = ""
+        for sw in subwords:
+            if sw.endswith("</w>"):
+                current += sw[:-4]  # drop the </w> marker
+                words.append(current)
+                current = ""
+            else:
+                current += sw
+        # In case last token didn’t end with </w>
+        if current:
+            words.append(current)
+        return " ".join(words)
+
+    @classmethod
+    def is_available(cls) -> bool:
+        pt = Path(TOKENIZER_PATH)
+        for d in pt.iterdir():
+            if d.is_dir() and d.name.startswith(f"{cls.tokenizer_name}-"):
+                return True
+        return False
+
+
 @click.group()
 def cli():
     pass
 
-@cli.command()
+#@cli.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.`')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
 @click.option('--pattern', type=str, default=None, help='Regex whitespace pattern to use for this dataset')  # part of the class
 @click.argument('name')  # Remove the help parameter as it's not supported for arguments
-#@cli.command("build-vocab")
-#@click.argument("corpus",  type=click.Path(exists=True))
-#@click.argument("outjson", type=click.Path())
-#@click.option("--min-freq", default=1, help="Keep tokens seen ≥ this many times")
-#def build_vocab_cmd(corpus, outjson, min_freq):
-#    build_ptb_vocab(corpus, outjson, min_freq)
+@cli.command("build-vocab")
+@click.argument("corpus",  type=click.Path(exists=True))
+@click.argument("outjson", type=click.Path())
+@click.option("--min-freq", default=1, help="Keep tokens seen ≥ this many times")
+def build_vocab_cmd(corpus, outjson, min_freq):
+    build_ptb_vocab(corpus, outjson, min_freq)
 
 def train(dataset: str, max_size: int, pattern: Optional[str], name: str):
     """ Train the tokenizer identified by `name`, 

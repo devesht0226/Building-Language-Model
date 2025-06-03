@@ -53,6 +53,33 @@ def test_penntreebank(): #rule-based-tokenizer
     assert isinstance(enc["attention_mask"], torch.Tensor)
     assert tok.decode(enc) == raw
 
+def test_bpetokenizer():
+    """Test if the BPE tokenizer works as expected (default, no training)."""
+    tok = Tokenizer.get("bpe")
+    
+    # Internal _tokenize: each word becomes its characters + '</w>'
+    #    e.g. "hi" → ["h", "i", "</w>"]
+    raw_tokens = tok._tokenize("hi")
+    assert raw_tokens == ["h", "i", "</w>"]
+    
+    encoding = tok("hi")
+    assert isinstance(encoding["input_ids"], torch.Tensor)
+    assert isinstance(encoding["attention_mask"], torch.Tensor)
+    
+    #Decode should reconstruct the original word "hi"
+    decoded = tok.decode(encoding)
+    assert decoded == "hi"
+    
+    # Multi-word input: "hi bye"
+    raw_tokens2 = tok._tokenize("hi bye")
+    # Expect ["h","i","</w>", "b","y","e","</w>"]
+    assert raw_tokens2 == ["h", "i", "</w>", "b", "y", "e", "</w>"]
+    
+    enc2 = tok("hi bye")
+    decoded2 = tok.decode(enc2)
+    assert decoded2 == "hi bye"
+
+
 # TODO make test for training whitespace tokenizer
 # data = "lorem impsum"
 # check if files are there

@@ -3,5 +3,5 @@ base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teachi
 data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
 
 # NOTE: Settings for local development
-# base_path: "C:/Users/anupam/Downloads/LM"
-# data_path: "C:/Users/anupam/Downloads/LM/Dataset"
+# base_path: "C:/Users"
+# data_path: "C:/Users"
