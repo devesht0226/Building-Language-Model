@@ -45,7 +45,7 @@ class Decoder(ABC):
         all_decoder_classes = (
             SamplingMethod.__subclasses__() + 
             ScoringMethod.__subclasses__() + 
-            [BeamSearch, ContrastiveSearch]  # Individual strategies
+            [BeamSearch, ContrastiveSearch,  AdaptiveGreedyContrastive]  # Individual strategies
         )
         
         for decoder_class in all_decoder_classes:
