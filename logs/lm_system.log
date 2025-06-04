@@ -1,0 +1,31 @@
+2025-06-04 09:02:05,712 - lm_system.settings - INFO - Centralized logging system initialized. All logs saved to: /Users/apoorvagupta/Developer/Code/Git/project-lm-ss25/logs/lm_system.log
+2025-06-04 09:02:05,721 - lm_system - INFO - Language Model System package initialized with centralized logging
+2025-06-04 09:02:05,723 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:10:16,982 - lm_system.settings - INFO - Centralized logging system initialized. All logs saved to: /Users/apoorvagupta/Developer/Code/Git/project-lm-ss25/logs/lm_system.log
+2025-06-04 09:10:16,991 - lm_system - INFO - Language Model System package initialized with centralized logging
+2025-06-04 09:10:17,034 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:10:17,046 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:10:17,057 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:10:17,067 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:10:17,076 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,633 - lm_system.settings - INFO - Centralized logging system initialized. All logs saved to: /Users/apoorvagupta/Developer/Code/Git/project-lm-ss25/logs/lm_system.log
+2025-06-04 09:16:34,641 - lm_system - INFO - Language Model System package initialized with centralized logging
+2025-06-04 09:16:34,686 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,686 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='sampling', strategy='greedy'
+2025-06-04 09:16:34,687 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='temperature'
+2025-06-04 09:16:34,688 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_k'
+2025-06-04 09:16:34,688 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_p'
+2025-06-04 09:16:34,690 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,690 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='sampling', strategy='greedy'
+2025-06-04 09:16:34,690 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='temperature'
+2025-06-04 09:16:34,691 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_k'
+2025-06-04 09:16:34,691 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_p'
+2025-06-04 09:16:34,693 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,694 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,695 - lm_system.pipeline - WARNING - Unknown legacy sampling method 'unknown', defaulting to greedy
+2025-06-04 09:16:34,695 - lm_system.models.model - INFO - Loading pre-trained model of type 'None' with name 'test-ngram-2-dev'
+2025-06-04 09:16:34,695 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='sampling', strategy='greedy'
+2025-06-04 09:16:34,696 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='temperature'
+2025-06-04 09:16:34,696 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_k'
+2025-06-04 09:16:34,697 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='scoring', strategy='top_p'
+2025-06-04 09:16:34,697 - lm_system.pipeline - INFO - Using fallback text generation with 5 tokens, category='contrastive', strategy='contrastive'
