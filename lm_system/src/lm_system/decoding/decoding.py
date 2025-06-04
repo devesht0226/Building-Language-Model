@@ -539,7 +539,214 @@ class ContrastiveSearch(Decoder):
         """
         self.generated_token_embeddings = []
 
+# STRATEGY: ADAPTIVE GREEDY-CONTRASTIVE
 
+class AdaptiveGreedyContrastive(Decoder):
+    """Adaptive Greedy-Contrastive strategy.
+    
+    Intelligently switches between greedy and contrastive search based on repetition detection.
+    
+    Algorithm:
+    1. Start with greedy decoding for coherent text
+    2. Monitor recent tokens for repetition patterns
+    3. Switch to contrastive search when repetition detected
+    4. Return to greedy when diversity is restored
+    
+    This combines the coherence of greedy decoding with the diversity of contrastive search.
+    """
+    sampling_name = "adaptive_greedy_contrastive"
+    
+    def __init__(self, 
+                 repetition_window: int = 8,
+                 repetition_threshold: int = 2, 
+                 contrastive_duration: int = 5,
+                 return_patience: int = 3,
+                 alpha: float = 0.6,
+                 history_size: int = 20,
+                 embeddings: Optional[torch.Tensor] = None):
+        """Initialize adaptive greedy-contrastive search.
+        
+        Args:
+            repetition_window: How far back to look for repetition (default: 8)
+            repetition_threshold: How many repeats trigger switch to contrastive (default: 2)
+            contrastive_duration: Minimum tokens to stay in contrastive mode (default: 5)
+            return_patience: Tokens without repetition before returning to greedy (default: 3)
+            alpha: Weight for the degeneration penalty in contrastive search (default: 0.6)
+            history_size: Number of previous tokens for similarity calculation (default: 20)
+            embeddings: Optional pre-computed token embeddings for contrastive search
+        """
+        self.repetition_window = repetition_window
+        self.repetition_threshold = repetition_threshold
+        self.contrastive_duration = contrastive_duration
+        self.return_patience = return_patience
+        self.alpha = alpha
+        self.history_size = history_size
+        self.embeddings = embeddings
+        
+        # State tracking
+        self.generated_tokens = []  # History of all generated tokens
+        self.current_mode = "greedy"  # Current strategy: "greedy" or "contrastive"
+        self.contrastive_tokens_count = 0  # How long we've been in contrastive mode
+        self.tokens_since_last_repetition = 0  # Tokens generated since last detected repetition
+        
+        # Initialize sub-strategies
+        self.greedy_sampler = GreedySampling()
+        self.contrastive_sampler = ContrastiveSearch(
+            alpha=self.alpha, 
+            history_size=self.history_size, 
+            embeddings=self.embeddings
+        )
+    
+    def __call__(self, logits: torch.Tensor) -> int:
+        """Sample a token using adaptive greedy-contrastive search.
+        
+        Args:
+            logits: Tensor of shape (vocab_size,) containing token logits/scores
+            
+        Returns:
+            int: The selected token ID
+        """
+        # Handle edge cases
+        if logits.numel() == 0:
+            print("Warning: Empty logits tensor, returning default token ID 0")
+            return 0
+        
+        # Check current state and decide strategy
+        self._update_strategy()
+        
+        # Apply the selected strategy
+        if self.current_mode == "greedy":
+            next_token_id = self.greedy_sampler(logits)
+        else:  # contrastive mode
+            next_token_id = self.contrastive_sampler(logits)
+            self.contrastive_tokens_count += 1
+        
+        # Update history and state
+        self._update_history(next_token_id)
+        
+        return next_token_id
+    
+    def _update_strategy(self):
+        """Decide which strategy to use based on current state and repetition detection."""
+        
+        if self.current_mode == "greedy":
+            # Currently in greedy mode - check if we should switch to contrastive
+            if self._detect_repetition():
+                print(f"Repetition detected! Switching to contrastive mode.")
+                self.current_mode = "contrastive"
+                self.contrastive_tokens_count = 0
+                self.tokens_since_last_repetition = 0
+        
+        else:  # Currently in contrastive mode
+            # Check if we should return to greedy
+            if self._should_return_to_greedy():
+                print(f"Returning to greedy mode after {self.contrastive_tokens_count} contrastive tokens.")
+                self.current_mode = "greedy"
+                self.contrastive_tokens_count = 0
+    
+    def _detect_repetition(self) -> bool:
+        """Detect repetition patterns in recently generated tokens.
+        
+        Returns:
+            bool: True if repetition is detected, False otherwise
+        """
+        # Need enough tokens to detect repetition
+        if len(self.generated_tokens) < 2:
+            return False
+        
+        # Look at recent tokens within the repetition window
+        recent_tokens = self.generated_tokens[-self.repetition_window:]
+        
+        # Count occurrences of the most recent token in the window
+        last_token = self.generated_tokens[-1]
+        repetition_count = recent_tokens.count(last_token)
+        
+        # Trigger switch if repetition threshold exceeded
+        if repetition_count >= self.repetition_threshold:
+            return True
+        
+        # Also check for simple alternating patterns (A-B-A-B)
+        if len(recent_tokens) >= 4:
+            # Check for A-B-A-B pattern
+            if (recent_tokens[-1] == recent_tokens[-3] and 
+                recent_tokens[-2] == recent_tokens[-4] and
+                recent_tokens[-1] != recent_tokens[-2]):
+                return True
+        
+        return False
+    
+    def _should_return_to_greedy(self) -> bool:
+        """Check if we should return to greedy mode from contrastive.
+        
+        Returns:
+            bool: True if should return to greedy, False otherwise
+        """
+        # Must stay in contrastive mode for minimum duration
+        if self.contrastive_tokens_count < self.contrastive_duration:
+            return False
+        
+        # Return if we've gone long enough without repetition
+        if self.tokens_since_last_repetition >= self.return_patience:
+            return True
+        
+        return False
+    
+    def _update_history(self, token_id: int):
+        """Update the token history and repetition tracking.
+        
+        Args:
+            token_id: The token ID that was just generated
+        """
+        # Add to history
+        self.generated_tokens.append(token_id)
+        
+        # Check if this token creates repetition
+        if len(self.generated_tokens) >= 2:
+            recent_window = self.generated_tokens[-self.repetition_window:]
+            if recent_window.count(token_id) >= 2:
+                self.tokens_since_last_repetition = 0
+            else:
+                self.tokens_since_last_repetition += 1
+        else:
+            self.tokens_since_last_repetition += 1
+        
+        # Limit history size to prevent memory issues
+        max_history = max(self.repetition_window * 3, 50)
+        if len(self.generated_tokens) > max_history:
+            self.generated_tokens = self.generated_tokens[-max_history:]
+    
+    def reset(self):
+        """Reset the strategy state for a new generation session."""
+        self.generated_tokens = []
+        self.current_mode = "greedy"
+        self.contrastive_tokens_count = 0
+        self.tokens_since_last_repetition = 0
+        
+        # Reset sub-strategies
+        if hasattr(self.contrastive_sampler, 'reset'):
+            self.contrastive_sampler.reset()
+    
+    def get_current_mode(self) -> str:
+        """Get the current active strategy mode.
+        
+        Returns:
+            str: Current mode ("greedy" or "contrastive")
+        """
+        return self.current_mode
+    
+    def get_statistics(self) -> Dict[str, Any]:
+        """Get statistics about the adaptive strategy performance.
+        
+        Returns:
+            Dict[str, Any]: Statistics including mode switches, repetition detection, etc.
+        """
+        return {
+            "current_mode": self.current_mode,
+            "total_tokens_generated": len(self.generated_tokens),
+            "contrastive_tokens_count": self.contrastive_tokens_count,
+            "tokens_since_last_repetition": self.tokens_since_last_repetition,
+            "recent_tokens": self.generated_tokens[-10:] if self.generated_tokens else []
+        }
 
 # BACKWARD COMPATIBILITY
 
