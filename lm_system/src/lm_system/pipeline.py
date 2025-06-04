@@ -17,6 +17,8 @@ Category-based usage:
 >>> text = pipeline("Hello", category="scoring", strategy="top_k", top_k=40)
 >>> text = pipeline("Hello", category="beam_search", strategy="beam_search", num_beams=3)
 >>> text = pipeline("Hello", category="contrastive", strategy="contrastive", alpha=0.6)
+>>> text = pipeline("Hello", category="hybrid", strategy="adaptive_greedy_contrastive", 
+...                 repetition_window=8, repetition_threshold=2)
 
 Discovery methods:
 >>> categories = TextGenerationPipeline.get_available_categories()
@@ -80,7 +82,11 @@ class TextGenerationPipeline(Pipeline):
                 category: str = "sampling", strategy: str = "greedy", 
                 num_beams: Optional[int] = None, repetition_penalty: float = 1.0, 
                 no_repeat_ngram_size: int = 0, early_stopping: bool = False, 
-                alpha: float = 0.6, history_size: int = 20, 
+                alpha: float = 0.6, history_size: int = 20,
+                # Hybrid strategy parameters
+                repetition_window: int = 8, repetition_threshold: int = 2,
+                contrastive_duration: int = 5, return_patience: int = 3,
+                embeddings: Optional[torch.Tensor] = None,
                 # Backward compatibility
                 sampling: Optional[str] = None, **kwargs) -> str:
         """Generate text based on the provided prompt.
@@ -95,13 +101,14 @@ class TextGenerationPipeline(Pipeline):
         :type top_k: Optional[int]
         :param top_p: Parameter for nucleus sampling (top-p)
         :type top_p: Optional[float]
-        :param category: Decoding category ('sampling', 'scoring', 'beam_search', 'contrastive')
+        :param category: Decoding category ('sampling', 'scoring', 'beam_search', 'contrastive', 'hybrid')
         :type category: str
         :param strategy: Strategy within the category 
                         - sampling: 'greedy'
                         - scoring: 'temperature', 'top_k', 'top_p'  
                         - beam_search: 'beam_search'
                         - contrastive: 'contrastive'
+                        - hybrid: 'adaptive_greedy_contrastive'
         :type strategy: str
         :param num_beams: Number of beams for beam search
         :type num_beams: Optional[int]
@@ -115,6 +122,16 @@ class TextGenerationPipeline(Pipeline):
         :type alpha: float
         :param history_size: Number of previous tokens to consider for similarity in contrastive search
         :type history_size: int
+        :param repetition_window: How far back to look for repetition in adaptive strategy (default: 8)
+        :type repetition_window: int
+        :param repetition_threshold: How many repeats trigger switch to contrastive in adaptive strategy (default: 2)
+        :type repetition_threshold: int
+        :param contrastive_duration: Minimum tokens to stay in contrastive mode in adaptive strategy (default: 5)
+        :type contrastive_duration: int
+        :param return_patience: Tokens without repetition before returning to greedy in adaptive strategy (default: 3)
+        :type return_patience: int
+        :param embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
+        :type embeddings: Optional[torch.Tensor]
         :param sampling: [DEPRECATED] Use category + strategy instead. For backward compatibility only.
         :type sampling: Optional[str]
         :return: The generated text including the original prompt
@@ -134,7 +151,12 @@ class TextGenerationPipeline(Pipeline):
                 'no_repeat_ngram_size': no_repeat_ngram_size,
                 'early_stopping': early_stopping,
                 'alpha': alpha,
-                'history_size': history_size
+                'history_size': history_size,
+                'repetition_window': repetition_window,
+                'repetition_threshold': repetition_threshold,
+                'contrastive_duration': contrastive_duration,
+                'return_patience': return_patience,
+                'embeddings': embeddings
             }
             return self.model.generate(text, **generation_config)
         
@@ -159,7 +181,9 @@ class TextGenerationPipeline(Pipeline):
         
         # Initialize appropriate sampler based on category and strategy
         sampler = self._get_sampler(category, strategy, temperature, top_k, top_p, 
-                                  num_beams, max_length, alpha, history_size, **kwargs)
+                                  num_beams, max_length, alpha, history_size, 
+                                  repetition_window, repetition_threshold, 
+                                  contrastive_duration, return_patience, embeddings, **kwargs)
         
         # Handle beam search separately (it needs special initialization)
         if category == "beam_search" and strategy == "beam_search":
@@ -221,7 +245,8 @@ class TextGenerationPipeline(Pipeline):
             "top_k": ("scoring", "top_k"),
             "top_p": ("scoring", "top_p"),
             "beam_search": ("beam_search", "beam_search"),
-            "contrastive": ("contrastive", "contrastive")
+            "contrastive": ("contrastive", "contrastive"),
+            "adaptive": ("hybrid", "adaptive_greedy_contrastive")  # New mapping
         }
         
         if sampling in legacy_mapping:
@@ -243,7 +268,8 @@ class TextGenerationPipeline(Pipeline):
             "sampling": ["greedy"],
             "scoring": ["temperature", "top_k", "top_p"],
             "beam_search": ["beam_search"], 
-            "contrastive": ["contrastive"]
+            "contrastive": ["contrastive"],
+            "hybrid": ["adaptive_greedy_contrastive"]  # New category
         }
         
         if category not in valid_combinations:
@@ -255,7 +281,10 @@ class TextGenerationPipeline(Pipeline):
     def _get_sampler(self, category: str, strategy: str, temperature: float = 1.0,
                     top_k: Optional[int] = None, top_p: Optional[float] = None,
                     num_beams: Optional[int] = None, max_length: int = 50,
-                    alpha: float = 0.6, history_size: int = 20, **kwargs):
+                    alpha: float = 0.6, history_size: int = 20,
+                    repetition_window: int = 8, repetition_threshold: int = 2,
+                    contrastive_duration: int = 5, return_patience: int = 3,
+                    embeddings: Optional[torch.Tensor] = None, **kwargs):
         """Get the appropriate sampler based on category and strategy.
         
         :param category: Decoding category
@@ -276,6 +305,16 @@ class TextGenerationPipeline(Pipeline):
         :type alpha: float
         :param history_size: History size for contrastive search
         :type history_size: int
+        :param repetition_window: How far back to look for repetition in adaptive strategy
+        :type repetition_window: int
+        :param repetition_threshold: How many repeats trigger switch to contrastive in adaptive strategy
+        :type repetition_threshold: int
+        :param contrastive_duration: Minimum tokens to stay in contrastive mode in adaptive strategy
+        :type contrastive_duration: int
+        :param return_patience: Tokens without repetition before returning to greedy in adaptive strategy
+        :type return_patience: int
+        :param embeddings: Optional pre-computed token embeddings
+        :type embeddings: Optional[torch.Tensor]
         :return: Configured sampler instance
         """
         if category == "sampling":
@@ -303,8 +342,20 @@ class TextGenerationPipeline(Pipeline):
         elif category == "contrastive":
             if strategy == "contrastive":
                 from lm_system.decoding.decoding import ContrastiveSearch
-                embeddings = kwargs.get('embeddings', None)
                 return ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
+        
+        elif category == "hybrid":
+            if strategy == "adaptive_greedy_contrastive":
+                from lm_system.decoding.decoding import AdaptiveGreedyContrastive
+                return AdaptiveGreedyContrastive(
+                    repetition_window=repetition_window,
+                    repetition_threshold=repetition_threshold,
+                    contrastive_duration=contrastive_duration,
+                    return_patience=return_patience,
+                    alpha=alpha,
+                    history_size=history_size,
+                    embeddings=embeddings
+                )
         
         # Fallback to greedy if nothing matches
         logger.warning(f"No sampler found for category='{category}', strategy='{strategy}'. Using greedy.")
@@ -317,7 +368,7 @@ class TextGenerationPipeline(Pipeline):
         :return: List of available categories
         :rtype: List[str]
         """
-        return ["sampling", "scoring", "beam_search", "contrastive"]
+        return ["sampling", "scoring", "beam_search", "contrastive", "hybrid"]
     
     @staticmethod  
     def get_available_strategies(category: str):
@@ -333,7 +384,8 @@ class TextGenerationPipeline(Pipeline):
             "sampling": ["greedy"],
             "scoring": ["temperature", "top_k", "top_p"],
             "beam_search": ["beam_search"],
-            "contrastive": ["contrastive"]
+            "contrastive": ["contrastive"],
+            "hybrid": ["adaptive_greedy_contrastive"]
         }
         
         if category not in strategies:
