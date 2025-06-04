@@ -17,7 +17,7 @@ import torch
 import torch.nn.functional as F
 import numpy as np
 from abc import ABC, abstractmethod
-from typing import List, Optional, Tuple, Dict, Union
+from typing import List, Optional, Tuple, Dict, Union, Any
 
 
 
@@ -45,7 +45,7 @@ class Decoder(ABC):
         all_decoder_classes = (
             SamplingMethod.__subclasses__() + 
             ScoringMethod.__subclasses__() + 
-            [BeamSearch, ContrastiveSearch,  AdaptiveGreedyContrastive]  # Individual strategies
+            [BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive]  # Individual strategies
         )
         
         for decoder_class in all_decoder_classes:
@@ -611,9 +611,6 @@ class AdaptiveGreedyContrastive(Decoder):
             print("Warning: Empty logits tensor, returning default token ID 0")
             return 0
         
-        # Check current state and decide strategy
-        self._update_strategy()
-        
         # Apply the selected strategy
         if self.current_mode == "greedy":
             next_token_id = self.greedy_sampler(logits)
@@ -621,8 +618,11 @@ class AdaptiveGreedyContrastive(Decoder):
             next_token_id = self.contrastive_sampler(logits)
             self.contrastive_tokens_count += 1
         
-        # Update history and state
+        # Update history and state AFTER generating the token
         self._update_history(next_token_id)
+        
+        # Now check if we should change strategy for the NEXT token
+        self._update_strategy()
         
         return next_token_id
     
@@ -666,11 +666,11 @@ class AdaptiveGreedyContrastive(Decoder):
             return True
         
         # Also check for simple alternating patterns (A-B-A-B)
-        if len(recent_tokens) >= 4:
-            # Check for A-B-A-B pattern
-            if (recent_tokens[-1] == recent_tokens[-3] and 
-                recent_tokens[-2] == recent_tokens[-4] and
-                recent_tokens[-1] != recent_tokens[-2]):
+        if len(self.generated_tokens) >= 4:
+            # Check for A-B-A-B pattern in the full history (not just recent window)
+            if (self.generated_tokens[-1] == self.generated_tokens[-3] and 
+                self.generated_tokens[-2] == self.generated_tokens[-4] and
+                self.generated_tokens[-1] != self.generated_tokens[-2]):
                 return True
         
         return False
@@ -710,10 +710,12 @@ class AdaptiveGreedyContrastive(Decoder):
         else:
             self.tokens_since_last_repetition += 1
         
-        # Limit history size to prevent memory issues
-        max_history = max(self.repetition_window * 3, 50)
+        # Limit history size to prevent memory issues - but use a much larger limit
+        max_history = max(self.repetition_window * 10, 200)  # Increased from 50 to 200
         if len(self.generated_tokens) > max_history:
-            self.generated_tokens = self.generated_tokens[-max_history:]
+            # Keep the most recent tokens
+            tokens_to_keep = max_history - 50  # Keep a buffer
+            self.generated_tokens = self.generated_tokens[-tokens_to_keep:]
     
     def reset(self):
         """Reset the strategy state for a new generation session."""

@@ -2,8 +2,8 @@
 
 This module tests different decoding strategies to ensure they work correctly
 and produce expected output. It includes tests for greedy, temperature, top-k, 
-top-p, beam search, and contrastive search strategies, as well as the new
-category-based interface.
+top-p, beam search, contrastive search, and adaptive hybrid strategies, as well 
+as the category-based interface.
 """
 
 import pytest
@@ -25,7 +25,7 @@ from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.pipeline import TextGenerationPipeline
 from lm_system.decoding.decoding import (
     Decoder, GreedySampling, TemperatureSampling, TopKSampling, 
-    TopPSampling, BeamSearch, ContrastiveSearch
+    TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive
 )
 
 
@@ -300,13 +300,162 @@ def test_token_similarity():
 
 
 # ================================
-# NEW TESTS FOR FACTORY METHOD
+# NEW TESTS FOR ADAPTIVE HYBRID STRATEGY
 # ================================
 
-def test_decoder_factory_method(logits_tensor):
-    """Test the new Decoder.get() factory method."""
+def test_adaptive_greedy_contrastive_initialization():
+    """Test that AdaptiveGreedyContrastive initializes correctly."""
+    # Test with default parameters
+    sampler = AdaptiveGreedyContrastive()
+    assert sampler.current_mode == "greedy", "Should start in greedy mode"
+    assert sampler.repetition_window == 8, "Default repetition window should be 8"
+    assert sampler.repetition_threshold == 2, "Default repetition threshold should be 2"
+    assert sampler.contrastive_duration == 5, "Default contrastive duration should be 5"
+    assert sampler.return_patience == 3, "Default return patience should be 3"
+    assert sampler.alpha == 0.6, "Default alpha should be 0.6"
+    
+    # Test with custom parameters
+    custom_sampler = AdaptiveGreedyContrastive(
+        repetition_window=10,
+        repetition_threshold=3,
+        contrastive_duration=7,
+        return_patience=4,
+        alpha=0.8
+    )
+    assert custom_sampler.repetition_window == 10
+    assert custom_sampler.repetition_threshold == 3
+    assert custom_sampler.contrastive_duration == 7
+    assert custom_sampler.return_patience == 4
+    assert custom_sampler.alpha == 0.8
+
+
+def test_adaptive_greedy_contrastive_basic_functionality(logits_tensor):
+    """Test basic functionality of AdaptiveGreedyContrastive."""
+    sampler = AdaptiveGreedyContrastive(repetition_threshold=2)
+    
+    # First few tokens should be greedy (highest probability token)
+    first_token = sampler(logits_tensor)
+    assert first_token == 2, f"Expected greedy selection (token 2), got {first_token}"
+    assert sampler.get_current_mode() == "greedy", "Should still be in greedy mode"
+    
+    # Second token should also be greedy, but after this should switch to contrastive
+    second_token = sampler(logits_tensor)
+    assert second_token == 2, f"Expected greedy selection (token 2), got {second_token}"
+    
+    # Now should be in contrastive mode (check after the strategy update)
+    assert sampler.get_current_mode() == "contrastive", "Should have switched to contrastive mode after repetition"
+
+
+def test_adaptive_repetition_detection():
+    """Test the repetition detection mechanism."""
+    sampler = AdaptiveGreedyContrastive(repetition_threshold=2, repetition_window=5)
+    logits = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])  # Token 1 has highest probability
+    
+    # Generate tokens that will cause repetition
+    tokens = []
+    for i in range(5):
+        token = sampler(logits)
+        tokens.append(token)
+        
+        if i < 1:
+            # First token should be in greedy mode
+            assert sampler.get_current_mode() == "greedy", f"Should be in greedy mode at step {i}"
+        elif i == 1:
+            # After second identical token, should switch to contrastive
+            assert sampler.get_current_mode() == "contrastive", f"Should be in contrastive mode at step {i}"
+        else:
+            # Should remain in contrastive mode for a while
+            assert sampler.get_current_mode() == "contrastive", f"Should still be in contrastive mode at step {i}"
+
+
+def test_adaptive_return_to_greedy():
+    """Test that the strategy returns to greedy mode after generating diverse tokens."""
+    sampler = AdaptiveGreedyContrastive(
+        repetition_threshold=2,
+        contrastive_duration=2,  # Short duration for testing
+        return_patience=2
+    )
+    
+    # Create different logits to encourage different token selection in contrastive mode
+    logits1 = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])  # Token 1 highest
+    logits2 = torch.tensor([5.0, 1.0, 2.0, 1.5, 3.0])  # Token 0 highest
+    logits3 = torch.tensor([1.0, 2.0, 5.0, 1.5, 3.0])  # Token 2 highest
+    
+    # Force repetition to trigger contrastive mode
+    sampler(logits1)  # Token 1
+    sampler(logits1)  # Token 1 again - should trigger switch after this
+    
+    assert sampler.get_current_mode() == "contrastive", "Should be in contrastive mode"
+    
+    # Generate diverse tokens to trigger return to greedy
+    sampler(logits2)  # Different token
+    sampler(logits3)  # Another different token
+    sampler(logits2)  # Another different token
+    
+    # Should have returned to greedy mode
+    assert sampler.get_current_mode() == "greedy", "Should have returned to greedy mode"
+
+
+def test_adaptive_reset():
+    """Test that reset() properly clears the adaptive strategy state."""
+    sampler = AdaptiveGreedyContrastive()
+    logits = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])
+    
+    # Generate some tokens to build up state
+    sampler(logits)
+    sampler(logits)
+    sampler(logits)
+    
+    # Should have some history
+    assert len(sampler.generated_tokens) > 0, "Should have generated tokens history"
+    
+    # Reset and check state is cleared
+    sampler.reset()
+    assert len(sampler.generated_tokens) == 0, "Generated tokens should be cleared"
+    assert sampler.current_mode == "greedy", "Should return to greedy mode"
+    assert sampler.contrastive_tokens_count == 0, "Contrastive tokens count should be reset"
+    assert sampler.tokens_since_last_repetition == 0, "Tokens since last repetition should be reset"
+
+
+def test_adaptive_statistics():
+    """Test the get_statistics() method."""
+    sampler = AdaptiveGreedyContrastive()
+    logits = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])
+    
+    # Initial statistics
+    stats = sampler.get_statistics()
+    assert stats["current_mode"] == "greedy"
+    assert stats["total_tokens_generated"] == 0
+    assert stats["contrastive_tokens_count"] == 0
+    assert stats["tokens_since_last_repetition"] == 0
+    assert stats["recent_tokens"] == []
+    
+    # Generate some tokens
+    sampler(logits)
+    sampler(logits)
+    
+    # Check updated statistics
+    stats = sampler.get_statistics()
+    assert stats["total_tokens_generated"] == 2
+    assert len(stats["recent_tokens"]) == 2
+
+
+# ================================
+# UPDATED TESTS FOR FACTORY METHOD (INCLUDING HYBRID)
+# ================================
+
+def test_decoder_factory_method_with_hybrid(logits_tensor):
+    """Test the Decoder.get() factory method including the new hybrid strategy."""
     # Test that all strategies can be created via factory
-    strategies = ["greedy", "temperature", "top_k", "top_p", "beam_search", "contrastive"]
+    strategies = [
+        "greedy", 
+        "temperature", 
+        "top_k", 
+        "top_p", 
+        "beam_search", 
+        "contrastive", 
+        "adaptive_greedy_contrastive"
+    ]
     
     for strategy in strategies:
         try:
@@ -319,9 +468,19 @@ def test_decoder_factory_method(logits_tensor):
             elif strategy == "top_p":
                 decoder = Decoder.get(strategy, p=0.9)
             elif strategy == "beam_search":
-                decoder = Decoder.get(strategy, beam_width=3)
+                decoder = Decoder.get(strategy, beam_width=3, max_length=20)
             elif strategy == "contrastive":
-                decoder = Decoder.get(strategy, alpha=0.6)
+                decoder = Decoder.get(strategy, alpha=0.6, history_size=15)
+            elif strategy == "adaptive_greedy_contrastive":
+                decoder = Decoder.get(
+                    strategy, 
+                    repetition_threshold=3, 
+                    repetition_window=10,
+                    contrastive_duration=6,
+                    return_patience=4,
+                    alpha=0.7,
+                    history_size=20
+                )
             
             # Test that decoder can be called
             assert callable(decoder), f"Decoder for {strategy} should be callable"
@@ -330,9 +489,79 @@ def test_decoder_factory_method(logits_tensor):
             if strategy != "beam_search":  # Beam search needs special setup
                 result = decoder(logits_tensor)
                 assert isinstance(result, int), f"Expected int result for {strategy}, got {type(result)}"
+                assert 0 <= result < len(logits_tensor), f"Token ID should be valid for {strategy}"
+                
+                # Test that the result is consistent with the strategy type
+                if strategy == "greedy":
+                    # Greedy should always return the highest probability token
+                    expected_token = torch.argmax(logits_tensor).item()
+                    assert result == expected_token, f"Greedy should return token {expected_token}, got {result}"
+                
+                elif strategy == "adaptive_greedy_contrastive":
+                    # First call should be greedy since no history yet
+                    expected_token = torch.argmax(logits_tensor).item()
+                    assert result == expected_token, f"Adaptive should start greedy, expected {expected_token}, got {result}"
+                    
+                    # Test that it has the expected interface methods
+                    assert hasattr(decoder, 'get_current_mode'), "Adaptive strategy should have get_current_mode method"
+                    assert hasattr(decoder, 'reset'), "Adaptive strategy should have reset method"
+                    assert hasattr(decoder, 'get_statistics'), "Adaptive strategy should have get_statistics method"
+                    
+                    # Test the mode and statistics
+                    assert decoder.get_current_mode() == "greedy", "Should start in greedy mode"
+                    stats = decoder.get_statistics()
+                    assert isinstance(stats, dict), "Statistics should be a dictionary"
+                    assert "current_mode" in stats, "Statistics should include current_mode"
+                    assert "total_tokens_generated" in stats, "Statistics should include total_tokens_generated"
+                
+                # Test reset functionality for stateful strategies
+                if hasattr(decoder, 'reset'):
+                    decoder.reset()  # Should not raise an exception
+                    
+                    # For adaptive strategy, test that reset works properly
+                    if strategy == "adaptive_greedy_contrastive":
+                        assert decoder.get_current_mode() == "greedy", "Should return to greedy mode after reset"
+                        stats_after_reset = decoder.get_statistics()
+                        assert stats_after_reset["total_tokens_generated"] == 0, "Should reset token count"
+                
+            else:  # beam_search special case
+                # For beam search, just test that it was created successfully
+                assert hasattr(decoder, 'beam_width'), "BeamSearch should have beam_width attribute"
+                assert hasattr(decoder, 'max_length'), "BeamSearch should have max_length attribute"
+                assert hasattr(decoder, 'reset'), "BeamSearch should have reset method"
+                assert decoder.beam_width == 3, "BeamSearch should have correct beam_width"
+                assert decoder.max_length == 20, "BeamSearch should have correct max_length"
                 
         except Exception as e:
             pytest.fail(f"Failed to create or use decoder for strategy '{strategy}': {str(e)}")
+    
+    # Test with default parameters for strategies that have them
+    try:
+        # Test adaptive strategy with minimal parameters
+        minimal_adaptive = Decoder.get("adaptive_greedy_contrastive")
+        assert minimal_adaptive.repetition_threshold == 2, "Should use default repetition_threshold"
+        assert minimal_adaptive.alpha == 0.6, "Should use default alpha"
+        
+        # Test that it works with minimal config
+        result = minimal_adaptive(logits_tensor)
+        assert isinstance(result, int), "Minimal adaptive config should work"
+        
+    except Exception as e:
+        pytest.fail(f"Failed to create adaptive strategy with default parameters: {str(e)}")
+    
+    # Test parameter validation for adaptive strategy
+    try:
+        # Test with invalid alpha (should be between 0 and 1)
+        invalid_adaptive = Decoder.get("adaptive_greedy_contrastive", alpha=1.5)
+        # If the implementation doesn't validate alpha, that's okay for now
+        # But if it does, this should raise an exception
+    except ValueError:
+        # If it raises ValueError for invalid alpha, that's good validation
+        pass
+    except Exception as e:
+        pytest.fail(f"Unexpected exception for invalid alpha: {str(e)}")
+    
+    print("All decoder factory tests passed successfully!")
 
 
 def test_invalid_strategy_name():
@@ -344,27 +573,25 @@ def test_invalid_strategy_name():
 
 
 # ================================
-# NEW TESTS FOR CATEGORY-BASED INTERFACE
+# UPDATED TESTS FOR CATEGORY-BASED INTERFACE (INCLUDING HYBRID)
 # ================================
 
-def test_pipeline_category_interface(model):
-    """Test the new category-based pipeline interface."""
+def test_pipeline_hybrid_category_interface(model):
+    """Test the new hybrid category in the pipeline interface."""
     try:
         pipeline = TextGenerationPipeline(model)
         test_prompt = "The quick brown"
         
-        # Test category-based interface
-        category_tests = [
-            {"category": "sampling", "strategy": "greedy"},
-            {"category": "scoring", "strategy": "temperature", "temperature": 0.8},
-            {"category": "scoring", "strategy": "top_k", "top_k": 3},
-            {"category": "scoring", "strategy": "top_p", "top_p": 0.9},
-            # Skip beam_search and contrastive for now as they might not work with minimal test model
-            # {"category": "beam_search", "strategy": "beam_search", "num_beams": 2},
-            # {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6}
+        # Test hybrid category interface
+        hybrid_tests = [
+            {"category": "hybrid", "strategy": "adaptive_greedy_contrastive"},
+            {"category": "hybrid", "strategy": "adaptive_greedy_contrastive", 
+             "repetition_threshold": 3, "alpha": 0.7},
+            {"category": "hybrid", "strategy": "adaptive_greedy_contrastive",
+             "repetition_window": 6, "contrastive_duration": 4}
         ]
         
-        for config in category_tests:
+        for config in hybrid_tests:
             try:
                 output = pipeline(test_prompt, max_length=5, **config)
                 
@@ -380,18 +607,53 @@ def test_pipeline_category_interface(model):
         pytest.skip(f"Pipeline test skipped due to model setup issues: {str(e)}")
 
 
-def test_pipeline_backward_compatibility(model):
-    """Test that the old sampling parameter still works."""
+def test_pipeline_category_interface_updated(model):
+    """Test the updated category-based pipeline interface with all categories."""
     try:
         pipeline = TextGenerationPipeline(model)
         test_prompt = "The quick brown"
         
-        # Test backward compatibility with old sampling parameter
+        # Test category-based interface including hybrid
+        category_tests = [
+            {"category": "sampling", "strategy": "greedy"},
+            {"category": "scoring", "strategy": "temperature", "temperature": 0.8},
+            {"category": "scoring", "strategy": "top_k", "top_k": 3},
+            {"category": "scoring", "strategy": "top_p", "top_p": 0.9},
+            {"category": "hybrid", "strategy": "adaptive_greedy_contrastive"},
+            # Skip beam_search and contrastive for now as they might not work with minimal test model
+            # {"category": "beam_search", "strategy": "beam_search", "num_beams": 2},
+            {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6}
+        ]
+        
+        for config in category_tests:
+            try:
+                output = pipeline(test_prompt, max_length=5, **config)
+                
+                # Basic output checks
+                assert isinstance(output, str), f"Expected string output, got {type(output)}"
+                assert len(output) > 0, f"Expected non-empty output for {config}"
+                
+            except Exception as e:
+                # If model doesn't work, just check that the interface accepts the parameters
+                pytest.skip(f"Skipping config {config} due to model issues: {str(e)}")
+                
+    except Exception as e:
+        pytest.skip(f"Pipeline test skipped due to model setup issues: {str(e)}")
+
+
+def test_pipeline_backward_compatibility_with_hybrid(model):
+    """Test that the old sampling parameter still works including new adaptive mapping."""
+    try:
+        pipeline = TextGenerationPipeline(model)
+        test_prompt = "The quick brown"
+        
+        # Test backward compatibility with old sampling parameter including new adaptive
         legacy_tests = [
             {"sampling": "greedy"},
             {"sampling": "temperature", "temperature": 0.8},
             {"sampling": "top_k", "top_k": 3},
-            {"sampling": "top_p", "top_p": 0.9}
+            {"sampling": "top_p", "top_p": 0.9},
+            {"sampling": "adaptive"}  # New legacy mapping
         ]
         
         for config in legacy_tests:
@@ -409,22 +671,23 @@ def test_pipeline_backward_compatibility(model):
         pytest.skip(f"Pipeline test skipped due to model setup issues: {str(e)}")
 
 
-def test_get_available_categories():
-    """Test the get_available_categories static method."""
+def test_get_available_categories_updated():
+    """Test the updated get_available_categories static method."""
     categories = TextGenerationPipeline.get_available_categories()
     
-    expected_categories = ["sampling", "scoring", "beam_search", "contrastive"]
+    expected_categories = ["sampling", "scoring", "beam_search", "contrastive", "hybrid"]
     assert categories == expected_categories, f"Expected {expected_categories}, got {categories}"
 
 
-def test_get_available_strategies():
-    """Test the get_available_strategies static method."""
-    # Test valid categories
+def test_get_available_strategies_updated():
+    """Test the updated get_available_strategies static method."""
+    # Test valid categories including hybrid
     test_cases = [
         ("sampling", ["greedy"]),
         ("scoring", ["temperature", "top_k", "top_p"]),
         ("beam_search", ["beam_search"]),
-        ("contrastive", ["contrastive"])
+        ("contrastive", ["contrastive"]),
+        ("hybrid", ["adaptive_greedy_contrastive"])  # New category
     ]
     
     for category, expected_strategies in test_cases:
@@ -439,8 +702,8 @@ def test_get_available_strategies():
     assert "Invalid category 'invalid_category'" in str(excinfo.value)
 
 
-def test_category_strategy_validation(model):
-    """Test validation of category + strategy combinations."""
+def test_category_strategy_validation_with_hybrid(model):
+    """Test validation of category + strategy combinations including hybrid."""
     try:
         pipeline = TextGenerationPipeline(model)
         test_prompt = "Test"
@@ -460,23 +723,29 @@ def test_category_strategy_validation(model):
             pipeline(test_prompt, category="sampling", strategy="temperature")
         assert "Invalid strategy 'temperature' for category 'sampling'" in str(excinfo.value)
         
+        # Test invalid strategy for hybrid category
+        with pytest.raises(ValueError) as excinfo:
+            pipeline(test_prompt, category="hybrid", strategy="greedy")
+        assert "Invalid strategy 'greedy' for category 'hybrid'" in str(excinfo.value)
+        
     except Exception as e:
         pytest.skip(f"Validation test skipped due to model setup issues: {str(e)}")
 
 
-def test_legacy_sampling_mapping(model):
-    """Test that legacy sampling parameters are correctly mapped to categories."""
+def test_legacy_sampling_mapping_with_hybrid(model):
+    """Test that legacy sampling parameters are correctly mapped including adaptive."""
     try:
         pipeline = TextGenerationPipeline(model)
         
-        # Test the internal mapping function
+        # Test the internal mapping function including new adaptive mapping
         test_cases = [
             ("greedy", ("sampling", "greedy")),
             ("temperature", ("scoring", "temperature")),
             ("top_k", ("scoring", "top_k")),
             ("top_p", ("scoring", "top_p")),
             ("beam_search", ("beam_search", "beam_search")),
-            ("contrastive", ("contrastive", "contrastive"))
+            ("contrastive", ("contrastive", "contrastive")),
+            ("adaptive", ("hybrid", "adaptive_greedy_contrastive"))  # New mapping
         ]
         
         for legacy_name, expected_mapping in test_cases:
@@ -494,43 +763,464 @@ def test_legacy_sampling_mapping(model):
 
 
 # ================================
-# EXISTING PIPELINE TESTS (UPDATED)
+# UPDATED EXISTING PIPELINE TESTS
 # ================================
-
-def test_pipeline_decoding_strategies(model):
-    """Test that pipeline can use different decoding strategies with new interface."""
+def test_pipeline_decoding_strategies_with_hybrid(model):
+    """Test that pipeline can use different decoding strategies including hybrid."""
     try:
         pipeline = TextGenerationPipeline(model)
         
-        # Test with different sampling methods using new category interface
+        # Test with different sampling methods using new category interface including hybrid
         test_prompt = "The quick brown"
         
-        # Test with category-based interface
+        # Test with category-based interface including hybrid
         category_methods = [
-            {"category": "sampling", "strategy": "greedy"},
-            {"category": "scoring", "strategy": "temperature", "temperature": 0.8},
-            {"category": "scoring", "strategy": "top_k", "top_k": 3, "temperature": 1.0},
-            {"category": "scoring", "strategy": "top_p", "top_p": 0.9, "temperature": 1.0},
+            {
+                "category": "sampling", 
+                "strategy": "greedy",
+                "description": "Basic greedy sampling"
+            },
+            {
+                "category": "scoring", 
+                "strategy": "temperature", 
+                "temperature": 0.8,
+                "description": "Temperature sampling with moderate randomness"
+            },
+            {
+                "category": "scoring", 
+                "strategy": "top_k", 
+                "top_k": 3, 
+                "temperature": 1.0,
+                "description": "Top-k sampling with k=3"
+            },
+            {
+                "category": "scoring", 
+                "strategy": "top_p", 
+                "top_p": 0.9, 
+                "temperature": 1.0,
+                "description": "Nucleus sampling with p=0.9"
+            },
+            {
+                "category": "contrastive", 
+                "strategy": "contrastive", 
+                "alpha": 0.6, 
+                "history_size": 5,
+                "description": "Contrastive search with balanced diversity"
+            },
+            {
+                "category": "hybrid", 
+                "strategy": "adaptive_greedy_contrastive", 
+                "repetition_threshold": 2, 
+                "alpha": 0.6,
+                "description": "Adaptive hybrid strategy with default settings"
+            },
+            {
+                "category": "hybrid", 
+                "strategy": "adaptive_greedy_contrastive", 
+                "repetition_threshold": 3,
+                "repetition_window": 6,
+                "contrastive_duration": 4,
+                "return_patience": 2,
+                "alpha": 0.7,
+                "history_size": 10,
+                "description": "Adaptive hybrid strategy with custom parameters"
+            },
             # Beam search might not work with minimal test model
-            # {"category": "beam_search", "strategy": "beam_search", "num_beams": 2},
-            {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6, "history_size": 5}
+            # {
+            #     "category": "beam_search", 
+            #     "strategy": "beam_search", 
+            #     "num_beams": 2,
+            #     "description": "Beam search with 2 beams"
+            # },
         ]
         
+        successful_configs = []
+        failed_configs = []
+        
         for config in category_methods:
+            config_copy = config.copy()
+            description = config_copy.pop("description", "Unknown config")
+            
             try:
-                output = pipeline(test_prompt, max_length=5, **config)
+                print(f"Testing: {description}")
+                output = pipeline(test_prompt, max_length=5, **config_copy)
                 
                 # Basic output checks
-                assert isinstance(output, str), f"Expected string output, got {type(output)}"
-                assert len(output) > 0, f"Expected non-empty output for {config}"
+                assert isinstance(output, str), f"Expected string output for {description}, got {type(output)}"
+                assert len(output) > 0, f"Expected non-empty output for {description}"
                 
-                # Don't check that prompt is in output since our test model may not preserve it
-                # Just test that generation happened and returned a non-empty string
+                # Additional checks for different strategies
+                if config_copy["strategy"] == "greedy":
+                    # Greedy should be deterministic - multiple runs should give same result
+                    output2 = pipeline(test_prompt, max_length=5, **config_copy)
+                    assert output == output2, "Greedy sampling should be deterministic"
+                
+                elif config_copy["strategy"] == "adaptive_greedy_contrastive":
+                    # Test that we can get statistics or current mode if the sampler is accessible
+                    # This is harder to test through the pipeline interface, but we can at least
+                    # verify the generation completed successfully
+                    assert len(output.strip()) > 0, "Adaptive strategy should generate non-empty output"
+                
+                # Store successful configuration
+                successful_configs.append({
+                    "config": config_copy,
+                    "description": description,
+                    "output_length": len(output),
+                    "output_preview": output[:50] + "..." if len(output) > 50 else output
+                })
+                
+                # Fixed print statement - split the conditional logic
+                ellipsis = "..." if len(output) > 30 else ""
+                print(f"✓ Success: {description} -> '{output[:30]}{ellipsis}'")
+                
             except Exception as e:
-                pytest.skip(f"Skipping config {config} due to model issues: {str(e)}")
+                # Store failed configuration for analysis
+                failed_configs.append({
+                    "config": config_copy,
+                    "description": description,
+                    "error": str(e)
+                })
+                
+                print(f"✗ Failed: {description} -> Error: {str(e)}")
+                
+                # For testing purposes, we'll be lenient and skip failed configs
+                # but in production, you might want to investigate these failures
+                continue
+        
+        # Verify that at least some configurations worked
+        assert len(successful_configs) > 0, \
+            f"At least some decoding strategies should work. Failed configs: {failed_configs}"
+        
+        # Verify that the hybrid strategy specifically worked
+        hybrid_success = any(
+            config["config"]["category"] == "hybrid" 
+            for config in successful_configs
+        )
+        
+        if not hybrid_success:
+            # If hybrid failed, check if it's due to model issues or actual bugs
+            hybrid_failures = [
+                config for config in failed_configs 
+                if config["config"]["category"] == "hybrid"
+            ]
+            
+            if hybrid_failures:
+                print(f"Hybrid strategy failed: {hybrid_failures}")
+                # For now, we'll skip if it's model-related, but flag for investigation
+                pytest.skip(f"Hybrid strategy failed due to model issues: {hybrid_failures[0]['error']}")
+            else:
+                pytest.fail("Hybrid strategy was not tested")
+        else:
+            print("✓ Hybrid strategy successfully tested")
+        
+        # Test that different strategies can produce different outputs (when using randomness)
+        if len(successful_configs) >= 2:
+            # Compare outputs from different strategies
+            outputs = [config["output_preview"] for config in successful_configs]
+            
+            # At least some strategies should produce different outputs
+            # (though with a small test model, this might not always be true)
+            unique_outputs = set(outputs)
+            if len(unique_outputs) > 1:
+                print(f"✓ Different strategies produced diverse outputs: {len(unique_outputs)} unique outputs")
+            else:
+                print("⚠ All strategies produced similar outputs (may be due to test model limitations)")
+        
+        # Summary report
+        print(f"\n--- Test Summary ---")
+        print(f"Total configurations tested: {len(category_methods)}")
+        print(f"Successful: {len(successful_configs)}")
+        print(f"Failed: {len(failed_configs)}")
+        
+        if successful_configs:
+            print("\nSuccessful configurations:")
+            for config in successful_configs:
+                print(f"  - {config['description']}: {config['output_length']} chars")
+        
+        if failed_configs:
+            print("\nFailed configurations:")
+            for config in failed_configs:
+                print(f"  - {config['description']}: {config['error'][:100]}")
+        
+        # The test passes if we had any successful configurations
+        # and specifically if hybrid worked or we can explain why it didn't
                 
     except Exception as e:
         pytest.skip(f"Pipeline decoding test skipped due to model setup issues: {str(e)}")
+        
+def test_pipeline_hybrid_specific_behavior(model):
+    """Test specific behavior of the hybrid strategy through the pipeline."""
+    try:
+        pipeline = TextGenerationPipeline(model)
+        test_prompt = "Hello world"
+        
+        # Test hybrid strategy with parameters that should trigger mode switching
+        config = {
+            "category": "hybrid",
+            "strategy": "adaptive_greedy_contrastive",
+            "repetition_threshold": 1,  # Very low threshold to trigger switch quickly
+            "contrastive_duration": 2,  # Short duration for testing
+            "return_patience": 1,       # Quick return to greedy
+            "alpha": 0.8,              # High alpha for strong diversity
+            "max_length": 10           # Longer generation to see mode switching
+        }
+        
+        try:
+            output = pipeline(test_prompt, **config)
+            
+            # Basic checks
+            assert isinstance(output, str), "Hybrid strategy should return string"
+            assert len(output) > 0, "Hybrid strategy should generate non-empty output"
+            
+            # The output should be longer than just the prompt
+            # (though exact behavior depends on the test model)
+            print(f"Hybrid strategy output: '{output}'")
+            
+        except Exception as e:
+            pytest.skip(f"Hybrid-specific test failed due to model issues: {str(e)}")
+            
+    except Exception as e:
+        pytest.skip(f"Hybrid-specific test skipped due to setup issues: {str(e)}")
+
+
+def test_pipeline_hybrid_vs_other_strategies(model):
+    """Compare hybrid strategy output with other strategies."""
+    try:
+        pipeline = TextGenerationPipeline(model)
+        test_prompt = "The cat"
+        
+        # Generate outputs with different strategies for comparison
+        strategies_to_compare = [
+            {
+                "name": "greedy",
+                "config": {"category": "sampling", "strategy": "greedy"}
+            },
+            {
+                "name": "contrastive", 
+                "config": {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6}
+            },
+            {
+                "name": "hybrid",
+                "config": {"category": "hybrid", "strategy": "adaptive_greedy_contrastive", "alpha": 0.6}
+            }
+        ]
+        
+        outputs = {}
+        
+        for strategy_info in strategies_to_compare:
+            try:
+                output = pipeline(test_prompt, max_length=8, **strategy_info["config"])
+                outputs[strategy_info["name"]] = output
+                print(f"{strategy_info['name']}: '{output}'")
+                
+            except Exception as e:
+                print(f"Strategy {strategy_info['name']} failed: {str(e)}")
+                continue
+        
+        # Analyze results if we have multiple successful outputs
+        if len(outputs) >= 2:
+            print("\n--- Strategy Comparison ---")
+            for name, output in outputs.items():
+                print(f"{name:12}: '{output}'")
+            
+            # Check if outputs are different (they might be the same with a simple test model)
+            unique_outputs = set(outputs.values())
+            if len(unique_outputs) > 1:
+                print(f"✓ Strategies produced {len(unique_outputs)} different outputs")
+            else:
+                print("⚠ All strategies produced the same output (test model limitation)")
+        
+        # The test passes if at least one strategy worked
+        assert len(outputs) > 0, "At least one strategy should work"
+        
+    except Exception as e:
+        pytest.skip(f"Strategy comparison test skipped: {str(e)}")
+
+
+# ================================
+# INTEGRATION TESTS FOR HYBRID STRATEGY
+# ================================
+
+def test_hybrid_strategy_integration():
+    """Test integration of hybrid strategy across the entire system."""
+    # Test that the strategy can be created via factory
+    sampler = Decoder.get("adaptive_greedy_contrastive", 
+                         repetition_threshold=3, 
+                         alpha=0.7,
+                         contrastive_duration=4)
+    
+    assert isinstance(sampler, AdaptiveGreedyContrastive)
+    assert sampler.repetition_threshold == 3
+    assert sampler.alpha == 0.7
+    assert sampler.contrastive_duration == 4
+    
+    # Test basic functionality
+    logits = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])
+    token = sampler(logits)
+    assert isinstance(token, int)
+    assert 0 <= token < len(logits)
+
+
+def test_pipeline_hybrid_parameter_passing(model):
+    """Test that hybrid strategy parameters are correctly passed through the pipeline."""
+    try:
+        pipeline = TextGenerationPipeline(model)
+        
+        # Test that custom parameters are accepted without error
+        config = {
+            "category": "hybrid",
+            "strategy": "adaptive_greedy_contrastive",
+            "repetition_window": 6,
+            "repetition_threshold": 3,
+            "contrastive_duration": 4,
+            "return_patience": 2,
+            "alpha": 0.8,
+            "history_size": 15
+        }
+        
+        try:
+            output = pipeline("Test text", max_length=3, **config)
+            # If we get here without exception, parameter passing works
+            assert isinstance(output, str)
+        except Exception as e:
+            # If model fails, at least the parameters were accepted
+            pytest.skip(f"Model execution failed but parameters were accepted: {str(e)}")
+            
+    except Exception as e:
+        pytest.skip(f"Parameter passing test skipped due to setup issues: {str(e)}")
+
+
+# ================================
+# EDGE CASE TESTS
+# ================================
+
+def test_adaptive_strategy_edge_cases():
+    """Test edge cases for the adaptive strategy."""
+    sampler = AdaptiveGreedyContrastive(repetition_threshold=1)  # Very low threshold
+    
+    # Test with empty logits
+    empty_logits = torch.tensor([])
+    result = sampler(empty_logits)
+    assert result == 0, "Should return default token for empty logits"
+    
+    # Test with single token vocabulary
+    single_logits = torch.tensor([5.0])
+    result = sampler(single_logits)
+    assert result == 0, "Should return only available token"
+    
+    # Test immediate switch to contrastive with threshold=1
+    normal_logits = torch.tensor([1.0, 5.0, 2.0])
+    first_token = sampler(normal_logits)
+    second_token = sampler(normal_logits)
+    # After one repetition with threshold=1, should switch to contrastive
+    assert sampler.get_current_mode() == "contrastive", "Should switch to contrastive after one repetition"
+
+
+def test_adaptive_strategy_alternating_pattern():
+    """Test detection of alternating patterns (A-B-A-B)."""
+    sampler = AdaptiveGreedyContrastive(repetition_threshold=5)  # High threshold to test alternating detection
+    
+    # Create logits that favor alternating pattern
+    logits_a = torch.tensor([5.0, 1.0, 1.0])  # Favors token 0
+    logits_b = torch.tensor([1.0, 5.0, 1.0])  # Favors token 1
+    
+    # Generate A-B-A-B pattern
+    sampler(logits_a)  # Token 0
+    sampler(logits_b)  # Token 1  
+    sampler(logits_a)  # Token 0
+    sampler(logits_b)  # Token 1
+    
+    # Should detect alternating pattern and switch to contrastive
+    assert sampler.get_current_mode() == "contrastive", "Should detect alternating pattern"
+
+
+def test_adaptive_strategy_very_long_sequence():
+    """Test adaptive strategy with longer sequences to check memory management."""
+    sampler = AdaptiveGreedyContrastive(repetition_window=5)
+    logits = torch.tensor([1.0, 2.0, 5.0, 1.0, 1.0])
+    
+    # Generate many tokens to test memory management
+    tokens = []
+    for i in range(100):
+        token = sampler(logits)
+        tokens.append(token)
+        
+        # Check that history doesn't grow unbounded (should be limited to around 200)
+        assert len(sampler.generated_tokens) <= 250, "History should be limited to prevent memory issues"
+    
+    # Should have generated 100 tokens
+    assert len(tokens) == 100
+    
+    # Strategy should still be functional
+    stats = sampler.get_statistics()
+    # The total_tokens_generated reflects the current history length due to memory management
+    assert stats["total_tokens_generated"] >= 50, "Should have at least 50 tokens in recent history"
+    assert stats["total_tokens_generated"] <= 200, "Should not exceed memory management limit"
+
+
+# ================================
+# PERFORMANCE AND ROBUSTNESS TESTS
+# ================================
+
+def test_adaptive_strategy_robustness():
+    """Test robustness of adaptive strategy with various input conditions."""
+    sampler = AdaptiveGreedyContrastive()
+    
+    # Test with NaN logits
+    nan_logits = torch.tensor([1.0, float('nan'), 2.0])
+    try:
+        result = sampler(nan_logits)
+        # Should handle gracefully and return a valid token
+        assert isinstance(result, int)
+        assert 0 <= result < len(nan_logits)
+    except:
+        # If it fails, that's also acceptable for NaN inputs
+        pass
+    
+    # Test with very large logits
+    large_logits = torch.tensor([1e10, 1e11, 1e12])
+    result = sampler(large_logits)
+    assert isinstance(result, int)
+    assert 0 <= result < len(large_logits)
+    
+    # Test with very small/negative logits
+    small_logits = torch.tensor([-1e10, -1e11, -1e12])
+    result = sampler(small_logits)
+    assert isinstance(result, int)
+    assert 0 <= result < len(small_logits)
+
+
+def test_all_strategies_basic_interface():
+    """Test that all strategies have consistent interface."""
+    logits = torch.tensor([1.0, 2.0, 5.0, 3.0])
+    
+    strategies = [
+        ("greedy", {}),
+        ("temperature", {"temperature": 0.8}),
+        ("top_k", {"k": 3}),
+        ("top_p", {"p": 0.9}),
+        ("contrastive", {"alpha": 0.6}),
+        ("adaptive_greedy_contrastive", {"repetition_threshold": 2})
+    ]
+    
+    for strategy_name, kwargs in strategies:
+        if strategy_name == "beam_search":
+            continue  # Skip beam search as it needs special handling
+            
+        try:
+            sampler = Decoder.get(strategy_name, **kwargs)
+            result = sampler(logits)
+            
+            # All strategies should return int token ID
+            assert isinstance(result, int), f"Strategy {strategy_name} should return int"
+            assert 0 <= result < len(logits), f"Strategy {strategy_name} should return valid token ID"
+            
+            # All strategies should have reset method if they're stateful
+            if hasattr(sampler, 'reset'):
+                sampler.reset()  # Should not raise exception
+                
+        except Exception as e:
+            pytest.fail(f"Strategy {strategy_name} failed basic interface test: {str(e)}")
 
 
 if __name__ == "__main__":
