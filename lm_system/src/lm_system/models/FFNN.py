@@ -346,6 +346,166 @@ class FFNNModel(Model):
         
         return logits
     
+    @classmethod
+    def train(cls, dataset_name: str, tokenizer: Tokenizer, 
+              context_size: int = DEFAULT_CONTEXT_SIZE,
+              embedding_dim: int = DEFAULT_EMBEDDING_DIM,
+              hidden_dim: int = DEFAULT_HIDDEN_DIM,
+              num_hidden_layers: int = DEFAULT_NUM_HIDDEN_LAYERS,
+              activation: str = DEFAULT_ACTIVATION,
+              dropout: float = DEFAULT_DROPOUT,
+              learning_rate: float = DEFAULT_LEARNING_RATE,
+              batch_size: int = DEFAULT_BATCH_SIZE,
+              epochs: int = DEFAULT_EPOCHS,
+              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
+        """Train the FFNN model on the provided dataset.
+        
+        Creates and trains a new FFNN model instance using the specified parameters.
+        
+        Args:
+            dataset_name: Name of the dataset to train on
+            tokenizer: Tokenizer instance for text processing
+            context_size: Size of context window for predictions
+            embedding_dim: Dimension of word embeddings
+            hidden_dim: Dimension of hidden layers
+            num_hidden_layers: Number of hidden layers in the network
+            activation: Activation function ("tanh", "relu", "sigmoid")
+            dropout: Dropout probability for regularization
+            learning_rate: Learning rate for the optimizer
+            batch_size: Batch size for training
+            epochs: Number of training epochs
+            max_vocab_size: Maximum vocabulary size to consider
+            
+        Returns:
+            Trained FFNN model instance ready for inference or evaluation
+        """
+        logger.info(f"Training FFNN model on dataset: {dataset_name}")
+        
+        # Create model instance
+        model = cls(
+            context_size=context_size,
+            embedding_dim=embedding_dim,
+            hidden_dim=hidden_dim,
+            num_hidden_layers=num_hidden_layers,
+            activation=activation,
+            dropout=dropout,
+            learning_rate=learning_rate,
+            tokenizer=tokenizer
+        )
+        
+        # Store the trained tokenizer name if available
+        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        
+        # Prepare training data
+        train_loader, vocab_size = model._prepare_data(
+            dataset_name, tokenizer, context_size, batch_size, max_vocab_size
+        )
+        
+        # Initialize network
+        model.network = FFNNNetwork(
+            vocab_size=vocab_size,
+            context_size=context_size,
+            embedding_dim=embedding_dim,
+            hidden_dim=hidden_dim,
+            num_hidden_layers=num_hidden_layers,
+            activation=activation,
+            dropout=dropout
+        ).to(model.device)
+        
+        # Setup training
+        optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
+        criterion = nn.CrossEntropyLoss()
+        
+        # Training loop
+        model.network.train()
+        for epoch in range(epochs):
+            total_loss = 0.0
+            num_batches = 0
+            
+            for contexts, targets in train_loader:
+                contexts = contexts.to(model.device)
+                targets = targets.to(model.device)
+                
+                # Forward pass
+                optimizer.zero_grad()
+                logits = model.network(contexts)
+                loss = criterion(logits, targets)
+                
+                # Backward pass
+                loss.backward()
+                optimizer.step()
+                
+                total_loss += loss.item()
+                num_batches += 1
+            
+            avg_loss = total_loss / num_batches
+            perplexity = math.exp(avg_loss)
+            logger.info(f"Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f}, perplexity={perplexity:.4f}")
+        
+        # Generate unique model name for identification and storage
+        final_vocab_size = len(model.vocab)
+        model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{model.tokenizer_type}-{activation}-{final_vocab_size}"
+        
+        logger.info("Training completed")
+        model._save()
+        
+        return model
+    
+    def _prepare_data(self, dataset_name: str, tokenizer: Tokenizer, 
+                      context_size: int, batch_size: int, max_vocab_size: int):
+        """Prepare training data by processing documents and creating DataLoader.
+        
+        Args:
+            dataset_name: Name of the dataset to process
+            tokenizer: Tokenizer instance for text processing
+            context_size: Size of context window
+            batch_size: Batch size for training
+            max_vocab_size: Maximum vocabulary size
+            
+        Returns:
+            Tuple of (train_loader, vocab_size)
+        """
+        dataset = Dataset.get(dataset_name)
+        
+        # Process documents and extract token sequences
+        all_token_ids = []
+        document_count = 0
+        for document in dataset:
+            encoding = tokenizer(document)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
+            all_token_ids.extend(tokens)
+            document_count += 1
+        logger.info(f"Tokenized {document_count} documents, total {len(all_token_ids)} tokens")
+        
+        # Determine vocabulary size from tokenizer configuration
+        vocab_size = max_vocab_size  # default fallback
+        if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
+            try:
+                cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
+                if cfg_file.exists():
+                    with open(cfg_file, 'r', encoding='utf-8') as f:
+                        cfg_data = yaml.safe_load(f)
+                        vocab_size = cfg_data.get('max_size', max_vocab_size)
+                        logger.info(f"Read vocabulary size {vocab_size} from tokenizer config")
+                else:
+                    logger.warning(f"Tokenizer config file not found: {cfg_file}")
+            except Exception as e:
+                logger.warning(f"Could not read tokenizer config: {e}, using fallback")
+        
+        self.vocab = set(range(vocab_size))
+        logger.info(f"Using vocabulary with {vocab_size} tokens")
+        
+        # Filter tokens to be within vocabulary range
+        filtered_token_ids = [token_id for token_id in all_token_ids if 0 <= token_id < vocab_size]
+        
+        # Create dataset
+        train_dataset = FFNNDataset(filtered_token_ids, context_size)
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        
+        logger.info(f"Created training dataset with {len(train_dataset)} samples")
+        return train_loader, vocab_size
+    
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
         """Evaluate the model on a dataset and compute performance metrics.
         
@@ -408,184 +568,44 @@ class FFNNModel(Model):
             return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
         
         # Process in batches for efficiency
-        batch_size = 512  # Reasonable batch size for evaluation
+        batch_size = 512
+        total_log_likelihood = 0.0
+        total_tokens = len(all_contexts)
         
-        for batch_start in range(0, len(all_contexts), batch_size):
-            batch_end = min(batch_start + batch_size, len(all_contexts))
-            batch_contexts = all_contexts[batch_start:batch_end]
-            batch_targets = all_targets[batch_start:batch_end]
-            
-            # Convert to tensors
-            context_tensor = torch.tensor(batch_contexts, dtype=torch.long, device=self.device)
-            target_tensor = torch.tensor(batch_targets, dtype=torch.long, device=self.device)
-            
-            # Get batch predictions
-            with torch.no_grad():
-                self.network.eval()
-                logits = self.network(context_tensor)  # (batch_size, vocab_size)
+        self.network.eval()
+        with torch.no_grad():
+            for i in range(0, len(all_contexts), batch_size):
+                batch_contexts = all_contexts[i:i + batch_size]
+                batch_targets = all_targets[i:i + batch_size]
+                
+                # Convert to tensors
+                context_tensor = torch.tensor(batch_contexts, dtype=torch.long).to(self.device)
+                target_tensor = torch.tensor(batch_targets, dtype=torch.long).to(self.device)
+                
+                # Get logits from model
+                logits = self.network(context_tensor)
+                
+                # Calculate log probabilities
                 log_probs = F.log_softmax(logits, dim=-1)
                 
-                # Get log probabilities for target tokens
+                # Extract log probabilities for the target tokens
                 target_log_probs = log_probs.gather(1, target_tensor.unsqueeze(1)).squeeze(1)
                 
-                # Accumulate results
+                # Accumulate log likelihood
                 total_log_likelihood += target_log_probs.sum().item()
-                total_tokens += len(batch_contexts)
         
         # Calculate metrics
-        avg_log_likelihood = total_log_likelihood / max(total_tokens, 1)
+        avg_log_likelihood = total_log_likelihood / total_tokens
         perplexity = math.exp(-avg_log_likelihood)
         
-        results = {
-            "perplexity": perplexity,
-            "avg_log_likelihood": avg_log_likelihood,
-            "total_tokens": total_tokens
+        metrics = {
+            'perplexity': perplexity,
+            'avg_log_likelihood': avg_log_likelihood,
+            'total_tokens': total_tokens
         }
         
-        logger.info(f"Evaluation results: perplexity={perplexity:.4f}")
-        return results
-    
-    @classmethod
-    def train(cls, dataset_name: str, tokenizer: Tokenizer, 
-              context_size: int = DEFAULT_CONTEXT_SIZE,
-              embedding_dim: int = DEFAULT_EMBEDDING_DIM,
-              hidden_dim: int = DEFAULT_HIDDEN_DIM,
-              num_hidden_layers: int = DEFAULT_NUM_HIDDEN_LAYERS,
-              activation: str = DEFAULT_ACTIVATION,
-              dropout: float = DEFAULT_DROPOUT,
-              learning_rate: float = DEFAULT_LEARNING_RATE,
-              batch_size: int = DEFAULT_BATCH_SIZE,
-              epochs: int = DEFAULT_EPOCHS,
-              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-        """Train the FFNN model on the provided dataset.
-        
-        Creates and trains a new FFNN model instance using the specified parameters.
-        
-        Args:
-            dataset_name: Name of the dataset to train on
-            tokenizer: Tokenizer instance for text processing
-            context_size: Size of context window for predictions
-            embedding_dim: Dimension of word embeddings
-            hidden_dim: Dimension of hidden layers
-            num_hidden_layers: Number of hidden layers in the network
-            activation: Activation function ("tanh", "relu", "sigmoid")
-            dropout: Dropout probability for regularization
-            learning_rate: Learning rate for the optimizer
-            batch_size: Batch size for training
-            epochs: Number of training epochs
-            max_vocab_size: Maximum vocabulary size to consider
-            
-        Returns:
-            Trained FFNN model instance ready for inference or evaluation
-        """
-        logger.info(f"Training FFNN model on dataset: {dataset_name}")
-        
-        # Create model instance
-        model = cls(
-            context_size=context_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_hidden_layers=num_hidden_layers,
-            activation=activation,
-            dropout=dropout,
-            learning_rate=learning_rate,
-            tokenizer=tokenizer
-        )
-        
-        # Store the trained tokenizer name if available
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
-        
-        dataset = Dataset.get(dataset_name)
-        
-        # Process documents and extract token sequences
-        all_token_ids = []
-        document_count = 0
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            all_token_ids.extend(tokens)
-            document_count += 1
-        logger.info(f"Tokenized {document_count} documents, total {len(all_token_ids)} tokens")
-        
-        # Determine vocabulary size from tokenizer configuration
-        vocab_size = max_vocab_size  # default fallback
-        if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
-            try:
-                cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
-                if cfg_file.exists():
-                    with open(cfg_file, 'r', encoding='utf-8') as f:
-                        cfg_data = yaml.safe_load(f)
-                        vocab_size = cfg_data.get('max_size', max_vocab_size)
-                        logger.info(f"Read vocabulary size {vocab_size} from tokenizer config")
-                else:
-                    logger.warning(f"Tokenizer config file not found: {cfg_file}")
-            except Exception as e:
-                logger.warning(f"Could not read tokenizer config: {e}, using fallback")
-        
-        model.vocab = set(range(vocab_size))
-        
-        logger.info(f"Using vocabulary with {vocab_size} tokens")
-        
-        # Filter tokens to be within vocabulary range
-        filtered_token_ids = [token_id for token_id in all_token_ids if 0 <= token_id < vocab_size]
-        
-        # Create dataset
-        train_dataset = FFNNDataset(filtered_token_ids, context_size)
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        
-        logger.info(f"Created training dataset with {len(train_dataset)} samples")
-        
-        # Initialize network
-        vocab_size = len(model.vocab)
-        model.network = FFNNNetwork(
-            vocab_size=vocab_size,
-            context_size=context_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_hidden_layers=num_hidden_layers,
-            activation=activation,
-            dropout=dropout
-        ).to(model.device)
-        
-        # Setup training
-        optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
-        criterion = nn.CrossEntropyLoss()
-        
-        # Training loop
-        model.network.train()
-        for epoch in range(epochs):
-            total_loss = 0.0
-            num_batches = 0
-            
-            for contexts, targets in train_loader:
-                contexts = contexts.to(model.device)
-                targets = targets.to(model.device)
-                
-                # Forward pass
-                optimizer.zero_grad()
-                logits = model.network(contexts)
-                loss = criterion(logits, targets)
-                
-                # Backward pass
-                loss.backward()
-                optimizer.step()
-                
-                total_loss += loss.item()
-                num_batches += 1
-            
-            avg_loss = total_loss / num_batches
-            perplexity = math.exp(avg_loss)
-            logger.info(f"Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f}, perplexity={perplexity:.4f}")
-        
-        # Generate unique model name for identification and storage
-        final_vocab_size = len(model.vocab)
-        model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{model.tokenizer_type}-{activation}-{final_vocab_size}"
-        
-        logger.info("Training completed")
-        model._save()
-        
-        return model
+        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
+        return metrics
     
     def save(self, path: Optional[str] = None):
         """Save the model to the specified path or default location."""
