@@ -15,7 +15,8 @@ from pathlib import Path
 from lm_system.settings import get_logger
 import json
 import gzip
-import zipfile
+import re
+
 
 logger = get_logger(__name__)
 
@@ -112,48 +113,121 @@ class DevDataset(Dataset):
     
 
 class GutenbergProjectDataset(Dataset):
-
     dataset_name = "gutenberg"
 
     def __init__(self):
         super().__init__()
-        self.file_path = cfg.DATA_PATH / "GUTINDEX.zip"
+        self.file_path = cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz"
         self.documents = []
         self.current_index = 0
 
         if not self.file_path.exists():
-            logger.warning((f"Gutenberg dataset file not found: {self.file_path}"))
-            return #skipping loading
-        
-        # valid_count = 0
-        # skipped = 0
-        
+            logger.warning(f"Gutenberg dataset file not found: {self.file_path}")
+            return
+
         try:
-            # with gzip.open(self.file_path, 'rt', encoding= 'utf-8') as gzip_file:
-            with zipfile.ZipFile(self.file_path, 'r') as archive:
-                archive.extractall(cfg.DATA_PATH)
-                logger.info("Extracted ZIP archive.")
+            with gzip.open(self.file_path, 'rt', encoding='utf-8', errors='ignore') as f:
+                count = 0
+                for line in f:
+                    if count >= 100:
+                        break
 
-                extracted_file = cfg.DATA_PATH / "GUTINDEX.ALL"
-                if not extracted_file.exists():
-                    logger.error("Expected file GUTINDEX.ALL not found after extraction.")
-                    return
-                
-                with open(extracted_file, 'r', encoding='utf-8', errors='ignore') as f:
-                    for line in f:
-                        line = line.strip()
-                        if line:
-                            self.documents.append(line)
-                        if len(self.documents) >= 100:
-                            break
+                    line = line.strip()
+                    if not line:
+                        continue
 
+                    try:
+                        raw = json.loads(line)
+                        text = raw.get("story", "")
+                        if not text:
+                            continue
 
-            logger.info(f"Loaded {len(self.documents)} Gutenberg entries.")
+                        cleaned = self._clean_text(text)
+                        if not cleaned:
+                            continue
+
+                        sentences = self.split_into_sentences(cleaned)
+                        if not sentences:
+                            continue
+
+                        self.documents.append({
+                            "id": raw.get("id", count),
+                            "text": cleaned,
+                            "sentences": sentences,
+                            "metadata": {
+                                "title": raw.get("title", ""),
+                                "author": raw.get("author", ""),
+                                "language": raw.get("language", ""),
+                                "original_id": raw.get("id", "")
+                            }
+                        })
+                        count += 1
+
+                        if count % 10 == 0:
+                            logger.info(f"Processed {count} documents")
+
+                    except json.JSONDecodeError:
+                        logger.warning("Skipping invalid JSON line")
+                    except Exception as e:
+                        logger.warning(f"Error processing line: {e}")
+
+            logger.info(f"Loaded {len(self.documents)} documents")
 
         except Exception as e:
-            logger.error(f"Failed to load Gutenberg dataset: {str(e)}")
-            self.documents = []
+            logger.error(f"Loading failed: {e}")
 
+    @staticmethod
+    def _clean_text(text):
+        if not text:
+            return ""
+
+        start_markers = [
+            "*** START OF THIS PROJECT GUTENBERG",
+            "***START OF THIS PROJECT GUTENBERG",
+            "*END*THE SMALL PRINT",
+            "*** START OF THE PROJECT GUTENBERG",
+            "***START OF THE PROJECT GUTENBERG",
+        ]
+        end_markers = [
+            "*** END OF THIS PROJECT GUTENBERG",
+            "***END OF THIS PROJECT GUTENBERG",
+            "*** END OF THE PROJECT GUTENBERG",
+            "***END OF THE PROJECT GUTENBERG",
+            "End of the Project Gutenberg",
+            "End of Project Gutenberg",
+        ]
+
+        start = len(text)
+        for marker in start_markers:
+            pos = text.find(marker)
+            if pos != -1:
+                end_line = text.find('\n', pos)
+                if end_line != -1:
+                    start = min(start, end_line + 1)
+
+        end = 0
+        for marker in end_markers:
+            pos = text.rfind(marker)
+            if pos != -1:
+                end = max(end, pos)
+
+        content = text[start:end] if start < end else text
+        content = content.replace('\r\n', '\n')
+        content = re.sub(r'\n\s*\n\s*\n+', '\n\n', content)
+        content = re.sub(r'^\s+|\s+$', '', content, flags=re.MULTILINE)
+        content = re.sub(r'[ \t]+', ' ', content)
+        return content.strip()
+
+    @staticmethod
+    def split_into_sentences(text):
+        if not text:
+            return []
+
+        abbr = r'Mr\.|Mrs\.|Dr\.|Prof\.|Sr\.|Jr\.|etc\.|vs\.|e\.g\.|i\.e\.|U\.S\.|U\.K\.|St\.|Vol\.|pp\.|Ch\.|p\.'
+        text = re.sub(f'({abbr})', lambda m: m.group().replace('.', '@'), text)
+        sentences = re.split(r'(?<=[.!?])\s+(?=[A-Z])', text)
+        sentences = [s.replace('@', '.') for s in sentences]
+        return [re.sub(r'\s+', ' ', s.strip()) for s in sentences if s.strip() and len(s.split()) > 3]
 
     def __iter__(self):
         self.current_index = 0
@@ -161,36 +235,38 @@ class GutenbergProjectDataset(Dataset):
 
     def __next__(self):
         if self.current_index < len(self.documents):
-            document = self.documents[self.current_index]
+            doc = self.documents[self.current_index]
             self.current_index += 1
-            return document
-        else:
-            raise StopIteration
+            return doc
+        raise StopIteration
 
     @classmethod
     def is_available(cls):
-        # return (cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz").exists()
-        return (cfg.DATA_PATH / "GUTINDEX.zip").exists()
-    
-    def save_to_json(self, filename: str = "sample_1_gutenberg.json.gz", split_paragraphs: bool = False):
-        # save 100 documents to one big file
+        return (cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz").exists()
 
-        output_path = cfg.DATA_PATH / filename
-        structured = []
-
-        for i, doc in enumerate(self.documents):
-            if split_paragraphs:
-                paragraphs = [p.strip() for p in doc.split('\n') if p.strip()]
-                structured.append({"id": i, "paragraphs": paragraphs})
-            else:
-                structured.append({"id": i, "text": doc})
-
+    def save_to_json(self, filename="gutenberg_1_sample.json.gz"):
+        path = cfg.DATA_PATH / filename
         try:
-            with gzip.open(output_path, 'wt', encoding='utf-8') as out:
-                json.dump(structured, out, ensure_ascii=False, indent=2)
-            logger.info(f"Saved {len(structured)} entries to: {output_path}")
+            data = {
+                "dataset_info": {
+                    "name": "Gutenberg Project Dataset",
+                    "num_documents": len(self.documents),
+                    "description": "Processed Gutenberg texts with sentence splitting"
+                },
+                "documents": self.documents
+            }
+            with gzip.open(path, 'wt', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+
+            total = sum(len(doc["sentences"]) for doc in self.documents)
+            avg = total / len(self.documents) if self.documents else 0
+
+            logger.info(f"Saved {len(self.documents)} documents to: {path}")
+            logger.info(f"Total sentences: {total}, Average per document: {avg:.2f}")
+
         except Exception as e:
-            logger.error(f"Failed to save output file: {str(e)}")
+            logger.error(f"Saving failed: {e}")
+
 
 
 class HarryPotterDataset(Dataset):
@@ -243,3 +319,12 @@ if __name__ == "__main__":
         print(doc)
         if i == 2:
             break
+
+    dataset = GutenbergProjectDataset()
+    dataset.save_to_json()
+
+# file_path = Path(cfg.DATA_PATH) / "gutenberg-corpus-09-2020.jsonl.gz"
+
+# with gzip.open(file_path, "rt", encoding="utf-8", errors="ignore") as f:
+#     preview = f.read(1000)  # Only read 1000 characters
+#     print(preview)
