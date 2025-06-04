@@ -2,7 +2,8 @@
 
 This module tests different decoding strategies to ensure they work correctly
 and produce expected output. It includes tests for greedy, temperature, top-k, 
-top-p, beam search, and contrastive search strategies.
+top-p, beam search, and contrastive search strategies, as well as the new
+category-based interface.
 """
 
 import pytest
@@ -18,19 +19,13 @@ src_path = str(Path(__file__).parent.parent / 'src')
 if src_path not in sys.path:
     sys.path.append(src_path)
 
-# Now import the modules
+# Now import the modules with updated import paths
 from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.pipeline import TextGenerationPipeline
-from lm_system.decoding.sampling import (
-    GreedySampling, TemperatureSampling, TopKSampling, 
+from lm_system.decoding.decoding import (
+    Decoder, GreedySampling, TemperatureSampling, TopKSampling, 
     TopPSampling, BeamSearch, ContrastiveSearch
-)
-from lm_system.decoding import (
-    GreedyDecoder,
-    TopKDecoder,
-    TopPDecoder,
-    RandomSamplingDecoder
 )
 
 
@@ -233,38 +228,215 @@ def test_token_similarity():
     assert token2 != 3, f"Expected token different from 3 (similar to 1), got {token2}"
 
 
-def test_pipeline_decoding_strategies(model):
-    """Test that pipeline can use different decoding strategies."""
-    pipeline = TextGenerationPipeline(model)
+# ================================
+# NEW TESTS FOR FACTORY METHOD
+# ================================
+
+def test_decoder_factory_method(logits_tensor):
+    """Test the new Decoder.get() factory method."""
+    # Test that all strategies can be created via factory
+    strategies = ["greedy", "temperature", "top_k", "top_p", "beam_search", "contrastive"]
     
-    # Test with different sampling methods
+    for strategy in strategies:
+        try:
+            if strategy == "greedy":
+                decoder = Decoder.get(strategy)
+            elif strategy == "temperature":
+                decoder = Decoder.get(strategy, temperature=0.8)
+            elif strategy == "top_k":
+                decoder = Decoder.get(strategy, k=40)
+            elif strategy == "top_p":
+                decoder = Decoder.get(strategy, p=0.9)
+            elif strategy == "beam_search":
+                decoder = Decoder.get(strategy, beam_width=3)
+            elif strategy == "contrastive":
+                decoder = Decoder.get(strategy, alpha=0.6)
+            
+            # Test that decoder can be called
+            assert callable(decoder), f"Decoder for {strategy} should be callable"
+            
+            # Test basic functionality for non-beam search strategies
+            if strategy != "beam_search":  # Beam search needs special setup
+                result = decoder(logits_tensor)
+                assert isinstance(result, int), f"Expected int result for {strategy}, got {type(result)}"
+                
+        except Exception as e:
+            pytest.fail(f"Failed to create or use decoder for strategy '{strategy}': {str(e)}")
+
+
+def test_invalid_strategy_name():
+    """Test that invalid strategy names raise appropriate errors."""
+    with pytest.raises(ValueError) as excinfo:
+        Decoder.get("invalid_strategy")
+    
+    assert "No registered decoding strategy with name 'invalid_strategy'" in str(excinfo.value)
+
+
+# ================================
+# NEW TESTS FOR CATEGORY-BASED INTERFACE
+# ================================
+
+def test_pipeline_category_interface(model):
+    """Test the new category-based pipeline interface."""
+    pipeline = TextGenerationPipeline(model)
     test_prompt = "The quick brown"
     
-    # Test that different sampling methods run without errors
-    # We won't assert specific outputs since they depend on the model's training
-    sampling_methods = [
-        {"method": "greedy"},
-        {"method": "temperature", "temperature": 0.8},
-        {"method": "top_k", "top_k": 3, "temperature": 1.0},
-        {"method": "top_p", "top_p": 0.9, "temperature": 1.0},
-        # Beam search might not work with minimal test model
-        # {"method": "beam_search", "num_beams": 2},
-        {"method": "contrastive", "alpha": 0.6, "history_size": 5}
+    # Test category-based interface
+    category_tests = [
+        {"category": "sampling", "strategy": "greedy"},
+        {"category": "scoring", "strategy": "temperature", "temperature": 0.8},
+        {"category": "scoring", "strategy": "top_k", "top_k": 3},
+        {"category": "scoring", "strategy": "top_p", "top_p": 0.9},
+        # Skip beam_search and contrastive for now as they might not work with minimal test model
+        # {"category": "beam_search", "strategy": "beam_search", "num_beams": 2},
+        # {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6}
     ]
     
-    for config in sampling_methods:
-        method = config.pop("method")
+    for config in category_tests:
         try:
-            output = pipeline(test_prompt, max_length=5, sampling=method, **config)
+            output = pipeline(test_prompt, max_length=5, **config)
             
             # Basic output checks
             assert isinstance(output, str), f"Expected string output, got {type(output)}"
-            assert len(output) > 0, f"Expected non-empty output for {method} sampling"
+            assert len(output) > 0, f"Expected non-empty output for {config}"
+            
+        except Exception as e:
+            pytest.fail(f"Failed to generate text with config {config}: {str(e)}")
+
+
+def test_pipeline_backward_compatibility(model):
+    """Test that the old sampling parameter still works."""
+    pipeline = TextGenerationPipeline(model)
+    test_prompt = "The quick brown"
+    
+    # Test backward compatibility with old sampling parameter
+    legacy_tests = [
+        {"sampling": "greedy"},
+        {"sampling": "temperature", "temperature": 0.8},
+        {"sampling": "top_k", "top_k": 3},
+        {"sampling": "top_p", "top_p": 0.9}
+    ]
+    
+    for config in legacy_tests:
+        try:
+            output = pipeline(test_prompt, max_length=5, **config)
+            
+            # Basic output checks
+            assert isinstance(output, str), f"Expected string output, got {type(output)}"
+            assert len(output) > 0, f"Expected non-empty output for legacy config {config}"
+            
+        except Exception as e:
+            pytest.fail(f"Failed to generate text with legacy config {config}: {str(e)}")
+
+
+def test_get_available_categories():
+    """Test the get_available_categories static method."""
+    categories = TextGenerationPipeline.get_available_categories()
+    
+    expected_categories = ["sampling", "scoring", "beam_search", "contrastive"]
+    assert categories == expected_categories, f"Expected {expected_categories}, got {categories}"
+
+
+def test_get_available_strategies():
+    """Test the get_available_strategies static method."""
+    # Test valid categories
+    test_cases = [
+        ("sampling", ["greedy"]),
+        ("scoring", ["temperature", "top_k", "top_p"]),
+        ("beam_search", ["beam_search"]),
+        ("contrastive", ["contrastive"])
+    ]
+    
+    for category, expected_strategies in test_cases:
+        strategies = TextGenerationPipeline.get_available_strategies(category)
+        assert strategies == expected_strategies, \
+            f"Expected {expected_strategies} for category '{category}', got {strategies}"
+    
+    # Test invalid category
+    with pytest.raises(ValueError) as excinfo:
+        TextGenerationPipeline.get_available_strategies("invalid_category")
+    
+    assert "Invalid category 'invalid_category'" in str(excinfo.value)
+
+
+def test_category_strategy_validation(model):
+    """Test validation of category + strategy combinations."""
+    pipeline = TextGenerationPipeline(model)
+    test_prompt = "Test"
+    
+    # Test invalid category
+    with pytest.raises(ValueError) as excinfo:
+        pipeline(test_prompt, category="invalid_category", strategy="greedy")
+    assert "Invalid category 'invalid_category'" in str(excinfo.value)
+    
+    # Test invalid strategy for valid category
+    with pytest.raises(ValueError) as excinfo:
+        pipeline(test_prompt, category="sampling", strategy="invalid_strategy")
+    assert "Invalid strategy 'invalid_strategy' for category 'sampling'" in str(excinfo.value)
+    
+    # Test mismatched category and strategy
+    with pytest.raises(ValueError) as excinfo:
+        pipeline(test_prompt, category="sampling", strategy="temperature")
+    assert "Invalid strategy 'temperature' for category 'sampling'" in str(excinfo.value)
+
+
+def test_legacy_sampling_mapping(model):
+    """Test that legacy sampling parameters are correctly mapped to categories."""
+    pipeline = TextGenerationPipeline(model)
+    
+    # Test the internal mapping function
+    test_cases = [
+        ("greedy", ("sampling", "greedy")),
+        ("temperature", ("scoring", "temperature")),
+        ("top_k", ("scoring", "top_k")),
+        ("top_p", ("scoring", "top_p")),
+        ("beam_search", ("beam_search", "beam_search")),
+        ("contrastive", ("contrastive", "contrastive"))
+    ]
+    
+    for legacy_name, expected_mapping in test_cases:
+        result = pipeline._map_legacy_sampling(legacy_name)
+        assert result == expected_mapping, \
+            f"Expected {expected_mapping} for legacy '{legacy_name}', got {result}"
+    
+    # Test unknown legacy parameter
+    result = pipeline._map_legacy_sampling("unknown")
+    assert result == ("sampling", "greedy"), \
+        f"Expected fallback to ('sampling', 'greedy') for unknown legacy parameter, got {result}"
+
+
+
+
+def test_pipeline_decoding_strategies(model):
+    """Test that pipeline can use different decoding strategies with new interface."""
+    pipeline = TextGenerationPipeline(model)
+    
+    # Test with different sampling methods using new category interface
+    test_prompt = "The quick brown"
+    
+    # Test with category-based interface
+    category_methods = [
+        {"category": "sampling", "strategy": "greedy"},
+        {"category": "scoring", "strategy": "temperature", "temperature": 0.8},
+        {"category": "scoring", "strategy": "top_k", "top_k": 3, "temperature": 1.0},
+        {"category": "scoring", "strategy": "top_p", "top_p": 0.9, "temperature": 1.0},
+        # Beam search might not work with minimal test model
+        # {"category": "beam_search", "strategy": "beam_search", "num_beams": 2},
+        {"category": "contrastive", "strategy": "contrastive", "alpha": 0.6, "history_size": 5}
+    ]
+    
+    for config in category_methods:
+        try:
+            output = pipeline(test_prompt, max_length=5, **config)
+            
+            # Basic output checks
+            assert isinstance(output, str), f"Expected string output, got {type(output)}"
+            assert len(output) > 0, f"Expected non-empty output for {config}"
             
             # Don't check that prompt is in output since our test model may not preserve it
             # Just test that generation happened and returned a non-empty string
         except Exception as e:
-            pytest.fail(f"Failed to generate text with {method} sampling: {str(e)}")
+            pytest.fail(f"Failed to generate text with {config}: {str(e)}")
 
 
 if __name__ == "__main__":
