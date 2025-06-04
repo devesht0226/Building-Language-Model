@@ -9,6 +9,18 @@ Usage examples:
 >>> model = Model.from_pretrained("ngram-2-scientific")
 >>> pipeline = TextGenerationPipeline(model)
 >>> text = pipeline("The cat", max_length=10)
+
+Category-based usage:
+>>> # Users can choose by category + strategy
+>>> text = pipeline("Hello", category="sampling", strategy="greedy")
+>>> text = pipeline("Hello", category="scoring", strategy="temperature", temperature=0.8)
+>>> text = pipeline("Hello", category="scoring", strategy="top_k", top_k=40)
+>>> text = pipeline("Hello", category="beam_search", strategy="beam_search", num_beams=3)
+>>> text = pipeline("Hello", category="contrastive", strategy="contrastive", alpha=0.6)
+
+Discovery methods:
+>>> categories = TextGenerationPipeline.get_available_categories()
+>>> strategies = TextGenerationPipeline.get_available_strategies("scoring")
 """
 
 from typing import List, Dict, Any, Optional, Union
@@ -19,7 +31,7 @@ from pathlib import Path
 from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
 from lm_system.preprocessor import Preprocessor
-from lm_system.decoding.sampling import Sampling, GreedySampling, TopKSampling, TopPSampling, BeamSearch
+from lm_system.decoding.decoding import Decoder, GreedySampling, TopKSampling, TopPSampling, BeamSearch
 import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
@@ -59,15 +71,18 @@ class TextGenerationPipeline(Pipeline):
     """Pipeline for text generation tasks.
     
     This pipeline takes a text prompt and generates additional text using the model.
-    It handles tokenization and text generation in a single call.
+    It handles tokenization and text generation in a single call with category-based
+    decoding strategy selection.
     """
     
     def __call__(self, text: str, max_length: int = 20, temperature: float = 1.0, 
                 top_k: Optional[int] = None, top_p: Optional[float] = None,
-                sampling: str = "greedy", num_beams: Optional[int] = None,
-                repetition_penalty: float = 1.0, no_repeat_ngram_size: int = 0,
-                early_stopping: bool = False, alpha: float = 0.6, 
-                history_size: int = 20, **kwargs) -> str:
+                category: str = "sampling", strategy: str = "greedy", 
+                num_beams: Optional[int] = None, repetition_penalty: float = 1.0, 
+                no_repeat_ngram_size: int = 0, early_stopping: bool = False, 
+                alpha: float = 0.6, history_size: int = 20, 
+                # Backward compatibility
+                sampling: Optional[str] = None, **kwargs) -> str:
         """Generate text based on the provided prompt.
         
         :param text: The text prompt to continue from
@@ -80,8 +95,14 @@ class TextGenerationPipeline(Pipeline):
         :type top_k: Optional[int]
         :param top_p: Parameter for nucleus sampling (top-p)
         :type top_p: Optional[float]
-        :param sampling: Sampling strategy to use ('greedy', 'top_k', 'top_p', 'beam_search', 'contrastive')
-        :type sampling: str
+        :param category: Decoding category ('sampling', 'scoring', 'beam_search', 'contrastive')
+        :type category: str
+        :param strategy: Strategy within the category 
+                        - sampling: 'greedy'
+                        - scoring: 'temperature', 'top_k', 'top_p'  
+                        - beam_search: 'beam_search'
+                        - contrastive: 'contrastive'
+        :type strategy: str
         :param num_beams: Number of beams for beam search
         :type num_beams: Optional[int]
         :param repetition_penalty: Penalty for repeating tokens (1.0 = no penalty)
@@ -94,6 +115,8 @@ class TextGenerationPipeline(Pipeline):
         :type alpha: float
         :param history_size: Number of previous tokens to consider for similarity in contrastive search
         :type history_size: int
+        :param sampling: [DEPRECATED] Use category + strategy instead. For backward compatibility only.
+        :type sampling: Optional[str]
         :return: The generated text including the original prompt
         :rtype: str
         """
@@ -104,7 +127,8 @@ class TextGenerationPipeline(Pipeline):
                 'temperature': temperature,
                 'top_k': top_k,
                 'top_p': top_p,
-                'sampling': sampling,
+                'category': category,
+                'strategy': strategy,
                 'num_beams': num_beams,
                 'repetition_penalty': repetition_penalty,
                 'no_repeat_ngram_size': no_repeat_ngram_size,
@@ -114,8 +138,16 @@ class TextGenerationPipeline(Pipeline):
             }
             return self.model.generate(text, **generation_config)
         
+        # Handle backward compatibility
+        if sampling is not None:
+            # Map old sampling parameter to new category + strategy
+            category, strategy = self._map_legacy_sampling(sampling)
+        
+        # Validate category and strategy combination
+        self._validate_category_strategy(category, strategy)
+        
         # Fallback implementation for models without built-in generation
-        logger.info(f"Using fallback text generation with {max_length} tokens and {sampling} sampling")
+        logger.info(f"Using fallback text generation with {max_length} tokens, category='{category}', strategy='{strategy}'")
         
         # Tokenize the prompt
         tokens = self.model.tokenizer.tokenize(text)
@@ -125,26 +157,14 @@ class TextGenerationPipeline(Pipeline):
         # Track generated tokens to apply repetition penalty if needed
         generated_token_history = []
         
-        # Initialize appropriate sampler based on parameters
-        if sampling == "greedy":
-            sampler = GreedySampling()
-        elif sampling == "top_k" and top_k is not None:
-            sampler = TopKSampling(k=top_k, temperature=temperature)
-        elif sampling == "top_p" and top_p is not None:
-            sampler = TopPSampling(p=top_p, temperature=temperature)
-        elif sampling == "beam_search" and num_beams is not None:
-            sampler = BeamSearch(beam_width=num_beams, max_length=max_length)
-            # Initialize beam search with current tokens and model
+        # Initialize appropriate sampler based on category and strategy
+        sampler = self._get_sampler(category, strategy, temperature, top_k, top_p, 
+                                  num_beams, max_length, alpha, history_size, **kwargs)
+        
+        # Handle beam search separately (it needs special initialization)
+        if category == "beam_search" and strategy == "beam_search":
             sampler.initialize(tokens, model=self.model, tokenizer=None)
             return self._generate_with_beam_search(sampler, tokens, max_length, early_stopping)
-        elif sampling == "contrastive":
-            from lm_system.decoding.sampling import ContrastiveSearch
-            # Try to load embeddings if available
-            embeddings = kwargs.get('embeddings', None)
-            sampler = ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
-        else:
-            # Default to temperature sampling
-            sampler = Sampling.get("temperature", temperature=temperature)
         
         # Generate tokens one by one
         for _ in range(max_length):
@@ -186,6 +206,140 @@ class TextGenerationPipeline(Pipeline):
         
         # Decode the full sequence
         return self.model.tokenizer.decode(tokens)
+    
+    def _map_legacy_sampling(self, sampling: str) -> tuple:
+        """Map legacy sampling parameter to new category + strategy.
+        
+        :param sampling: Legacy sampling parameter
+        :type sampling: str
+        :return: Tuple of (category, strategy)
+        :rtype: tuple
+        """
+        legacy_mapping = {
+            "greedy": ("sampling", "greedy"),
+            "temperature": ("scoring", "temperature"), 
+            "top_k": ("scoring", "top_k"),
+            "top_p": ("scoring", "top_p"),
+            "beam_search": ("beam_search", "beam_search"),
+            "contrastive": ("contrastive", "contrastive")
+        }
+        
+        if sampling in legacy_mapping:
+            return legacy_mapping[sampling]
+        else:
+            logger.warning(f"Unknown legacy sampling method '{sampling}', defaulting to greedy")
+            return ("sampling", "greedy")
+    
+    def _validate_category_strategy(self, category: str, strategy: str):
+        """Validate that the category and strategy combination is valid.
+        
+        :param category: Selected category
+        :type category: str  
+        :param strategy: Selected strategy
+        :type strategy: str
+        :raises ValueError: If combination is invalid
+        """
+        valid_combinations = {
+            "sampling": ["greedy"],
+            "scoring": ["temperature", "top_k", "top_p"],
+            "beam_search": ["beam_search"], 
+            "contrastive": ["contrastive"]
+        }
+        
+        if category not in valid_combinations:
+            raise ValueError(f"Invalid category '{category}'. Valid categories: {list(valid_combinations.keys())}")
+        
+        if strategy not in valid_combinations[category]:
+            raise ValueError(f"Invalid strategy '{strategy}' for category '{category}'. Valid strategies: {valid_combinations[category]}")
+    
+    def _get_sampler(self, category: str, strategy: str, temperature: float = 1.0,
+                    top_k: Optional[int] = None, top_p: Optional[float] = None,
+                    num_beams: Optional[int] = None, max_length: int = 50,
+                    alpha: float = 0.6, history_size: int = 20, **kwargs):
+        """Get the appropriate sampler based on category and strategy.
+        
+        :param category: Decoding category
+        :type category: str
+        :param strategy: Strategy within category  
+        :type strategy: str
+        :param temperature: Temperature parameter
+        :type temperature: float
+        :param top_k: Top-k parameter
+        :type top_k: Optional[int]
+        :param top_p: Top-p parameter
+        :type top_p: Optional[float]
+        :param num_beams: Number of beams
+        :type num_beams: Optional[int]
+        :param max_length: Maximum length
+        :type max_length: int
+        :param alpha: Alpha parameter for contrastive search
+        :type alpha: float
+        :param history_size: History size for contrastive search
+        :type history_size: int
+        :return: Configured sampler instance
+        """
+        if category == "sampling":
+            if strategy == "greedy":
+                return GreedySampling()
+                
+        elif category == "scoring":
+            if strategy == "temperature":
+                return Decoder.get("temperature", temperature=temperature)
+            elif strategy == "top_k":
+                if top_k is None:
+                    top_k = 50  # Default value
+                return TopKSampling(k=top_k, temperature=temperature)
+            elif strategy == "top_p":
+                if top_p is None:
+                    top_p = 0.9  # Default value
+                return TopPSampling(p=top_p, temperature=temperature)
+                
+        elif category == "beam_search":
+            if strategy == "beam_search":
+                if num_beams is None:
+                    num_beams = 3  # Default value
+                return BeamSearch(beam_width=num_beams, max_length=max_length)
+                
+        elif category == "contrastive":
+            if strategy == "contrastive":
+                from lm_system.decoding.decoding import ContrastiveSearch
+                embeddings = kwargs.get('embeddings', None)
+                return ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
+        
+        # Fallback to greedy if nothing matches
+        logger.warning(f"No sampler found for category='{category}', strategy='{strategy}'. Using greedy.")
+        return GreedySampling()
+    
+    @staticmethod
+    def get_available_categories():
+        """Get list of available decoding categories.
+        
+        :return: List of available categories
+        :rtype: List[str]
+        """
+        return ["sampling", "scoring", "beam_search", "contrastive"]
+    
+    @staticmethod  
+    def get_available_strategies(category: str):
+        """Get list of available strategies for a given category.
+        
+        :param category: Category name
+        :type category: str
+        :return: List of available strategies for the category
+        :rtype: List[str]
+        :raises ValueError: If category is invalid
+        """
+        strategies = {
+            "sampling": ["greedy"],
+            "scoring": ["temperature", "top_k", "top_p"],
+            "beam_search": ["beam_search"],
+            "contrastive": ["contrastive"]
+        }
+        
+        if category not in strategies:
+            raise ValueError(f"Invalid category '{category}'. Valid categories: {list(strategies.keys())}")
+        
+        return strategies[category]
     
     def _prevent_ngram_repetition(self, tokens: List[int], logits: torch.Tensor, n: int):
         """Prevent repeating n-grams by setting their probabilities to -inf.
