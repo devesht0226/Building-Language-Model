@@ -215,8 +215,10 @@ class WhitespaceTokenizer(Tokenizer):
         return [tok for tok in parts if tok]
     
     @classmethod
-    def train(cls, dataset: str, max_size: int = 50000, whitespace_pattern: Optional[str] = None) -> None:
-        """ Build the vocabulary and store it in `cfg.TOKENIZER_PATH`
+    def train(cls, dataset: str, max_size: int = 50000, min_freq: int = 1, **kwargs) -> None:
+        """ 
+        # TODO implement min_freq
+        Build the vocabulary and store it in `cfg.TOKENIZER_PATH`
 
         :param dataset: id of a `dataset.Dataset`
         :param max_size: prune the vocabulary to this value, defaults to 50000
@@ -461,6 +463,7 @@ class BpeTokenizer(Tokenizer):
     tokenizer_name = "bpe"
 
     def __init__(self, trained_tok_name: str = None):
+        # TODO: if vocab does not exist -> raise error (like the others do)
         super().__init__() 
         self.trained_tok_name = trained_tok_name
 
@@ -497,13 +500,14 @@ class BpeTokenizer(Tokenizer):
             self.bpe_merges = []
 
     @classmethod
-    def train(cls, dataset: str, num_merges: int = 10000) -> None:
+    def train(cls, dataset: str, max_size: int = 10000, **kwargs) -> None:
         """
         Build a BPE vocabulary & merge rules from the given Dataset.
         - `dataset`: identifier for lm_system.dataset.Dataset
         - `num_merges`: number of merge operations to perform
         """
-
+        # TODO change method so it uses max size of vocabulary as stopping criterion instead of merge rules
+        num_merges = max_size
         # Load raw text lines from the Dataset
         ds = Dataset.get(dataset)
 
@@ -709,25 +713,23 @@ class BpeTokenizer(Tokenizer):
 def cli():
     pass
 
-#@cli.command()
+
+@cli.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.`')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
-@click.option('--pattern', type=str, default=None, help='Regex whitespace pattern to use for this dataset')  # part of the class
+@click.option("--min-freq", type=int, default=1, help="Keep tokens seen ≥ this many times")
 @click.argument('name')  # Remove the help parameter as it's not supported for arguments
-@cli.command("build-vocab")
-@click.argument("corpus",  type=click.Path(exists=True))
-@click.argument("outjson", type=click.Path())
-@click.option("--min-freq", default=1, help="Keep tokens seen ≥ this many times")
-def build_vocab_cmd(corpus, outjson, min_freq):
-    build_ptb_vocab(corpus, outjson, min_freq)
-
-def train(dataset: str, max_size: int, pattern: Optional[str], name: str):
+def train(dataset: str, max_size: int, min_freq: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
+
+    >>> tokenizer.py train [-- OPTIONS] name
     """
     tokenizer_cls = Tokenizer.get_class(name)
     # Pass through the pattern so we can save a dataset-specific config
-    tokenizer_cls.train(dataset, max_size, whitespace_pattern=pattern)
+    print(dataset, max_size, min_freq)
+    tokenizer_cls.train(dataset, max_size, 
+                        min_freq=min_freq)
 
 
 if __name__ == "__main__":

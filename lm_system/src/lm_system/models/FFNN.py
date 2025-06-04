@@ -430,13 +430,14 @@ class FFNNModel(Model):
         model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{model.tokenizer_type}-{activation}-{final_vocab_size}"
         
         logger.info("Training completed")
-        model._save()
+        model.save()
         
         return model
     
     def _prepare_data(self, dataset_name: str, tokenizer: Tokenizer, 
                       context_size: int, batch_size: int, max_vocab_size: int):
         """Prepare training data by processing documents and creating DataLoader.
+        # TODO externalize -> same function for all models (only need to implement one and reuse it)
         
         Args:
             dataset_name: Name of the dataset to process
@@ -453,10 +454,13 @@ class FFNNModel(Model):
         # Process documents and extract token sequences
         all_token_ids = []
         document_count = 0
-        for document in dataset:
+        for document in dataset: 
+            # TODO train just on this batch 
             encoding = tokenizer(document)
             ids = encoding['input_ids'].tolist()
+            # tokens = tokenized, encoded documents
             tokens = ids[0] if isinstance(ids[0], list) else ids
+            # all_token_ids = training dataset? -> TODO crash for larger datasets?
             all_token_ids.extend(tokens)
             document_count += 1
         logger.info(f"Tokenized {document_count} documents, total {len(all_token_ids)} tokens")
@@ -479,11 +483,15 @@ class FFNNModel(Model):
         self.vocab = set(range(vocab_size))
         logger.info(f"Using vocabulary with {vocab_size} tokens")
         
-        # Filter tokens to be within vocabulary range
-        filtered_token_ids = [token_id for token_id in all_token_ids if 0 <= token_id < vocab_size]
+        # For all tokens in the dataset: remove the tokens that are not in the original vocabulary
+        # TODO fix tokenizer erros in the tokenizer class - If the tokenizer has unexpected behaviour that causes the model to crash -> let the model crash
+        filtered_token_ids = [token_id 
+                              for token_id in all_token_ids 
+                              if 0 <= token_id < vocab_size]
         
         # Create dataset
         train_dataset = FFNNDataset(filtered_token_ids, context_size)
+        # train_dataset = FFNNDataset(tokenized_dataset, context_size)
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         
         logger.info(f"Created training dataset with {len(train_dataset)} samples")
@@ -491,6 +499,7 @@ class FFNNModel(Model):
     
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
         """Evaluate the model on a dataset and compute performance metrics.
+        # TODO externalize -> same function for all models (only need to implement one and reuse it)
         
         Processes the dataset in batches to efficiently compute perplexity and 
         log-likelihood metrics.
@@ -590,15 +599,7 @@ class FFNNModel(Model):
         logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
         return metrics
     
-    def save(self, path: Optional[str] = None):
-        """Save the model to the specified path or default location."""
-        self._save()
-    
-    def load(self, path: Optional[str] = None):
-        """Load the model from the specified path or default location."""
-        self._load()
-    
-    def _save(self):
+    def save(self):
         """Save the model to disk with all necessary components.
         
         Saves the model parameters, network weights, and configuration files
@@ -614,6 +615,7 @@ class FFNNModel(Model):
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
         model_dir.mkdir(parents=True, exist_ok=True)
         
+        # TODO Do we need this, when it's already in the config file?
         # Save model parameters
         model_data = {
             "context_size": self.context_size,
@@ -640,6 +642,7 @@ class FFNNModel(Model):
         config_dir.mkdir(parents=True, exist_ok=True)
         config_path = config_dir / f"{self.trained_model_name}.yaml"
         
+        # TODO add dataset 
         config = {
             'model_type': self.model_name,
             'trained_model_name': self.trained_model_name,
@@ -661,7 +664,7 @@ class FFNNModel(Model):
         logger.info(f"Model saved to {model_dir}")
         logger.info(f"Config saved to {config_path}")
     
-    def _load(self):
+    def load(self):
         """Load the model from disk and restore all components.
         
         Restores the model parameters, initializes the network architecture,
@@ -727,7 +730,9 @@ class FFNNModel(Model):
     
     @classmethod
     def from_config(cls, config):
-        """Instantiate the model from a config dictionary.
+        """
+        # TODO should happen in __init__
+        Instantiate the model from a config dictionary.
         
         Args:
             config: Configuration dictionary containing model parameters
@@ -752,7 +757,7 @@ class FFNNModel(Model):
         )
         
         # Load the trained model
-        model._load()
+        model.load()
         
         return model
     

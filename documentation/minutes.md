@@ -131,9 +131,31 @@ libraries to look at for rule tokenization:
 
 ### TODOs
 
+- [] Dataset: Gutenberg preprocessing/loading
+- [x] Dataset: English Wikipedia (continued)
+- [x] rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do - create a list of rules/steps (for example: split before ', don't split after . if the there number before and after) (see week 21)
+- [x] BytePair: Read Paper/Slides, determine parameters (needed/optional) (see week 21)
+- [x] FF neural network language model
+- [] RNN - integrate + deploy on slurm
+
+# Week 23
+
+### NOTES
+
+- Absent: Hevin (excused), Apoorva (excused)
+- https://regex101.com/ - test regular expressions
+- https://www.nltk.org/api/nltk.tokenize.html
+- Rules to look out for:
+    - personal data (email, phone) -> remove or replace with special token
+    - emoticons:  :)  ~(o.o)~
+    - unicode stuff, emojis - U+1F601 replace them [slightly-smiling-face]
+        or leave them
+
+### TODOs
+
 - Dataset: Gutenberg preprocessing/loading
-- Dataset: English Wikipedia (continued)
-- rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do - create a list of rules/steps (for example: split before ', don't split after . if the there number before and after) (see week 21)
-- BytePair: Read Paper/Slides, determine parameters (needed/optional) (see week 21)
-- FF neural network language model
-- RNN - integrate + deploy on slurm
+- Dataset: Scale English Wikipedia processing (continued)
+- rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do (continue, see week 21)
+- BytePair: finalize (see TODO), train some tokenizers to inspect the vocabulary aso. 
+- FF neural network language model - see TODOs. Include in generation pipeline and generate some text + train larger ones on slurm
+- RNN - integrate (see how ffnn does it) + deploy on slurm

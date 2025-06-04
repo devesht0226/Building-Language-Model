@@ -6,7 +6,7 @@ Usage:
 >>> dataset = Dataset.get(<dataset_name>)
 >>> TODO
 """
-import settings as cfg
+import lm_system.settings as cfg
 from abc import ABC
 from pathlib import Path
 #from gutenbergpy.gutenbergcache import GutenbergCache
