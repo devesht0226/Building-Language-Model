@@ -95,7 +95,7 @@ def test_forward_pass_with_text(small_dataset, whitespace_tokenizer):
     text = "the quick"
     output = model(text)
     assert isinstance(output, torch.Tensor)
-    assert output.shape[0] == len(model.vocab)
+    assert output.shape == (1, len(model.vocab))  # (batch_size=1, vocab_size)
 
 
 def test_forward_pass_with_tensor(small_dataset, whitespace_tokenizer):
@@ -113,12 +113,12 @@ def test_forward_pass_with_tensor(small_dataset, whitespace_tokenizer):
     input_ids = torch.tensor([1, 2])
     output = model(input_ids)
     assert isinstance(output, torch.Tensor)
-    assert output.shape[0] == len(model.vocab)
+    assert output.shape == (1, len(model.vocab))  # (batch_size=1, vocab_size)
     
     # Test with 2D tensor (batch)
     input_ids = torch.tensor([[1, 2], [3, 4]])
     output = model(input_ids)
-    assert output.shape == (2, len(model.vocab))
+    assert output.shape == (2, len(model.vocab))  # (batch_size=2, vocab_size)
 
 
 def test_insufficient_context_handling(small_dataset, whitespace_tokenizer):

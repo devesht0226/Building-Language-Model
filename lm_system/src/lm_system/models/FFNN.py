@@ -278,7 +278,7 @@ class FFNNModel(Model):
             inputs: Input can be str (text) or torch.Tensor (token IDs)
         
         Returns:
-            Logits tensor of shape (batch_size, sequence_length, vocab_size)
+            Logits tensor of shape (batch_size, vocab_size) for next token prediction
         """
         if isinstance(inputs, str):
             # Convert text input to token IDs using the model's tokenizer
@@ -301,48 +301,31 @@ class FFNNModel(Model):
     def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Internal forward pass implementation.
         
-        Computes logits for the last position in each sequence where sufficient 
-        context is available.
+        Predicts the next token for each sequence in the batch using the last
+        context_size tokens as context.
         
         Args:
             input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
             
         Returns:
-            Logits tensor of shape (batch_size, sequence_length, vocab_size)
+            Logits tensor of shape (batch_size, vocab_size) for next token prediction
         """
         if self.network is None:
             raise RuntimeError("Model must be trained before inference")
         
         batch_size, seq_length = input_ids.shape
-        vocab_size = len(self.vocab)
-        device = input_ids.device
         
-        # Initialize output tensor to store logits for all positions
-        logits = torch.zeros(batch_size, seq_length, vocab_size, device=device)
+        # Check if we have sufficient context
+        if seq_length < self.context_size:
+            raise ValueError(f"Input sequence too short. Need at least {self.context_size} tokens, got {seq_length}")
         
-        # Process sequences only if they have sufficient context length
-        if seq_length >= self.context_size:
-            with torch.no_grad():
-                self.network.eval()
-                
-                # Build context windows from the last valid position in each sequence
-                contexts = []
-                for batch_idx in range(batch_size):
-                    sequence = input_ids[batch_idx]
-                    # Focus on the final position where full context is available
-                    pos_idx = seq_length - 1
-                    context_start = pos_idx - self.context_size
-                    context = sequence[context_start:pos_idx]
-                    contexts.append(context)
-                
-                # Combine all contexts for efficient parallel processing
-                context_batch = torch.stack(contexts).to(device)  # (batch_size, context_size)
-                
-                # Compute predictions for all sequences simultaneously
-                network_logits = self.network(context_batch)  # (batch_size, vocab_size)
-                
-                # Place predictions at the final position of each sequence
-                logits[:, -1, :] = network_logits
+        # Extract the last context_size tokens from each sequence
+        contexts = input_ids[:, -self.context_size:]  # (batch_size, context_size)
+        
+        # Predict next token for each context
+        with torch.no_grad():
+            self.network.eval()
+            logits = self.network(contexts)  # (batch_size, vocab_size)
         
         return logits
     
