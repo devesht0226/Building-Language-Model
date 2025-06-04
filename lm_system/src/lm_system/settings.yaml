@@ -1,6 +1,6 @@
- NOTE: Change these to where the data is on the local machines
- base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
- data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
+#  NOTE: Change these to where the data is on the local machines
+#  base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
+#  data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
 
 
 # NOTE: Settings for local development
@@ -9,7 +9,7 @@
 
 
 # NOTE: gutenberg gz in ceph
-# base_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+# base_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
 # data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
 
 # data_path: /Users/mac/Desktop/projectLM/datasets

@@ -113,6 +113,7 @@ class DevDataset(Dataset):
     
 
 class GutenbergProjectDataset(Dataset):
+
     dataset_name = "gutenberg"
 
     def __init__(self):
@@ -156,9 +157,7 @@ class GutenbergProjectDataset(Dataset):
                             "sentences": sentences,
                             "metadata": {
                                 "title": raw.get("title", ""),
-                                "author": raw.get("author", ""),
-                                "language": raw.get("language", ""),
-                                "original_id": raw.get("id", "")
+                                "author": raw.get("author", "")
                             }
                         })
                         count += 1
@@ -212,11 +211,8 @@ class GutenbergProjectDataset(Dataset):
                 end = max(end, pos)
 
         content = text[start:end] if start < end else text
-        content = content.replace('\r\n', '\n')
-        content = re.sub(r'\n\s*\n\s*\n+', '\n\n', content)
-        content = re.sub(r'^\s+|\s+$', '', content, flags=re.MULTILINE)
-        content = re.sub(r'[ \t]+', ' ', content)
-        return content.strip()
+        content = re.sub(r'\s+', ' ', content).strip()
+        return content
 
     @staticmethod
     def split_into_sentences(text):
@@ -269,6 +265,7 @@ class GutenbergProjectDataset(Dataset):
 
 
 
+
 class HarryPotterDataset(Dataset):
     
     dataset_name = "harry-potter"
@@ -311,20 +308,11 @@ class HarryPotterDataset(Dataset):
 if __name__ == "__main__":
     print('Available Datasets: ')
     print(Dataset.available())
+    logger.info("Starting Gutenberg dataset processing")
 
     dataset = Dataset.get("gutenberg")
 
-    for i, doc in enumerate(dataset):
-        print(f"\n--- Document {i + 1} ---\n")
-        print(doc)
-        if i == 2:
-            break
-
-    dataset = GutenbergProjectDataset()
-    dataset.save_to_json()
-
-# file_path = Path(cfg.DATA_PATH) / "gutenberg-corpus-09-2020.jsonl.gz"
-
-# with gzip.open(file_path, "rt", encoding="utf-8", errors="ignore") as f:
-#     preview = f.read(1000)  # Only read 1000 characters
-#     print(preview)
+    if dataset.documents:
+        dataset.save_to_json()
+    else:
+        logger.warning("No documents loaded. Skipping save.")
