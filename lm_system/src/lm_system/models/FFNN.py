@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset
+from lm_system.dataset import Dataset, prepare_model_data
 from lm_system.tokenizer import Tokenizer, SettingX
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
@@ -340,29 +340,39 @@ class FFNNModel(Model):
               learning_rate: float = DEFAULT_LEARNING_RATE,
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
-              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-        """Train the FFNN model on the provided dataset.
-        
-        Creates and trains a new FFNN model instance using the specified parameters.
+              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
+              chunk_size: int = 100,
+              max_documents: int = None):
+        """Train the FFNN model on a dataset with chunking support for large datasets.
         
         Args:
             dataset_name: Name of the dataset to train on
-            tokenizer: Tokenizer instance for text processing
+            tokenizer: Tokenizer for text processing
             context_size: Size of context window for predictions
             embedding_dim: Dimension of word embeddings
-            hidden_dim: Dimension of hidden layers
-            num_hidden_layers: Number of hidden layers in the network
-            activation: Activation function ("tanh", "relu", "sigmoid")
-            dropout: Dropout probability for regularization
-            learning_rate: Learning rate for the optimizer
+            hidden_dim: Size of hidden layers
+            num_hidden_layers: Number of hidden layers
+            activation: Activation function ("tanh", "relu", etc.)
+            dropout: Dropout rate for regularization
+            learning_rate: Learning rate for optimization
             batch_size: Batch size for training
             epochs: Number of training epochs
-            max_vocab_size: Maximum vocabulary size to consider
+            max_vocab_size: Maximum vocabulary size
+            chunk_size: Number of documents to process per chunk (default: 100)
+            max_documents: Maximum number of documents to process (None = all)
             
         Returns:
-            Trained FFNN model instance ready for inference or evaluation
+            Trained FFNN model
         """
+        
         logger.info(f"Training FFNN model on dataset: {dataset_name}")
+        logger.info(f"Training parameters: context_size={context_size}, embedding_dim={embedding_dim}, "
+                   f"hidden_dim={hidden_dim}, num_hidden_layers={num_hidden_layers}, "
+                   f"activation={activation}, dropout={dropout}, learning_rate={learning_rate}, "
+                   f"batch_size={batch_size}, epochs={epochs}, max_vocab_size={max_vocab_size}")
+        
+        if chunk_size:
+            logger.info(f"Using chunking: chunk_size={chunk_size}, max_documents={max_documents}")
         
         # Create model instance
         model = cls(
@@ -376,15 +386,22 @@ class FFNNModel(Model):
             tokenizer=tokenizer
         )
         
-        # Store the trained tokenizer name if available
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        # Store tokenizer information
+        model.tokenizer_type = tokenizer.tokenizer_type
+        model.trained_tokenizer_name = tokenizer.trained_tok_name
         
-        # Prepare training data
+        # Prepare data with chunking support
         train_loader, vocab_size = model._prepare_data(
-            dataset_name, tokenizer, context_size, batch_size, max_vocab_size
+            dataset_name=dataset_name,
+            tokenizer=tokenizer, 
+            context_size=context_size,
+            batch_size=batch_size,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size,
+            max_documents=max_documents
         )
         
-        # Initialize network
+        # Initialize network with determined vocabulary size
         model.network = FFNNNetwork(
             vocab_size=vocab_size,
             context_size=context_size,
@@ -395,106 +412,73 @@ class FFNNModel(Model):
             dropout=dropout
         ).to(model.device)
         
-        # Setup training
+        # Setup optimizer
         optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
-        criterion = nn.CrossEntropyLoss()
         
         # Training loop
         model.network.train()
+        total_loss = 0
+        num_batches = len(train_loader)
+        
         for epoch in range(epochs):
-            total_loss = 0.0
-            num_batches = 0
-            
-            for contexts, targets in train_loader:
+            epoch_loss = 0
+            for batch_idx, (contexts, targets) in enumerate(train_loader):
                 contexts = contexts.to(model.device)
                 targets = targets.to(model.device)
                 
-                # Forward pass
                 optimizer.zero_grad()
+                
+                # Forward pass
                 logits = model.network(contexts)
-                loss = criterion(logits, targets)
+                loss = F.cross_entropy(logits, targets)
                 
                 # Backward pass
                 loss.backward()
                 optimizer.step()
                 
-                total_loss += loss.item()
-                num_batches += 1
+                epoch_loss += loss.item()
+                
+                if batch_idx % 100 == 0:
+                    logger.info(f"Epoch {epoch+1}/{epochs}, Batch {batch_idx}/{num_batches}, "
+                               f"Loss: {loss.item():.4f}")
             
-            avg_loss = total_loss / num_batches
-            perplexity = math.exp(avg_loss)
-            logger.info(f"Epoch {epoch + 1}/{epochs}: loss={avg_loss:.4f}, perplexity={perplexity:.4f}")
+            avg_epoch_loss = epoch_loss / num_batches
+            total_loss += avg_epoch_loss
+            logger.info(f"Epoch {epoch+1}/{epochs} completed. Average loss: {avg_epoch_loss:.4f}")
         
-        # Generate unique model name for identification and storage
-        final_vocab_size = len(model.vocab)
-        model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{model.tokenizer_type}-{activation}-{final_vocab_size}"
-        
-        logger.info("Training completed")
-        model.save()
+        avg_training_loss = total_loss / epochs
+        logger.info(f"Training completed. Average training loss: {avg_training_loss:.4f}")
         
         return model
     
     def _prepare_data(self, dataset_name: str, tokenizer: Tokenizer, 
-                      context_size: int, batch_size: int, max_vocab_size: int):
-        """Prepare training data by processing documents and creating DataLoader.
-        # TODO externalize -> same function for all models (only need to implement one and reuse it)
+                      context_size: int, batch_size: int, max_vocab_size: int,
+                      chunk_size: int = 100, max_documents: int = None):
+        """Prepare training data by processing documents in chunks to handle large datasets.
         
         Args:
-            dataset_name: Name of the dataset to process
-            tokenizer: Tokenizer instance for text processing
+            dataset_name: Name of dataset to use
+            tokenizer: Tokenizer for text processing
             context_size: Size of context window
             batch_size: Batch size for training
             max_vocab_size: Maximum vocabulary size
-            
-        Returns:
-            Tuple of (train_loader, vocab_size)
+            chunk_size: Number of documents to process per chunk (default: 100)
+            max_documents: Maximum number of documents to process (None = all)
         """
-        dataset = Dataset.get(dataset_name)
         
-        # Process documents and extract token sequences
-        all_token_ids = []
-        document_count = 0
-        for document in dataset: 
-            # TODO train just on this batch 
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            # tokens = tokenized, encoded documents
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            # all_token_ids = training dataset? -> TODO crash for larger datasets?
-            all_token_ids.extend(tokens)
-            document_count += 1
-        logger.info(f"Tokenized {document_count} documents, total {len(all_token_ids)} tokens")
+        # Use external data preparation with chunking support
+        filtered_token_ids, vocab_size, vocab = prepare_model_data(
+            dataset_name=dataset_name, 
+            tokenizer=tokenizer, 
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size,
+            max_documents=max_documents
+        )
         
-        # Determine vocabulary size from tokenizer configuration
-        vocab_size = max_vocab_size  # default fallback
-        if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
-            try:
-                cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
-                if cfg_file.exists():
-                    with open(cfg_file, 'r', encoding='utf-8') as f:
-                        cfg_data = yaml.safe_load(f)
-                        vocab_size = cfg_data.get('max_size', max_vocab_size)
-                        logger.info(f"Read vocabulary size {vocab_size} from tokenizer config")
-                else:
-                    logger.warning(f"Tokenizer config file not found: {cfg_file}")
-            except Exception as e:
-                logger.warning(f"Could not read tokenizer config: {e}, using fallback")
-        
-        self.vocab = set(range(vocab_size))
-        logger.info(f"Using vocabulary with {vocab_size} tokens")
-        
-        # For all tokens in the dataset: remove the tokens that are not in the original vocabulary
-        # TODO fix tokenizer erros in the tokenizer class - If the tokenizer has unexpected behaviour that causes the model to crash -> let the model crash
-        filtered_token_ids = [token_id 
-                              for token_id in all_token_ids 
-                              if 0 <= token_id < vocab_size]
-        
-        # Create dataset
+        self.vocab = vocab
         train_dataset = FFNNDataset(filtered_token_ids, context_size)
-        # train_dataset = FFNNDataset(tokenized_dataset, context_size)
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         
-        logger.info(f"Created training dataset with {len(train_dataset)} samples")
         return train_loader, vocab_size
     
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:

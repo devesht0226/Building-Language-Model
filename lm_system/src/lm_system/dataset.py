@@ -16,6 +16,8 @@ from lm_system.settings import get_logger
 import json
 import gzip
 import re
+import yaml
+from lm_system.tokenizer import SettingX
 
 
 logger = get_logger(__name__)
@@ -316,3 +318,78 @@ if __name__ == "__main__":
         dataset.save_to_json()
     else:
         logger.warning("No documents loaded. Skipping save.")
+
+
+def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int, 
+                       chunk_size: int = 100, max_documents: int = None):
+    """Prepare data for model training - common logic for all models.
+    
+    This function handles the common data preparation steps that all models need:
+    - Document processing and tokenization
+    - Vocabulary size determination from tokenizer config
+    - Token filtering based on vocabulary size
+    
+    Args:
+        dataset_name: Name of the dataset to process
+        tokenizer: Tokenizer instance for text processing  
+        max_vocab_size: Maximum vocabulary size
+        chunk_size: Number of documents to process in each chunk (default: 100)
+        max_documents: Maximum number of documents to process (None = all documents)
+        
+    Returns:
+        tuple: (filtered_token_ids, vocab_size, vocab)
+            - filtered_token_ids: List of all valid token IDs from all documents
+            - vocab_size: Final vocabulary size used
+            - vocab: Set of valid token IDs
+    """
+    
+    dataset = Dataset.get(dataset_name)
+    
+    # Get vocab size from tokenizer config
+    vocab_size = max_vocab_size
+    if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
+        try:
+            cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
+            with open(cfg_file, 'r') as f:
+                tokenizer_config = yaml.safe_load(f)
+                vocab_size = min(tokenizer_config.get('vocab_size', max_vocab_size), max_vocab_size)
+        except (FileNotFoundError, KeyError):
+            vocab_size = max_vocab_size
+    
+    # Create vocabulary set
+    vocab = set(range(vocab_size))
+    
+    # Process documents in chunks
+    all_token_ids = []
+    document_count = 0
+    processed_documents = 0
+    
+    logger.info(f"Starting data preparation for {dataset_name}")
+    
+    for document in dataset:
+        # Check max_documents limit
+        if max_documents and processed_documents >= max_documents:
+            logger.info(f"Reached maximum document limit: {max_documents}")
+            break
+            
+        encoding = tokenizer(document)
+        ids = encoding['input_ids'].tolist()
+        tokens = ids[0] if isinstance(ids[0], list) else ids
+        all_token_ids.extend(tokens)
+        document_count += 1
+        processed_documents += 1
+        
+        # Log progress every chunk_size documents
+        if document_count % chunk_size == 0:
+            logger.info(f"Processed {document_count} documents, current tokens: {len(all_token_ids)}")
+    
+    logger.info(f"Total documents processed: {document_count}")
+    logger.info(f"Total tokens before filtering: {len(all_token_ids)}")
+    
+    # Filter tokens to keep only those in vocabulary
+    filtered_token_ids = [token for token in all_token_ids if token in vocab]
+    
+    logger.info(f"Total tokens after filtering: {len(filtered_token_ids)}")
+    logger.info(f"Final vocabulary size: {vocab_size}")
+    
+    return filtered_token_ids, vocab_size, vocab

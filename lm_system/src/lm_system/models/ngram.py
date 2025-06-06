@@ -30,7 +30,7 @@ from typing import Dict, Optional, Tuple, Any, List
 import numpy as np
 import torch
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset
+from lm_system.dataset import Dataset, prepare_model_data
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
@@ -466,45 +466,44 @@ class NgramModel(Model):
         # Create a new instance of the model
         model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method)
         
-        dataset = Dataset.get(dataset_name)
-        
         logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
         
         # Store the trained tokenizer name if available
         model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Process each document
+        # Use the external data preparation function
+        all_token_ids, vocab_size, vocab = prepare_model_data(
+            dataset_name, tokenizer, max_vocab_size
+        )
+        
+        # Build token frequency map for vocabulary pruning
         token_freq = defaultdict(int)
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            
-            # Count token frequencies and update vocabulary
-            for token in tokens:
-                token_freq[token] += 1
-                model.vocab.add(token)
-            
-            # Count n-grams of all orders from 1 to n
-            for i in range(len(tokens)):
-                # Update unigram count
-                model._update_ngram_count((tokens[i],))
-                
-                # Update higher-order n-gram counts
-                for order in range(2, model.n + 1):
-                    if i >= order - 1:
-                        ngram = tuple(tokens[i-(order-1):i+1])
-                        model._update_ngram_count(ngram)
+        for token_id in all_token_ids:
+            token_freq[token_id] += 1
+            model.vocab.add(token_id)
         
         # Prune vocabulary if needed
         final_vocab_size = len(model.vocab)
         if max_vocab_size > 0 and len(model.vocab) > max_vocab_size:
             logger.info(f"Pruning vocabulary from {len(model.vocab)} to {max_vocab_size} tokens")
-            # Sort tokens by frequency and keep only the top max_vocab_size
             sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
             keep_tokens = {tok for tok, _ in sorted_tokens[:max_vocab_size]}
             model.vocab = keep_tokens
             final_vocab_size = len(model.vocab)
+            
+            # Filter tokens to only keep those in final vocabulary
+            all_token_ids = [token_id for token_id in all_token_ids if token_id in model.vocab]
+        
+        # Count n-grams using the processed tokens
+        for i, token_id in enumerate(all_token_ids):
+            # Update unigram count
+            model._update_ngram_count((token_id,))
+            
+            # Update higher-order n-gram counts
+            for order in range(2, model.n + 1):
+                if i >= order - 1:
+                    ngram = tuple(all_token_ids[i-(order-1):i+1])
+                    model._update_ngram_count(ngram)
         
         # Generate a trained model name with the requested format
         model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{final_vocab_size}"
