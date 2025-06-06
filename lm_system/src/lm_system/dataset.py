@@ -17,6 +17,8 @@ import json
 import gzip
 import re
 import yaml
+import torch
+from torch.utils.data import IterableDataset
 from lm_system.tokenizer import SettingX
 
 
@@ -43,6 +45,71 @@ class Dataset(ABC):
         return [data.dataset_name 
                 for data in cls.__subclasses__()
                 if data.is_available()]
+
+    def is_large_dataset(self, threshold=1000):
+        """Simple size check: count documents.
+        
+        Args:
+            threshold: Number of documents threshold for large dataset classification
+            
+        Returns:
+            bool: True if dataset has >= threshold documents (large), False otherwise (small)
+        """
+        try:
+            doc_count = 0
+            for _ in self:
+                doc_count += 1
+                if doc_count >= threshold:
+                    logger.info(f"Dataset has >={threshold} documents - classified as LARGE")
+                    return True
+            logger.info(f"Dataset has {doc_count} documents - classified as SMALL")
+            return False
+        except Exception as e:
+            logger.warning(f"Could not estimate dataset size: {e} - defaulting to SMALL")
+            return False
+
+
+class StreamingFFNNDataset(IterableDataset):
+    """Streaming version of FFNNDataset - yields same format without loading all into memory."""
+    
+    def __init__(self, dataset_name, tokenizer, context_size, vocab):
+        """Initialize streaming dataset.
+        
+        Args:
+            dataset_name: Name of the dataset to stream from
+            tokenizer: Tokenizer for text processing
+            context_size: Size of context window for prediction
+            vocab: Set of valid token IDs
+        """
+        self.dataset_name = dataset_name
+        self.tokenizer = tokenizer
+        self.context_size = context_size
+        self.vocab = vocab
+    
+    def __iter__(self):
+        """Stream context-target pairs directly from dataset.
+        
+        Yields same format as FFNNDataset.__getitem__():
+        (context_tensor, target_tensor)
+        """
+        dataset = Dataset.get(self.dataset_name)
+        
+        for document in dataset:
+            # Reuse existing tokenization logic from prepare_model_data
+            encoding = self.tokenizer(document)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
+            
+            # Filter tokens using existing vocab filtering logic
+            filtered_tokens = [token for token in tokens if token in self.vocab]
+            
+            # Create context-target pairs (same logic as FFNNDataset.__init__)
+            for i in range(self.context_size, len(filtered_tokens)):
+                context = filtered_tokens[i - self.context_size:i]
+                target = filtered_tokens[i]
+                
+                # Yield same format as FFNNDataset.__getitem__()
+                yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
 
 
 class ShakespeareDataset(Dataset):
@@ -321,20 +388,18 @@ if __name__ == "__main__":
 
 
 def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int, 
-                       chunk_size: int = 100, max_documents: int = None):
-    """Prepare data for model training - common logic for all models.
+                       chunk_size: int = 100):
+    """Prepare data for model training with real chunking - memory efficient processing.
     
-    This function handles the common data preparation steps that all models need:
-    - Document processing and tokenization
-    - Vocabulary size determination from tokenizer config
-    - Token filtering based on vocabulary size
+    Real chunking: Collect documents into chunks, process each chunk, clear memory between chunks.
+    This prevents memory explosion while processing large datasets by only keeping a limited
+    number of documents in memory at any given time.
     
     Args:
         dataset_name: Name of the dataset to process
         tokenizer: Tokenizer instance for text processing  
         max_vocab_size: Maximum vocabulary size
         chunk_size: Number of documents to process in each chunk (default: 100)
-        max_documents: Maximum number of documents to process (None = all documents)
         
     Returns:
         tuple: (filtered_token_ids, vocab_size, vocab)
@@ -359,37 +424,57 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
     # Create vocabulary set
     vocab = set(range(vocab_size))
     
-    # Process documents in chunks
+    # REAL CHUNKING: Process documents in chunks to save memory
     all_token_ids = []
+    current_chunk = []
     document_count = 0
-    processed_documents = 0
     
-    logger.info(f"Starting data preparation for {dataset_name}")
+    logger.info(f"Starting CHUNKED data preparation for {dataset_name} (chunk_size={chunk_size})")
     
     for document in dataset:
-        # Check max_documents limit
-        if max_documents and processed_documents >= max_documents:
-            logger.info(f"Reached maximum document limit: {max_documents}")
-            break
-            
-        encoding = tokenizer(document)
-        ids = encoding['input_ids'].tolist()
-        tokens = ids[0] if isinstance(ids[0], list) else ids
-        all_token_ids.extend(tokens)
+        # Add document to current chunk
+        current_chunk.append(document)
         document_count += 1
-        processed_documents += 1
         
-        # Log progress every chunk_size documents
-        if document_count % chunk_size == 0:
-            logger.info(f"Processed {document_count} documents, current tokens: {len(all_token_ids)}")
+        # When chunk is full, process it
+        if len(current_chunk) == chunk_size:
+            # Process this chunk of documents
+            chunk_token_ids = []
+            for doc in current_chunk:
+                encoding = tokenizer(doc)
+                ids = encoding['input_ids'].tolist()
+                tokens = ids[0] if isinstance(ids[0], list) else ids
+                chunk_token_ids.extend(tokens)
+            
+            # Filter tokens for this chunk
+            filtered_chunk_tokens = [token for token in chunk_token_ids if token in vocab]
+            
+            # Add filtered tokens to final list
+            all_token_ids.extend(filtered_chunk_tokens)
+            
+            # Clear chunk from memory (this saves memory!)
+            current_chunk = []
+            chunk_token_ids = []  # Clear this too
+            
+            logger.info(f"Processed chunk: {document_count} documents total, current tokens: {len(all_token_ids)}")
+    
+    # Process remaining documents (last partial chunk)
+    if current_chunk:
+        chunk_token_ids = []
+        for doc in current_chunk:
+            encoding = tokenizer(doc)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
+            chunk_token_ids.extend(tokens)
+        
+        # Filter tokens for final chunk
+        filtered_chunk_tokens = [token for token in chunk_token_ids if token in vocab]
+        all_token_ids.extend(filtered_chunk_tokens)
+        
+        logger.info(f"Processed final chunk: {document_count} documents total")
     
     logger.info(f"Total documents processed: {document_count}")
-    logger.info(f"Total tokens before filtering: {len(all_token_ids)}")
-    
-    # Filter tokens to keep only those in vocabulary
-    filtered_token_ids = [token for token in all_token_ids if token in vocab]
-    
-    logger.info(f"Total tokens after filtering: {len(filtered_token_ids)}")
+    logger.info(f"Total tokens after chunked processing and filtering: {len(all_token_ids)}")
     logger.info(f"Final vocabulary size: {vocab_size}")
     
-    return filtered_token_ids, vocab_size, vocab
+    return all_token_ids, vocab_size, vocab

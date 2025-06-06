@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data
+from lm_system.dataset import Dataset, prepare_model_data, StreamingFFNNDataset
 from lm_system.tokenizer import Tokenizer, SettingX
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
@@ -341,8 +341,7 @@ class FFNNModel(Model):
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-              chunk_size: int = 100,
-              max_documents: int = None):
+              chunk_size: int = 100):
         """Train the FFNN model on a dataset with chunking support for large datasets.
         
         Args:
@@ -359,7 +358,6 @@ class FFNNModel(Model):
             epochs: Number of training epochs
             max_vocab_size: Maximum vocabulary size
             chunk_size: Number of documents to process per chunk (default: 100)
-            max_documents: Maximum number of documents to process (None = all)
             
         Returns:
             Trained FFNN model
@@ -372,7 +370,7 @@ class FFNNModel(Model):
                    f"batch_size={batch_size}, epochs={epochs}, max_vocab_size={max_vocab_size}")
         
         if chunk_size:
-            logger.info(f"Using chunking: chunk_size={chunk_size}, max_documents={max_documents}")
+            logger.info(f"Using chunking: chunk_size={chunk_size}")
         
         # Create model instance
         model = cls(
@@ -397,8 +395,7 @@ class FFNNModel(Model):
             context_size=context_size,
             batch_size=batch_size,
             max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size,
-            max_documents=max_documents
+            chunk_size=chunk_size
         )
         
         # Initialize network with determined vocabulary size
@@ -453,8 +450,8 @@ class FFNNModel(Model):
     
     def _prepare_data(self, dataset_name: str, tokenizer: Tokenizer, 
                       context_size: int, batch_size: int, max_vocab_size: int,
-                      chunk_size: int = 100, max_documents: int = None):
-        """Prepare training data by processing documents in chunks to handle large datasets.
+                      chunk_size: int = 100):
+        """Prepare training data - chooses between chunking (small) or streaming (large) based on dataset size.
         
         Args:
             dataset_name: Name of dataset to use
@@ -463,22 +460,40 @@ class FFNNModel(Model):
             batch_size: Batch size for training
             max_vocab_size: Maximum vocabulary size
             chunk_size: Number of documents to process per chunk (default: 100)
-            max_documents: Maximum number of documents to process (None = all)
         """
         
-        # Use external data preparation with chunking support
-        filtered_token_ids, vocab_size, vocab = prepare_model_data(
-            dataset_name=dataset_name, 
-            tokenizer=tokenizer, 
-            max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size,
-            max_documents=max_documents
-        )
+        # Check if dataset is large or small
+        dataset = Dataset.get(dataset_name)
+        is_large = dataset.is_large_dataset(threshold=1000)
+        
+        if is_large:
+            # Large dataset: Use streaming approach
+            logger.info("Using STREAMING approach for large dataset")
+            
+            # Get vocab using existing prepare_model_data function (minimal processing)
+            _, vocab_size, vocab = prepare_model_data(dataset_name, tokenizer, max_vocab_size, chunk_size=1)
+            
+            # Create streaming dataset that yields context-target pairs directly
+            streaming_dataset = StreamingFFNNDataset(dataset_name, tokenizer, context_size, vocab)
+            train_loader = DataLoader(streaming_dataset, batch_size=batch_size)
+            
+        else:
+            # Small dataset: Use chunking approach (current implementation)
+            logger.info("Using CHUNKING approach for small dataset")
+            
+            # Use external data preparation with chunking support
+            filtered_token_ids, vocab_size, vocab = prepare_model_data(
+                dataset_name=dataset_name, 
+                tokenizer=tokenizer, 
+                max_vocab_size=max_vocab_size,
+                chunk_size=chunk_size
+            )
+            
+            # Create regular FFNNDataset with all tokens in memory
+            train_dataset = FFNNDataset(filtered_token_ids, context_size)
+            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         
         self.vocab = vocab
-        train_dataset = FFNNDataset(filtered_token_ids, context_size)
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        
         return train_loader, vocab_size
     
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
