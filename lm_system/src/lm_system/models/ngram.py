@@ -391,60 +391,23 @@ class NgramModel(Model):
         """
         return True
 
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Evaluate the model on a dataset.
+    def _get_token_probability(self, tokens: List[int], position: int) -> float:
+        """N-gram-specific probability calculation using n-gram counts.
         
-        Computes perplexity and other metrics to assess model performance.
-        
-        :param dataset_name: The identifier of the dataset to evaluate on
-        :type dataset_name: str
-        :param tokenizer: An instance of the Tokenizer class to use for tokenization
-        :type tokenizer: Tokenizer
-        :return: Dictionary containing evaluation metrics (perplexity, etc.)
-        :rtype: Dict[str, float]
-        """
-        dataset = Dataset.get(dataset_name)
-        total_log_likelihood = 0.0
-        total_tokens = 0
-        
-        logger.info(f"Evaluating model on dataset '{dataset_name}'...")
-        
-        # Process each document
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
+        Args:
+            tokens: List of token IDs from a document
+            position: Position of the target token (must be >= 1)
             
-            # Skip documents that are too short
-            if len(tokens) < 2:
-                continue
-                
-            # Calculate log-likelihood for each position in the document
-            for i in range(1, len(tokens)):
-                # Create context from previous tokens (up to n-1)
-                context_start = max(0, i - (self.n - 1))
-                context = tuple(tokens[context_start:i])
-                
-                # Get probability of the current token given its context
-                next_token = tokens[i]
-                prob = self.get_probability(context, next_token)
-                
-                # Accumulate log likelihood
-                total_log_likelihood += np.log(prob + EPSILON)
-                total_tokens += 1
+        Returns:
+            Probability of the token at the given position using n-gram model
+        """
+        # Create context from previous tokens (up to n-1)
+        context_start = max(0, position - (self.n - 1))
+        context = tuple(tokens[context_start:position])
+        target = tokens[position]
         
-        # Calculate metrics
-        avg_log_likelihood = total_log_likelihood / max(total_tokens, 1)
-        perplexity = np.exp(-avg_log_likelihood)
-        
-        metrics = {
-            'perplexity': perplexity,
-            'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
-        }
-        
-        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
-        return metrics
+        # Use existing get_probability method
+        return self.get_probability(context, target)
 
     @classmethod
     def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):

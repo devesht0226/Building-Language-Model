@@ -496,107 +496,37 @@ class FFNNModel(Model):
         self.vocab = vocab
         return train_loader, vocab_size
     
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Evaluate the model on a dataset and compute performance metrics.
-        # TODO externalize -> same function for all models (only need to implement one and reuse it)
-        
-        Processes the dataset in batches to efficiently compute perplexity and 
-        log-likelihood metrics.
+    def _get_token_probability(self, tokens: List[int], position: int) -> float:
+        """FFNN-specific probability calculation using context window.
         
         Args:
-            dataset_name: Name of the dataset to evaluate on
-            tokenizer: Tokenizer to use for text processing
+            tokens: List of token IDs from a document
+            position: Position of the target token (must be >= 1)
             
         Returns:
-            Dictionary containing evaluation metrics:
-                - perplexity: Model perplexity on the dataset
-                - avg_log_likelihood: Average log-likelihood per token
-                - total_tokens: Number of tokens processed
+            Probability of the token at the given position using FFNN model
         """
         if self.network is None:
-            raise RuntimeError("Model must be trained before evaluation")
+            return 0  # Model not trained
+            
+        if position < self.context_size:
+            return 0  # Insufficient context
         
-        logger.info(f"Evaluating FFNN model on dataset: {dataset_name}")
+        context = tokens[position - self.context_size:position]
+        target = tokens[position]
         
-        dataset = Dataset.get(dataset_name)
-        total_log_likelihood = 0.0
-        total_tokens = 0
+        # Skip if tokens are outside vocabulary
         vocab_size = len(self.vocab)
+        if not (0 <= target < vocab_size) or not all(0 <= t < vocab_size for t in context):
+            return 0
         
-        # Collect all contexts and targets for batch processing
-        all_contexts = []
-        all_targets = []
-        
-        # Process each document
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            
-            # Skip documents that are too short
-            if len(tokens) < self.context_size:
-                continue
-            
-            # Extract all valid contexts and targets from this document
-            for i in range(self.context_size, len(tokens)):
-                context_start = i - self.context_size
-                context = tokens[context_start:i]
-                target_token = tokens[i]
-                
-                # Skip if target token not in vocabulary (outside valid range)
-                if not (0 <= target_token < vocab_size):
-                    continue
-                
-                # Skip if any context token is outside vocabulary range
-                if not all(0 <= token < vocab_size for token in context):
-                    continue
-                
-                all_contexts.append(context)
-                all_targets.append(target_token)
-        
-        if not all_contexts:
-            logger.warning("No valid contexts found for evaluation")
-            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
-        
-        # Process in batches for efficiency
-        batch_size = 512
-        total_log_likelihood = 0.0
-        total_tokens = len(all_contexts)
-        
+        # Get probability using the neural network
         self.network.eval()
         with torch.no_grad():
-            for i in range(0, len(all_contexts), batch_size):
-                batch_contexts = all_contexts[i:i + batch_size]
-                batch_targets = all_targets[i:i + batch_size]
-                
-                # Convert to tensors
-                context_tensor = torch.tensor(batch_contexts, dtype=torch.long).to(self.device)
-                target_tensor = torch.tensor(batch_targets, dtype=torch.long).to(self.device)
-                
-                # Get logits from model
-                logits = self.network(context_tensor)
-                
-                # Calculate log probabilities
-                log_probs = F.log_softmax(logits, dim=-1)
-                
-                # Extract log probabilities for the target tokens
-                target_log_probs = log_probs.gather(1, target_tensor.unsqueeze(1)).squeeze(1)
-                
-                # Accumulate log likelihood
-                total_log_likelihood += target_log_probs.sum().item()
-        
-        # Calculate metrics
-        avg_log_likelihood = total_log_likelihood / total_tokens
-        perplexity = math.exp(-avg_log_likelihood)
-        
-        metrics = {
-            'perplexity': perplexity,
-            'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
-        }
-        
-        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
-        return metrics
+            context_tensor = torch.tensor([context], dtype=torch.long).to(self.device)
+            logits = self.network(context_tensor)
+            probs = F.softmax(logits, dim=-1)
+            return probs[0, target].item()
     
     def save(self):
         """Save the model to disk with all necessary components.
