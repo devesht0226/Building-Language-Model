@@ -8,9 +8,15 @@ def test_tokenizer_getter():
         Tokenizer.get("not_a_tokenizer")
 
     # TODO changed due to configuration, update test to reflect this. 
-    for tokenizer_name in Tokenizer.available():
+    """for tokenizer_name in Tokenizer.available():
         #Tokenizer.get(tokenizer_name)
-        Tokenizer.get(tokenizer_name, trained_tok_name=tokenizer_name)
+        Tokenizer.get(tokenizer_name, trained_tok_name=tokenizer_name)"""
+    # Test each available trained tokenizer configuration
+    for trained_tok_name in Tokenizer.available():
+        # Extract base tokenizer name (e.g., 'bpe' from 'bpe-dev-2000')
+        base_tokenizer_name = trained_tok_name.split('-')[0]
+        # Create tokenizer with the trained configuration
+        Tokenizer.get(base_tokenizer_name, trained_tok_name=trained_tok_name)
 
 def test_batch_encoding():
     """ TODO """
@@ -42,9 +48,9 @@ def test_whitespace():
     tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
     assert tokens == ["the", "quick", "brown", "fox"]
 
-def test_penntreebank(): #rule-based-tokenizer
-    """Test if the penntreebank tokenizer works as expected"""
-    tok = Tokenizer.get("penntreebank")
+def test_rulebasedbank(): #rule-based-tokenizer
+    """Test if the rulebased tokenizer works as expected"""
+    tok = Tokenizer.get("rulebased")
     text = "He can't visit John's house, can he?"
     raw = tok._tokenize(text)
     assert raw == ["He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]

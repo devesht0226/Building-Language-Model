@@ -64,24 +64,21 @@ setup_logging()
 
 class SettingX:
     """Helper for tokenizer file paths and directories."""
-    # base tokenizer cache dir, from settings.yaml
-    vocab_dir: Path = TOKENIZER_PATH
-    config_dir: Path = vocab_dir / "config"
 
     @classmethod
     def ensure_dirs(cls):
         # Making sure vocab and config directories exist.
-        cls.vocab_dir.mkdir(parents=True, exist_ok=True)
-        cls.config_dir.mkdir(parents=True, exist_ok=True)
+        TOKENIZER_PATH.mkdir(parents=True, exist_ok=True)
+        (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
 
     @classmethod
     def vocab_path(cls, tokenizer_name: str) -> Path:
         # Path - tokenizer's vocabulary JSON.
         cls.ensure_dirs()
-        return cls.vocab_dir / tokenizer_name / "vocabulary.json"
+        return TOKENIZER_PATH / tokenizer_name / "vocabulary.json"
 
     @classmethod
     def config_path(cls, trained_tok_name: str) -> Path:
         # Path - trained tokenizer's whitespace config (YAML).
         cls.ensure_dirs()
-        return cls.config_dir / f"{trained_tok_name}.yaml"
+        return TOKENIZER_PATH / "config" / f"{trained_tok_name}.yaml"
