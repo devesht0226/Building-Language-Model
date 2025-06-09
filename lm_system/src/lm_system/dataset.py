@@ -95,18 +95,18 @@ class StreamingFFNNDataset(IterableDataset):
         dataset = Dataset.get(self.dataset_name)
         
         for document in dataset:
-            # Reuse existing tokenization logic from prepare_model_data
+            # Tokenize document
             encoding = self.tokenizer(document)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
             
-            # Filter tokens using existing vocab filtering logic
-            filtered_tokens = [token for token in tokens if token in self.vocab]
+            # No need to filter tokens now that tokenizer handles unknowns properly
+            # using the [UNK] token instead of expanding vocabulary
             
             # Create context-target pairs (same logic as FFNNDataset.__init__)
-            for i in range(self.context_size, len(filtered_tokens)):
-                context = filtered_tokens[i - self.context_size:i]
-                target = filtered_tokens[i]
+            for i in range(self.context_size, len(tokens)):
+                context = tokens[i - self.context_size:i]
+                target = tokens[i]
                 
                 # Yield same format as FFNNDataset.__getitem__()
                 yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
@@ -410,19 +410,12 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
     
     dataset = Dataset.get(dataset_name)
     
-    # Get vocab size from tokenizer config
-    vocab_size = max_vocab_size
-    if hasattr(tokenizer, 'trained_tok_name') and tokenizer.trained_tok_name:
-        try:
-            cfg_file = SettingX.config_path(tokenizer.trained_tok_name)
-            with open(cfg_file, 'r') as f:
-                tokenizer_config = yaml.safe_load(f)
-                vocab_size = min(tokenizer_config.get('vocab_size', max_vocab_size), max_vocab_size)
-        except (FileNotFoundError, KeyError):
-            vocab_size = max_vocab_size
+    # SIMPLIFIED: Use tokenizer's actual vocabulary directly
+    # Now that tokenizers don't dynamically expand vocab, we can directly use their vocabulary
+    vocab = set(tokenizer.token_to_id.values())
+    vocab_size = len(vocab)
     
-    # Create vocabulary set
-    vocab = set(range(vocab_size))
+    logger.info(f"Using tokenizer vocabulary of size {vocab_size}")
     
     # REAL CHUNKING: Process documents in chunks to save memory
     all_token_ids = []
@@ -441,16 +434,13 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
             # Process this chunk of documents
             chunk_token_ids = []
             for doc in current_chunk:
-                encoding = tokenizer(doc)
+                encoding = tokenizer(doc, add_special_tokens=False)
                 ids = encoding['input_ids'].tolist()
                 tokens = ids[0] if isinstance(ids[0], list) else ids
                 chunk_token_ids.extend(tokens)
             
-            # Filter tokens for this chunk
-            filtered_chunk_tokens = [token for token in chunk_token_ids if token in vocab]
-            
-            # Add filtered tokens to final list
-            all_token_ids.extend(filtered_chunk_tokens)
+            # Add tokens to final list (no need to filter since tokenizer now handles unknown tokens properly)
+            all_token_ids.extend(chunk_token_ids)
             
             # Clear chunk from memory (this saves memory!)
             current_chunk = []
@@ -462,19 +452,17 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
     if current_chunk:
         chunk_token_ids = []
         for doc in current_chunk:
-            encoding = tokenizer(doc)
+            encoding = tokenizer(doc, add_special_tokens=False)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
             chunk_token_ids.extend(tokens)
         
-        # Filter tokens for final chunk
-        filtered_chunk_tokens = [token for token in chunk_token_ids if token in vocab]
-        all_token_ids.extend(filtered_chunk_tokens)
+        all_token_ids.extend(chunk_token_ids)
         
         logger.info(f"Processed final chunk: {document_count} documents total")
     
     logger.info(f"Total documents processed: {document_count}")
-    logger.info(f"Total tokens after chunked processing and filtering: {len(all_token_ids)}")
+    logger.info(f"Total tokens after chunked processing: {len(all_token_ids)}")
     logger.info(f"Final vocabulary size: {vocab_size}")
     
     return all_token_ids, vocab_size, vocab

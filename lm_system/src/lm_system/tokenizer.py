@@ -171,21 +171,24 @@ class WhitespaceTokenizer(Tokenizer):
         if add_special_tokens:
             for special_token in ["[START]", "[END]"]:
                 if special_token not in self.token_to_id:
+                    # Only add special tokens if they don't exist
+                    # This is acceptable since special tokens are part of the standard interface
                     self.vocab.append(special_token)
                     idx = len(self.token_to_id)
                     self.token_to_id[special_token] = idx
                     self.id_to_token[idx] = special_token
             tokens = ["[START]"] + tokens + ["[END]"]
 
-        # Add new tokens to vocabulary on-the-fly
-        for token in tokens:
-            if token not in self.token_to_id:
-                self.vocab.append(token)
-                idx = len(self.token_to_id)
-                self.token_to_id[token] = idx
-                self.id_to_token[idx] = token
+        # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
+        # This maintains vocabulary stability which is critical for ML models
+        ids = []
+        for tok in tokens:
+            if tok in self.token_to_id:
+                ids.append(self.token_to_id[tok])
+            else:
+                # Use [UNK] token for any unknown tokens
+                ids.append(self.token_to_id["[UNK]"])
 
-        ids = [self.token_to_id[tok] for tok in tokens]
         input_ids = torch.tensor([ids], dtype=torch.long)
         attention_mask = torch.ones_like(input_ids)
         return BatchEncoding({"input_ids": input_ids,
@@ -390,21 +393,24 @@ class RuleBasedTokenizer(Tokenizer):
         if add_special_tokens:
             for special in ["[START]", "[END]"]:
                 if special not in self.token_to_id:
+                    # Only add special tokens if they don't exist
+                    # This is acceptable since special tokens are part of the standard interface
                     idx = len(self.token_to_id)
                     self.token_to_id[special] = idx
                     self.id_to_token[idx] = special
                     self.vocab.append(special)
             tokens = ["[START]"] + tokens + ["[END]"]
 
-        # extend vocab on the fly
+        # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
+        # This maintains vocabulary stability which is critical for ML models
+        ids = []
         for tok in tokens:
-            if tok not in self.token_to_id:
-                idx = len(self.token_to_id)
-                self.token_to_id[tok] = idx
-                self.id_to_token[idx] = tok
-                self.vocab.append(tok)
+            if tok in self.token_to_id:
+                ids.append(self.token_to_id[tok])
+            else:
+                # Use [UNK] token for any unknown tokens
+                ids.append(self.token_to_id["[UNK]"])
 
-        ids = [ self.token_to_id[t] for t in tokens ]
         input_ids = torch.tensor([ids], dtype=torch.long)
         attention_mask = torch.ones_like(input_ids)
 
@@ -637,7 +643,7 @@ class BpeTokenizer(Tokenizer):
         return symbols
 
     def _tokenize(self, text: str) -> List[str]:
-        """Split text on whitespace, then apply BPE to each “word”."""
+        """Split text on whitespace, then apply BPE to each "word"."""
         tokens = []
         for word in re.split(r"\s+", text.strip()):
             if not word:
@@ -656,22 +662,25 @@ class BpeTokenizer(Tokenizer):
         if add_special_tokens:
             for special in ["[START]", "[END]"]:
                 if special not in self.token_to_id:
+                    # Only add special tokens if they don't exist
+                    # This is acceptable since special tokens are part of the standard interface
                     idx = len(self.token_to_id)
                     self.token_to_id[special] = idx
                     self.id_to_token[idx] = special
                     self.vocab.append(special)
             subword_tokens = ["[START]"] + subword_tokens + ["[END]"]
 
-        # Extend vocab on the fly
+        # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
+        # This maintains vocabulary stability which is critical for ML models
+        ids = []
         for sw in subword_tokens:
-            if sw not in self.token_to_id:
-                idx = len(self.token_to_id)
-                self.token_to_id[sw] = idx
-                self.id_to_token[idx] = sw
-                self.vocab.append(sw)
+            if sw in self.token_to_id:
+                ids.append(self.token_to_id[sw])
+            else:
+                # Use [UNK] token for any unknown tokens
+                ids.append(self.token_to_id["[UNK]"])
 
         # Convert tokens → IDs
-        ids = [self.token_to_id[sw] for sw in subword_tokens]
         input_ids = torch.tensor([ids], dtype=torch.long)
         attention_mask = torch.ones_like(input_ids)
 
@@ -695,7 +704,7 @@ class BpeTokenizer(Tokenizer):
                 current = ""
             else:
                 current += sw
-        # In case last token didn’t end with </w>
+        # In case last token didn't end with </w>
         if current:
             words.append(current)
         return " ".join(words)
