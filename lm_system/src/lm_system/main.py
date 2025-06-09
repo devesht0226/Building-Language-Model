@@ -99,14 +99,12 @@ async def generate(
             raise HTTPException(status_code=400, detail=error_msg)
         
         # Create the model with the tokenizer
-        from lm_system.models.ngram import NgramModel
-        model = NgramModel(
-            n=model_config["n"],
-            tokenizer=tokenizer,
-            smoothing_method=model_config["smoothing_method"],
-            trained_model_name=trained_model_name
-        )
-        model.load(trained_model_name)
+        model = Model.from_pretrained(trained_model_name)
+        
+        # Override tokenizer if a specific one was requested
+        if tokenizer_name and tokenizer_name != model.tokenizer.tokenizer_name:
+            logger.info(f"Overriding model tokenizer with: {tokenizer_name}")
+            model.tokenizer = tokenizer
         
         # Create generation config
         generation_config = {
