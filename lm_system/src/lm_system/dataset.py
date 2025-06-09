@@ -19,7 +19,7 @@ import re
 import yaml
 import torch
 from torch.utils.data import IterableDataset
-from lm_system.tokenizer import SettingX
+from lm_system.settings import SettingX
 
 
 logger = get_logger(__name__)

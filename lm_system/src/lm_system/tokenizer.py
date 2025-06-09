@@ -18,6 +18,7 @@ To train:
 
 """
 import lm_system.settings as cfg
+from lm_system.settings import SettingX
 from pathlib import Path
 import torch
 from lm_system.dataset import Dataset
@@ -35,33 +36,6 @@ import json
 from lm_system.settings import get_logger
 logger = get_logger(__name__)
 
-
-class SettingX:
-    """Helper for tokenizer file paths and directories."""
-    # base tokenizer cache dir, from your settings.yaml
-    vocab_dir: Path = Path(cfg.TOKENIZER_PATH)
-    config_dir: Path = vocab_dir / "config"
-
-    @classmethod
-    def ensure_dirs(cls):
-        # Making sure vocab and config directories exist.
-        #os.makedirs(cls.vocab_dir, exist_ok=True)
-        #os.makedirs(cls.config_dir, exist_ok=True)
-        cls.vocab_dir.mkdir(parents=True, exist_ok=True)
-        cls.config_dir.mkdir(parents=True, exist_ok=True) # move baseclass?
-
-    @classmethod
-    def vocab_path(cls, tokenizer_name: str) -> Path:
-        # Path - tokenizer's vocabulary JSON.
-        cls.ensure_dirs()
-        return cls.vocab_dir / tokenizer_name / f"vocabulary.json"
-
-    @classmethod
-    def config_path(cls, trained_tok_name: str) -> Path:
-        # Path - trained tokenizer's whitespace config (YAML).
-        cls.ensure_dirs()
-        return cls.config_dir / f"{trained_tok_name}.yaml"
-    
 
 class BatchEncoding(UserDict):
     """ Adapted from Huggingfacer to be compatible with their interface.
@@ -737,8 +711,8 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
     tokenizer_cls = Tokenizer.get_class(name)
     # Pass through the pattern so we can save a dataset-specific config
     print(dataset, max_size, min_freq)
-    tokenizer_cls.train(dataset, max_size, 
-                        min_freq=min_freq)
+    if hasattr(tokenizer_cls, 'train'):
+        tokenizer_cls.train(dataset, max_size)
 
 
 if __name__ == "__main__":
