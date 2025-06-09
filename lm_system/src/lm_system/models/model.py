@@ -300,6 +300,4 @@ class Model(ABC):
         """
         pass
 
-    # TODO cli interface here, like done in tokenizers
-    # m = Model.get_class('ngram')
-    # m.train(**parameters)
+   

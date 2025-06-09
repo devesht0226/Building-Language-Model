@@ -434,7 +434,7 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
             # Process this chunk of documents
             chunk_token_ids = []
             for doc in current_chunk:
-                encoding = tokenizer(doc)
+                encoding = tokenizer(doc, add_special_tokens=False)
                 ids = encoding['input_ids'].tolist()
                 tokens = ids[0] if isinstance(ids[0], list) else ids
                 chunk_token_ids.extend(tokens)
@@ -452,7 +452,7 @@ def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int,
     if current_chunk:
         chunk_token_ids = []
         for doc in current_chunk:
-            encoding = tokenizer(doc)
+            encoding = tokenizer(doc, add_special_tokens=False)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
             chunk_token_ids.extend(tokens)

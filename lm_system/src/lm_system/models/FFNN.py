@@ -229,7 +229,8 @@ class FFNNModel(Model):
         tokenizer: Optional[Tokenizer] = None,
         tokenizer_type: Optional[str] = None,
         trained_tokenizer_name: Optional[str] = None,
-        trained_model_name: Optional[str] = None
+        trained_model_name: Optional[str] = None,
+        dataset_name: Optional[str] = None
     ):
         """Initialize the FFNN model.
         
@@ -245,9 +246,11 @@ class FFNNModel(Model):
             tokenizer_type: Type of tokenizer to create
             trained_tokenizer_name: Name of pre-trained tokenizer
             trained_model_name: Name of pre-trained model
+            dataset_name: Name of dataset used for training
         """
         # Set basic attributes first
         self.trained_model_name = trained_model_name
+        self.dataset_name = dataset_name
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
         # Initialize model components
@@ -405,7 +408,8 @@ class FFNNModel(Model):
             activation=activation,
             dropout=dropout,
             learning_rate=learning_rate,
-            tokenizer=tokenizer
+            tokenizer=tokenizer,
+            dataset_name=dataset_name
         )
         
         # Store tokenizer information
@@ -421,6 +425,10 @@ class FFNNModel(Model):
             max_vocab_size=max_vocab_size,
             chunk_size=chunk_size
         )
+        
+        # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
+        tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
+        model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
         
         # Initialize network with determined vocabulary size
         model.network = FFNNNetwork(
@@ -469,6 +477,10 @@ class FFNNModel(Model):
         
         avg_training_loss = total_loss / epochs
         logger.info(f"Training completed. Average training loss: {avg_training_loss:.4f}")
+        
+        # Save the trained model
+        model.save()
+        logger.info(f"Model saved with name: {model.trained_model_name}")
         
         return model
     
@@ -568,8 +580,8 @@ class FFNNModel(Model):
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
         model_dir.mkdir(parents=True, exist_ok=True)
         
-        # TODO Do we need this, when it's already in the config file?
-        # Save model parameters
+        # Save complete model state (needed for full model reconstruction)
+        # This includes the full vocabulary which is essential for loading
         model_data = {
             "context_size": self.context_size,
             "embedding_dim": self.embedding_dim,
@@ -578,9 +590,10 @@ class FFNNModel(Model):
             "activation": self.activation,
             "dropout": self.dropout,
             "learning_rate": self.learning_rate,
-            "vocab": list(self.vocab),
+            "vocab": list(self.vocab),  # Essential: full vocabulary needed for model loading
             "tokenizer_type": self.tokenizer_type,
-            "trained_tokenizer_name": self.trained_tokenizer_name
+            "trained_tokenizer_name": self.trained_tokenizer_name,
+            "dataset_name": self.dataset_name
         }
         
         with open(model_dir / "model_data.pkl", "wb") as f:
@@ -590,12 +603,12 @@ class FFNNModel(Model):
         if self.network is not None:
             torch.save(self.network.state_dict(), model_dir / "network_weights.pth")
         
-        # Create configuration file for model metadata
+        # Create lightweight configuration file for model discovery and AutoModel
+        # This is separate from model_data.pkl because it serves different purposes
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_path = config_dir / f"{self.trained_model_name}.yaml"
         
-        # TODO add dataset 
         config = {
             'model_type': self.model_name,
             'trained_model_name': self.trained_model_name,
@@ -608,7 +621,8 @@ class FFNNModel(Model):
             'learning_rate': self.learning_rate,
             'tokenizer_type': self.tokenizer_type,
             'trained_tokenizer_name': self.trained_tokenizer_name,
-            'vocab_size': len(self.vocab)
+            'vocab_size': len(self.vocab),  # Only size, not full vocab (keeps config lightweight)
+            'dataset_name': self.dataset_name
         }
         
         with open(config_path, 'w', encoding='utf-8') as f:
@@ -649,6 +663,7 @@ class FFNNModel(Model):
         self.vocab = set(model_data["vocab"])
         self.tokenizer_type = model_data["tokenizer_type"]
         self.trained_tokenizer_name = model_data["trained_tokenizer_name"]
+        self.dataset_name = model_data.get("dataset_name", None)  # Backwards compatibility
         
         # Initialize and load network
         vocab_size = len(self.vocab)
@@ -701,7 +716,8 @@ class FFNNModel(Model):
             learning_rate=config.get("learning_rate", DEFAULT_LEARNING_RATE),
             tokenizer_type=config.get("tokenizer_type"),
             trained_tokenizer_name=config.get("trained_tokenizer_name"),
-            trained_model_name=config.get("trained_model_name")
+            trained_model_name=config.get("trained_model_name"),
+            dataset_name=config.get("dataset_name")
         )
     
     @classmethod
