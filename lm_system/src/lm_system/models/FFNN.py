@@ -36,7 +36,8 @@ from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset, prepare_model_data, StreamingFFNNDataset
-from lm_system.tokenizer import Tokenizer, SettingX
+from lm_system.tokenizer import Tokenizer
+from lm_system.settings import SettingX
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
 
