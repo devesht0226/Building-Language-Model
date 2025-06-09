@@ -24,7 +24,7 @@ import torch
 from lm_system.dataset import Dataset
 from collections import UserDict
 from typing import List, Optional, Dict, Any
-from lm_system.settings import TOKENIZER_PATH as TOKENIZER_PATH
+from lm_system.settings import TOKENIZER_PATH
 from abc import ABC
 import click
 import re
@@ -97,17 +97,25 @@ class Tokenizer(ABC):
         # Check config directory, load config files, get `trained_tok_name` for each, and check check if they can be loaded
 
         """
-        return [tokenizer.tokenizer_name 
-                for tokenizer in cls.__subclasses__()
-                if tokenizer.is_available()]
+        if not TOKENIZER_PATH.exists():
+            return []
+        # each subfolder name is a trained_tok_name, e.g. "whitespace-dev-50000"
+        # Filter for directories that follow the pattern <tokenizer_name>-<dataset>-<size>
+        # and contain a vocabulary.json file
+        return [
+            d.name for d in TOKENIZER_PATH.iterdir() 
+            if d.is_dir() 
+            and d.name != 'config'  # Exclude the config directory
+            and any(tok.tokenizer_name == d.name.split('-')[0] 
+                   for tok in cls.__subclasses__())
+            and (d / "vocabulary.json").exists()
+        ]
 
 
 class WhitespaceTokenizer(Tokenizer):
     """ Simple whitespace tokenizer, split at the " " character."""
     tokenizer_name = "whitespace"
     re_whitespace = re.compile(r"\s+")
-    # template for per-dataset whitespace configs
-    # config_filename_tmpl = cfg.TOKENIZER_PATH / 'config' / f"{{trained_tok_name}}.yaml"
 
     def __init__(self, trained_tok_name: str = None):
         super().__init__()
@@ -215,13 +223,12 @@ class WhitespaceTokenizer(Tokenizer):
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True) # Sort tokens by frequency
         # Prune the vocabulary to the max size
         top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
-        vocabulary = ["[UNK]"] + top_tokens
-
-        # ensure directories
-        # TODO: maybe ok to move this to baseclass : 
-        #  super.ensure_dirs(trained_tok_name)
-        vocab_file = cfg.TOKENIZER_PATH / trained_tok_name / f"vocabulary.json"
-        (cfg.TOKENIZER_PATH / trained_tok_name).mkdir()
+        vocabulary = ["[UNK]"] + top_tokens # Start with [UNK] token
+        (TOKENIZER_PATH / trained_tok_name).mkdir(parents=True, exist_ok=True)
+        (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
+        
+        # Save vocabulary
+        vocab_file = (TOKENIZER_PATH / trained_tok_name) / "vocabulary.json"
         
         vocab_file.write_text(json.dumps(vocabulary, ensure_ascii=False), encoding="utf-8")
 
@@ -239,7 +246,6 @@ class WhitespaceTokenizer(Tokenizer):
                            sort_keys=False), 
                            encoding="utf-8")
 
-        # print(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
         logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
     
     def decode(self, encoding: BatchEncoding) -> List[str]:
@@ -256,27 +262,32 @@ class WhitespaceTokenizer(Tokenizer):
         return [tok for tok in tokens if tok not in ['[START]', '[END]']]
 
     @classmethod
-    def is_available(cls):
+    def is_available(cls) -> bool:
         """ Check if the static/prepared resources to load this dataset are available 
         
         # TODO if the vocabulary in `cfg.TOKENIZER_PATH` does not exist, return False
-        # TODO This check should not check the class, but return a list of all availabel configurations
+        # TODO This check should not check the class, but return a list of all available configurations
         """        
-        return True
+        if not TOKENIZER_PATH.exists():
+            return False
+        prefix = f"{cls.tokenizer_name}-"
+        return any(
+            d.is_dir() and d.name.startswith(prefix)
+            for d in TOKENIZER_PATH.iterdir()
+        )
 
     def tokenize(self, text: str) -> list:
         """Public method to tokenize text, matching pipeline/model expectations."""
         return self._tokenize(text)
 
 
-class PennTreebankTokenizer(Tokenizer):
+class RuleBasedTokenizer(Tokenizer):
     """Rule-based Penn Treebank tokenizer."""
-    tokenizer_name = "penntreebank"
+    tokenizer_name = "rulebased"
 
     def __init__(self, trained_tok_name: str = None):
         super().__init__()
         self.trained_tok_name = trained_tok_name
-        #self._ptb = TreebankWordTokenizer()
 
         # If no pretrained name given, start with only [UNK]
         if not trained_tok_name:
@@ -293,14 +304,24 @@ class PennTreebankTokenizer(Tokenizer):
         self.token_to_id = {tok: i for i, tok in enumerate(self.vocab)}
         self.id_to_token = {i: tok for i, tok in enumerate(self.vocab)}
 
-    #def _tokenize(self, text: str):
-    #    return self._ptb.tokenize(text)
     def _tokenize(self, text: str) -> List[str]:
         """
         A simple regex‐based approximation of PTB tokenization:
         splits words and punctuation into separate tokens.
         """
-         # 1) Starting quotes
+        # 1) Remove email addresses (anything like foo@bar.baz)
+        text = re.sub(r'\b[\w\.-]+@[\w\.-]+\.\w+\b', '', text)
+
+        # 2) Strip out anything that looks like a phone number (7+ digits, with optional “+” and separators)
+        #    This matches E.164 style (+44 20 1234 5678), US style (123-456-7890), 
+        #    or any other grouping like (123)456 7890, 123.456.7890, etc.
+        text = re.sub(
+            r'\+?(?:[ \-\.\(\)]*\d){7,}(?:[ \-\.\(\)]*\d)*', 
+            '', 
+            text
+        )
+
+        # 3) Starting quotes
         STARTING_QUOTES = [
             (re.compile(r'^"'), r' `` '),
             (re.compile(r"(``)"), r" \1 "),
@@ -309,7 +330,7 @@ class PennTreebankTokenizer(Tokenizer):
         for patt, repl in STARTING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 2) Punctuation handling
+        # 4) Punctuation handling
         PUNCTUATION = [
             (re.compile(r'([:,])([^\d])'), r' \1 \2'),
             (re.compile(r'([:,])$'), r' \1 '),
@@ -325,15 +346,15 @@ class PennTreebankTokenizer(Tokenizer):
         for patt, repl in PUNCTUATION:
             text = patt.sub(repl, text)
 
-        # 3) Double dashes
+        # 5) Double dashes
         DOUBLE_DASHES = (re.compile(r"--"), r" -- ")
         text = DOUBLE_DASHES[0].sub(DOUBLE_DASHES[1], text)
 
-        # 4) Parentheses and brackets
+        # 6) Parentheses and brackets
         PARENS_BRACKETS = (re.compile(r"[\]\[\(\)\{\}\<\>]"), r" \g<0> ")
         text = PARENS_BRACKETS[0].sub(PARENS_BRACKETS[1], text)
 
-        # 5) Convert parentheses to PTB symbols
+        # 7) Convert parentheses to PTB symbols
         CONVERT_PARENTHESES = [
             (re.compile(r"\("), "-LRB-"),
             (re.compile(r"\)"), "-RRB-"),
@@ -345,7 +366,7 @@ class PennTreebankTokenizer(Tokenizer):
         for patt, repl in CONVERT_PARENTHESES:
             text = patt.sub(f" {repl} ", text)
 
-        # 6) Ending quotes
+        # 8) Ending quotes
         ENDING_QUOTES = [
             (re.compile(r"''"), r" '' "),
             (re.compile(r'"'), r" '' "),
@@ -357,7 +378,7 @@ class PennTreebankTokenizer(Tokenizer):
         for patt, repl in ENDING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 7) Split on whitespace
+        # 9) Split on whitespace
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
@@ -402,12 +423,18 @@ class PennTreebankTokenizer(Tokenizer):
         return [t for t in tokens if t not in ("[START]", "[END]")]
 
     @classmethod
-    def is_available(cls):
-        return True
+    def is_available(cls) -> bool:
+        if not TOKENIZER_PATH.exists():
+            return False
+        prefix = f"{cls.tokenizer_name}-"
+        return any(
+            d.is_dir() and d.name.startswith(prefix)
+            for d in TOKENIZER_PATH.iterdir()
+        )
 
     @classmethod
     def train(cls):
-        raise NotImplementedError("PennTreebankTokenizer has no trainable vocab.")
+        raise NotImplementedError("RuleBasedTokenizer has no trainable vocab.")
     
     # Build a vocabulary from PTB tokenization
     def build_ptb_vocab(corpus_path: str,
@@ -421,7 +448,7 @@ class PennTreebankTokenizer(Tokenizer):
        
 
        freq = {}
-       tok = PennTreebankTokenizer()
+       tok = RuleBasedTokenizer()
        with open(corpus_path, encoding="utf-8") as f:
            for line in f:
                for t in tok._tokenize(line):
@@ -513,7 +540,7 @@ class BpeTokenizer(Tokenizer):
 
         # 2) Iteratively perform `num_merges` merges
         merges = []
-        for _ in range(num_merges):
+        for _ in range(max_size):
             pair_counts = get_pair_counts(word_freq)
             if not pair_counts:
                 break
@@ -548,13 +575,12 @@ class BpeTokenizer(Tokenizer):
             subword_list.insert(0, "[UNK]")
 
         # 4) Save vocab & merges to disk
-        trained_name = f"{cls.tokenizer_name}-{dataset}-{num_merges}"
+        trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
         SettingX.ensure_dirs()
-        out_dir = SettingX.vocab_dir / trained_name
-        out_dir.mkdir(parents=True, exist_ok=True)
+        (TOKENIZER_PATH / trained_name).mkdir(parents=True, exist_ok=True)
 
-        vocab_path = out_dir / "vocabulary.json"
-        merges_path = out_dir / "merges.json"
+        vocab_path = (TOKENIZER_PATH / trained_name) / "vocabulary.json"
+        merges_path = (TOKENIZER_PATH / trained_name) / "merges.json"
 
         with open(vocab_path, "w", encoding="utf-8") as vf:
             json.dump(subword_list, vf, ensure_ascii=False, indent=2)
@@ -568,7 +594,7 @@ class BpeTokenizer(Tokenizer):
             "trained_tok_name": trained_name,
             "tokenizer_name": cls.tokenizer_name,
             "dataset_name": dataset,
-            "num_merges": num_merges,
+            "max_size": max_size,
         }
         with open(cfg_file, "w", encoding="utf-8") as cf:
             yaml.safe_dump(cfg_data, cf, default_flow_style=False)
@@ -685,11 +711,13 @@ class BpeTokenizer(Tokenizer):
 
     @classmethod
     def is_available(cls) -> bool:
-        pt = Path(TOKENIZER_PATH)
-        for d in pt.iterdir():
-            if d.is_dir() and d.name.startswith(f"{cls.tokenizer_name}-"):
-                return True
-        return False
+        if not TOKENIZER_PATH.exists():
+            return False
+        prefix = f"{cls.tokenizer_name}-"
+        return any(
+            d.is_dir() and d.name.startswith(prefix)
+            for d in TOKENIZER_PATH.iterdir()
+        )
 
 
 @click.group()
