@@ -248,7 +248,7 @@ class Model(ABC):
 
     # Abstract Methods
     @abstractmethod
-    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Forward pass of the model.
         
         :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
@@ -257,6 +257,16 @@ class Model(ABC):
         :rtype: torch.Tensor
         """
         pass
+
+    def __call__(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Delegate to forward method following PyTorch conventions.
+        
+        :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
+        :type input_ids: torch.Tensor
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
+        """
+        return self.forward(input_ids)
 
     @classmethod
     @abstractmethod

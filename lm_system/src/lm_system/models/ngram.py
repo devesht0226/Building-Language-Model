@@ -129,10 +129,10 @@ class NgramModel(Model):
         elif input_ids.dim() != 2:
             raise ValueError(f"Expected 1D or 2D tensor, got {input_ids.dim()}D")
         
-        return self._forward(input_ids)
+        return self.forward(input_ids)
     
-    def _forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Internal forward pass implementation.
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Main forward pass implementation.
         
         For text generation, we only calculate probabilities for the last position
        
@@ -439,23 +439,8 @@ class NgramModel(Model):
             dataset_name, tokenizer, max_vocab_size
         )
         
-        # Build token frequency map for vocabulary pruning
-        token_freq = defaultdict(int)
-        for token_id in all_token_ids:
-            token_freq[token_id] += 1
-            model.vocab.add(token_id)
-        
-        # Prune vocabulary if needed
-        final_vocab_size = len(model.vocab)
-        if max_vocab_size > 0 and len(model.vocab) > max_vocab_size:
-            logger.info(f"Pruning vocabulary from {len(model.vocab)} to {max_vocab_size} tokens")
-            sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
-            keep_tokens = {tok for tok, _ in sorted_tokens[:max_vocab_size]}
-            model.vocab = keep_tokens
-            final_vocab_size = len(model.vocab)
-            
-            # Filter tokens to only keep those in final vocabulary
-            all_token_ids = [token_id for token_id in all_token_ids if token_id in model.vocab]
+        # Use the tokenizer's vocabulary
+        model.vocab = vocab
         
         # Count n-grams using the processed tokens
         for i, token_id in enumerate(all_token_ids):
@@ -469,9 +454,9 @@ class NgramModel(Model):
                     model._update_ngram_count(ngram)
         
         # Generate a trained model name with the requested format
-        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{final_vocab_size}"
+        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
         
-        logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {final_vocab_size}")
+        logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
         model._save()
         
         return model
