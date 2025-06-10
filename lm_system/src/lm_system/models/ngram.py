@@ -103,6 +103,10 @@ class NgramModel(Model):
         self.unigram_counts = self.ngram_counts[0]
         self.vocab = set()
         self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        
+        # If trained_model_name is provided, load the trained model data
+        if self.trained_model_name is not None:
+            self._load()
     
     def __call__(self, inputs) -> torch.Tensor:
         """Forward pass of the model.
