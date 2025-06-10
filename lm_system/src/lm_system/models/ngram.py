@@ -41,7 +41,7 @@ logger = get_logger(__name__)
 # Constants
 LAPLACE_SMOOTHING = "laplace"
 STUPID_BACKOFF = "stupid_backoff"
-DEFAULT_LAPLACE_ALPHA = 1.0
+DEFAULT_LAPLACE_ALPHA = 0.1
 DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
@@ -221,16 +221,17 @@ class NgramModel(Model):
         
         if order == 1:
             # Unigram case (no context)
-            numerator = self.unigram_counts[next_token_id] + alpha
+            numerator = self.unigram_counts.get(next_token_id, 0) + alpha
             denominator = sum(self.unigram_counts.values()) + alpha * len(self.vocab)
         else:
             # Use only the relevant part of the context (last n-2 tokens)
-            context = context[-(order-1):]
+            # Create a new context tuple instead of modifying the original
+            relevant_context = context[-(order-1):]
             
             # Get counts
-            ngram = context + (next_token_id,)
+            ngram = relevant_context + (next_token_id,)
             ngram_count = self._get_ngram_count(ngram)
-            context_count = self._get_ngram_count(context)
+            context_count = self._get_ngram_count(relevant_context)
             
             # Calculate probability with Laplace smoothing
             numerator = ngram_count + alpha
@@ -263,7 +264,7 @@ class NgramModel(Model):
             
             if order == 1:
                 # Reached unigram case
-                unigram_prob = (self.unigram_counts[next_token_id] + EPSILON) / max(sum(self.unigram_counts.values()), 1)
+                unigram_prob = (self.unigram_counts.get(next_token_id, 0) + EPSILON) / max(sum(self.unigram_counts.values()), 1)
                 return discount_factor * unigram_prob
             
             # Get counts for current order
@@ -395,23 +396,16 @@ class NgramModel(Model):
         """
         return True
 
-    def _get_token_probability(self, tokens: List[int], position: int) -> float:
-        """N-gram-specific probability calculation using n-gram counts.
-        
-        Args:
-            tokens: List of token IDs from a document
-            position: Position of the target token (must be >= 1)
-            
-        Returns:
-            Probability of the token at the given position using n-gram model
-        """
-        # Create context from previous tokens (up to n-1)
-        context_start = max(0, position - (self.n - 1))
-        context = tuple(tokens[context_start:position])
-        target = tokens[position]
-        
-        # Use existing get_probability method
-        return self.get_probability(context, target)
+    def get_token_probabilities_for_document(self, tokens: list) -> list:
+        """Return a list of probabilities for each token position in the document (ngram logic)."""
+        probs = []
+        for position in range(1, len(tokens)):
+            context_start = max(0, position - (self.n - 1))
+            context = tuple(tokens[context_start:position])
+            target = tokens[position]
+            prob = self.get_probability(context, target)
+            probs.append(prob)
+        return probs
 
     @classmethod
     def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):

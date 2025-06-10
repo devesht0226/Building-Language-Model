@@ -164,7 +164,7 @@ class RNNNetwork(nn.Module):
 
         # Dropout for regularization
         self.dropout = nn.Dropout(dropout)
-        
+
         # Initialize weights
         self._initialize_weights()
     
@@ -442,10 +442,10 @@ class RNNModel(Model):
         
         # Initialize network with determined vocabulary size
         model.network = RNNNetwork(
-            vocab_size=vocab_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_layers=num_layers,
+        vocab_size=vocab_size,
+        embedding_dim=embedding_dim,
+        hidden_dim=hidden_dim,
+        num_layers=num_layers,
             rnn_type=rnn_type,
             dropout=dropout
         ).to(model.device)
@@ -535,38 +535,28 @@ class RNNModel(Model):
         self.vocab = vocab
         return train_loader, vocab_size
     
-    def _get_token_probability(self, tokens: List[int], position: int) -> float:
-        """RNN-specific probability calculation using all previous tokens as context.
-        
-        Args:
-            tokens: List of token IDs from a document
-            position: Position of the target token (must be >= 1)
-            
-        Returns:
-            Probability of the token at the given position using RNN model
-        """
-        if self.network is None:
-            return 0  # Model not trained
-            
-        if position < 1:
-            return 0  # Need at least one token for context
-        
-        # Get all tokens up to the current position for context
-        context = tokens[:position]
-        target = tokens[position]
-        
-        # Get probability using the neural network
+    def get_token_probabilities_for_document(self, tokens: list) -> list:
+        """Return a list of probabilities for each token position in the document (batched RNN logic)."""
+        if len(tokens) < 2:
+            return []
+        input_seqs = []
+        target_seqs = []
+        for i in range(1, len(tokens)):
+            input_seqs.append(tokens[:i])
+            target_seqs.append(tokens[i])
+        if not input_seqs:
+            return []
+        max_len = max(len(seq) for seq in input_seqs)
+        padded_inputs = [([0] * (max_len - len(seq)) + seq) for seq in input_seqs]
+        input_tensor = torch.tensor(padded_inputs, dtype=torch.long).to(self.device)
+        target_tensor = torch.tensor(target_seqs, dtype=torch.long).to(self.device)
         self.network.eval()
         with torch.no_grad():
-            context_tensor = torch.tensor([context], dtype=torch.long).to(self.device)
-            logits, _ = self.network(context_tensor)
-            probs = F.softmax(logits, dim=-1)
-            
-            # If target is out of range, return 0 probability
-            if target >= probs.size(1):
-                return 0
-                
-            return probs[0, target].item()
+            logits, _ = self.network(input_tensor)
+            last_logits = logits[range(len(target_seqs)), -1, :]
+            probs = torch.softmax(last_logits, dim=-1)
+            chosen_probs = probs[range(len(target_seqs)), target_tensor]
+            return chosen_probs.cpu().numpy().tolist()
     
     def save(self):
         """Save the model to disk with all necessary components.
@@ -729,3 +719,45 @@ class RNNModel(Model):
             True if the model class is available, False otherwise
         """
         return True
+
+    def _batched_evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
+        """Efficient batched evaluation for RNN models."""
+        dataset = Dataset.get(dataset_name)
+        total_log_likelihood = 0.0
+        total_tokens = 0
+        for document in dataset:
+            encoding = tokenizer(document)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
+            if len(tokens) < 2:
+                continue
+            input_seqs = []
+            target_seqs = []
+            for i in range(1, len(tokens)):
+                input_seqs.append(tokens[:i])
+                target_seqs.append(tokens[i])
+            if not input_seqs:
+                continue
+            # Pad input sequences to the same length
+            max_len = max(len(seq) for seq in input_seqs)
+            padded_inputs = [([0] * (max_len - len(seq)) + seq) for seq in input_seqs]
+            input_tensor = torch.tensor(padded_inputs, dtype=torch.long).to(self.device)
+            target_tensor = torch.tensor(target_seqs, dtype=torch.long).to(self.device)
+            self.network.eval()
+            with torch.no_grad():
+                logits, _ = self.network(input_tensor)
+                # Only use the last output for each sequence
+                last_logits = logits[range(len(target_seqs)), -1, :]
+                probs = F.softmax(last_logits, dim=-1)
+                chosen_probs = probs[range(len(target_seqs)), target_tensor]
+                total_log_likelihood += torch.log(chosen_probs + 1e-10).sum().item()
+                total_tokens += len(target_seqs)
+        if total_tokens == 0:
+            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
+        avg_log_likelihood = total_log_likelihood / total_tokens
+        perplexity = np.exp(-avg_log_likelihood)
+        return {
+            'perplexity': perplexity,
+            'avg_log_likelihood': avg_log_likelihood,
+            'total_tokens': total_tokens
+        }

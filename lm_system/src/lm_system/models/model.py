@@ -173,76 +173,41 @@ class Model(ABC):
 
     def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
         """Evaluate the model on a dataset and compute performance metrics.
-        
-        This is a shared implementation that all models can use. Each model only needs 
-        to implement _get_token_probability() to define how it calculates probabilities.
-        
-        Args:
-            dataset_name: Name of the dataset to evaluate on
-            tokenizer: Tokenizer to use for text processing
-            
-        Returns:
-            Dictionary containing evaluation metrics:
-                - perplexity: Model perplexity on the dataset
-                - avg_log_likelihood: Average log-likelihood per token
-                - total_tokens: Number of tokens processed
+        Calls the model-specific get_token_probabilities_for_document for each document.
         """
         dataset = Dataset.get(dataset_name)
         total_log_likelihood = 0.0
         total_tokens = 0
-        
         logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}'...")
-        
-        # Process each document (shared logic for all models)
         for document in dataset:
             encoding = tokenizer(document)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
-            
-            # Skip documents that are too short
             if len(tokens) < 2:
                 continue
-                
-            # Calculate log-likelihood for each token position
-            for i in range(1, len(tokens)):
-                # Let each model handle probability calculation in its own way
-                prob = self._get_token_probability(tokens, i)
-                
-                if prob > 0:  # Valid probability returned
+            # Get a list of probabilities for each token position in the document
+            probs = self.get_token_probabilities_for_document(tokens)
+            for prob in probs:
+                if prob > 0:
                     total_log_likelihood += np.log(prob + EPSILON)
                     total_tokens += 1
-        
         if total_tokens == 0:
             logger.warning("No valid tokens found for evaluation")
             return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
-        
-        # Calculate metrics (shared logic for all models)
         avg_log_likelihood = total_log_likelihood / total_tokens
         perplexity = np.exp(-avg_log_likelihood)
-        
         metrics = {
             'perplexity': perplexity,
             'avg_log_likelihood': avg_log_likelihood,
             'total_tokens': total_tokens
         }
-        
         logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
         return metrics
 
     @abstractmethod
-    def _get_token_probability(self, tokens: List[int], position: int) -> float:
-        """Calculate the probability of the token at the given position.
-        
-        Each model implements this method to define how it calculates the probability
-        of tokens[position] given the preceding context tokens[0:position].
-        
-        Args:
-            tokens: List of token IDs from a document
-            position: Position of the target token (must be >= 1)
-            
-        Returns:
-            Probability of the token at the given position (between 0 and 1)
-            Return 0 if the probability cannot be calculated (e.g., insufficient context)
+    def get_token_probabilities_for_document(self, tokens: list) -> list:
+        """Return a list of probabilities for each token position in the document.
+        Each model implements this efficiently for its architecture.
         """
         pass
 

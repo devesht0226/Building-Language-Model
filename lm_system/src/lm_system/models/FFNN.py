@@ -539,37 +539,25 @@ class FFNNModel(Model):
         self.vocab = vocab
         return train_loader, vocab_size
     
-    def _get_token_probability(self, tokens: List[int], position: int) -> float:
-        """FFNN-specific probability calculation using context window.
-        
-        Args:
-            tokens: List of token IDs from a document
-            position: Position of the target token (must be >= 1)
-            
-        Returns:
-            Probability of the token at the given position using FFNN model
-        """
-        if self.network is None:
-            return 0  # Model not trained
-            
-        if position < self.context_size:
-            return 0  # Insufficient context
-        
-        context = tokens[position - self.context_size:position]
-        target = tokens[position]
-        
-        # Get probability using the neural network
+    def get_token_probabilities_for_document(self, tokens: list) -> list:
+        """Return a list of probabilities for each token position in the document (batched FFNN logic)."""
+        if len(tokens) < self.context_size + 1:
+            return []
+        contexts = []
+        targets = []
+        for i in range(self.context_size, len(tokens)):
+            contexts.append(tokens[i - self.context_size:i])
+            targets.append(tokens[i])
+        if not contexts:
+            return []
+        context_tensor = torch.tensor(contexts, dtype=torch.long).to(self.device)
+        target_tensor = torch.tensor(targets, dtype=torch.long).to(self.device)
         self.network.eval()
         with torch.no_grad():
-            context_tensor = torch.tensor([context], dtype=torch.long).to(self.device)
             logits = self.network(context_tensor)
-            probs = F.softmax(logits, dim=-1)
-            
-            # If target is out of range, return 0 probability
-            if target >= probs.size(1):
-                return 0
-                
-            return probs[0, target].item()
+            probs = torch.softmax(logits, dim=-1)
+            chosen_probs = probs[range(len(targets)), target_tensor]
+            return chosen_probs.cpu().numpy().tolist()
     
     def save(self):
         """Save the model to disk with all necessary components.
