@@ -164,7 +164,7 @@ class RNNNetwork(nn.Module):
 
         # Dropout for regularization
         self.dropout = nn.Dropout(dropout)
-        
+
         # Initialize weights
         self._initialize_weights()
     
@@ -442,10 +442,10 @@ class RNNModel(Model):
         
         # Initialize network with determined vocabulary size
         model.network = RNNNetwork(
-            vocab_size=vocab_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_layers=num_layers,
+        vocab_size=vocab_size,
+        embedding_dim=embedding_dim,
+        hidden_dim=hidden_dim,
+        num_layers=num_layers,
             rnn_type=rnn_type,
             dropout=dropout
         ).to(model.device)
