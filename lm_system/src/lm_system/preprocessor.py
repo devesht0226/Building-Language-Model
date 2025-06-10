@@ -102,9 +102,9 @@ class InputPreprocessor(Preprocessor):
         text = self._normalize_numbers(text)
         
         # Note: We don't add [START] and [END] tokens here because:
-        # - They're already handled in the model.py (line 219)
-        # - The tokenizer also works with these special tokens
-        # - Adding them here would duplicate them
+        # - They are not used in this system for next-word prediction tasks
+        # - Models were trained without special tokens (training-inference consistency)
+        # - Only technical tokens like [PAD] and [UNK] are used when needed
         
         return text
         

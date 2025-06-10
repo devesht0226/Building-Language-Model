@@ -338,9 +338,16 @@ class FFNNModel(Model):
         
         batch_size, seq_length = input_ids.shape
         
-        # Check if we have sufficient context
+        # Handle sequences shorter than context_size using PyTorch F.pad
         if seq_length < self.context_size:
-            raise ValueError(f"Input sequence too short. Need at least {self.context_size} tokens, got {seq_length}")
+            # Get [PAD] token ID, fallback to 0 if not available
+            pad_token_id = self.tokenizer.token_to_id.get("[PAD]", 0)
+            
+            # Calculate padding needed (pad on the left side)
+            padding_needed = self.context_size - seq_length
+            
+            # Use PyTorch F.pad: (pad_left, pad_right) for last dimension
+            input_ids = F.pad(input_ids, (padding_needed, 0), value=pad_token_id)
         
         # Extract the last context_size tokens from each sequence
         contexts = input_ids[:, -self.context_size:]  # (batch_size, context_size)

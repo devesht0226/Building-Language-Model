@@ -171,8 +171,12 @@ class TextGenerationPipeline(Pipeline):
         # Fallback implementation for models without built-in generation
         logger.info(f"Using fallback text generation with {max_length} tokens, category='{category}', strategy='{strategy}'")
         
-        # Tokenize the prompt
-        tokens = self.model.tokenizer.tokenize(text)
+        # Tokenize the prompt without special tokens (consistent with training)
+        tokenized = self.model.tokenizer(text, add_special_tokens=False)
+        tokens = tokenized["input_ids"][0].tolist()  # Convert to list of integers
+        
+        # No special tokens added - use the prompt tokens directly
+        # This ensures training-inference consistency since models were trained without [START]/[END]
         original_length = len(tokens)
         input_tensor = None
         
@@ -221,14 +225,16 @@ class TextGenerationPipeline(Pipeline):
             generated_token_history.append(next_token_id)
             
             # Check for EOS token or other stopping criteria
-            if hasattr(self.model, 'eos_token_id') and next_token_id == self.model.eos_token_id:
+            end_token_id = self.model.tokenizer.token_to_id.get("[END]", -1)
+            if (hasattr(self.model, 'eos_token_id') and next_token_id == self.model.eos_token_id) or \
+               (end_token_id != -1 and next_token_id == end_token_id):
                 break
         
         # Reset sampler state if it has a reset method (for stateful samplers)
         if hasattr(sampler, 'reset'):
             sampler.reset()
         
-        # Decode the full sequence
+        # Decode the full sequence - tokenizer decode method can handle list of token IDs directly
         return self.model.tokenizer.decode(tokens)
     
     def _map_legacy_sampling(self, sampling: str) -> tuple:

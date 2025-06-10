@@ -158,10 +158,10 @@ class WhitespaceTokenizer(Tokenizer):
             except Exception as e:
                 logger.warning(f"Error loading config for {self.trained_tok_name}: {str(e)}")
 
-    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
         """
         Tokenize text and return BatchEncoding with input_ids and attention_mask.
-        If add_special_tokens is True, adds [START] and [END] markers (like Hugging Face's add_special_tokens).
+        If add_special_tokens is True, adds [START] and [END] markers (defaults to False for training-inference consistency).
         """
         text_path = Path(text)
         if text_path.is_file():
@@ -248,18 +248,22 @@ class WhitespaceTokenizer(Tokenizer):
 
         logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
     
-    def decode(self, encoding: BatchEncoding) -> List[str]:
+    def decode(self, encoding) -> str:
         """Takes a BatchEncoding or a list of token IDs and returns a string."""
         # If input is a list of ints, decode directly
         if isinstance(encoding, list):
-            return " ".join([self.id_to_token.get(i, '[UNK]') for i in encoding])
+            tokens = [self.id_to_token.get(i, '[UNK]') for i in encoding]
+            # Filter out special tokens if they exist
+            filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
+            return " ".join(filtered_tokens)
         # Otherwise, assume BatchEncoding
         ids = encoding['input_ids'].tolist()
         seq_ids = ids[0] if isinstance(ids[0], list) else ids
         # Convert IDs to tokens but exclude special tokens [START] and [END]
         tokens = [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
         # Filter out special tokens if they exist
-        return [tok for tok in tokens if tok not in ['[START]', '[END]']]
+        filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
+        return " ".join(filtered_tokens)
 
     @classmethod
     def is_available(cls) -> bool:
@@ -382,7 +386,7 @@ class RuleBasedTokenizer(Tokenizer):
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
-    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
         # load from file if path given
         path = Path(text)
         if path.is_file():
@@ -416,11 +420,21 @@ class RuleBasedTokenizer(Tokenizer):
 
         return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
 
-    def decode(self, encoding: BatchEncoding) -> List[str]:
+    def decode(self, encoding) -> str:
+        """Takes a BatchEncoding or a list of token IDs and returns a string."""
+        # Handle list of token IDs directly
+        if isinstance(encoding, list):
+            tokens = [self.id_to_token.get(i, "[UNK]") for i in encoding]
+            # Filter out special tokens
+            filtered_tokens = [t for t in tokens if t not in ("[START]", "[END]")]
+            return " ".join(filtered_tokens)
+        
+        # Handle BatchEncoding
         seq = encoding["input_ids"].tolist()[0]
         tokens = [ self.id_to_token.get(i, "[UNK]") for i in seq ]
         # strip special tokens
-        return [t for t in tokens if t not in ("[START]", "[END]")]
+        filtered_tokens = [t for t in tokens if t not in ("[START]", "[END]")]
+        return " ".join(filtered_tokens)
 
     @classmethod
     def is_available(cls) -> bool:
@@ -652,7 +666,7 @@ class BpeTokenizer(Tokenizer):
             tokens.extend(subwords)
         return tokens
 
-    def __call__(self, text: str, add_special_tokens: bool = True) -> BatchEncoding:
+    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
         """Tokenize input string into BPE subword IDs + attention mask."""
         text_path = Path(text)
         if text_path.is_file():

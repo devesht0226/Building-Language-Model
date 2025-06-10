@@ -122,7 +122,7 @@ def test_forward_pass_with_tensor(small_dataset, whitespace_tokenizer):
 
 
 def test_insufficient_context_handling(small_dataset, whitespace_tokenizer):
-    """Test model behavior with insufficient context."""
+    """Test model behavior with insufficient context - should use padding."""
     model = FFNNModel.train(
         dataset_name=small_dataset,
         tokenizer=whitespace_tokenizer,
@@ -132,7 +132,8 @@ def test_insufficient_context_handling(small_dataset, whitespace_tokenizer):
         epochs=1
     )
     
-    # Test with insufficient context
-    short_text = "the"  # Only 1 token, need 3
-    with pytest.raises(ValueError, match="Input sequence too short"):
-        model(short_text) 
+    # Test with insufficient context - should work with padding
+    short_text = "the"  # Only 1 token, need 3 - will be padded with [PAD] tokens (or 0)
+    output = model(short_text)
+    assert isinstance(output, torch.Tensor)
+    assert output.shape == (1, len(model.vocab))  # (batch_size=1, vocab_size) 
