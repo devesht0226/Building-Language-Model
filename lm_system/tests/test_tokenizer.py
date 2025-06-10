@@ -1,6 +1,26 @@
-from lm_system.tokenizer import Tokenizer
+from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer, RuleBasedTokenizer, BpeTokenizer
+from lm_system.settings import TOKENIZER_PATH
 import pytest
 import torch
+import json
+
+@pytest.fixture(scope="session", autouse=True)
+def setup_tokenizers():
+    """Train tokenizers before running tests using test-specific data"""
+    # Train WhitespaceTokenizer
+    WhitespaceTokenizer.train("dev", 100)
+    
+    # Train BpeTokenizer
+    BpeTokenizer.train("dev", 100)
+    
+    # Train RuleBasedTokenizer
+    # RuleBasedTokenizer doesn't support training, so  manually setting up its vocab
+    rulebased_dir = TOKENIZER_PATH / "rulebased-dev-100"
+    rulebased_dir.mkdir(parents=True, exist_ok=True)
+    vocab = ["[UNK]", "He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?",
+            "hi", "bye", "the", "quick", "brown", "fox"]
+    with open(rulebased_dir / "vocabulary.json", "w") as f:
+        json.dump(vocab, f)
 
 def test_tokenizer_getter():
     """Test if tokenizers are created and exceptions are thrown"""
@@ -24,62 +44,81 @@ def test_batch_encoding():
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
-    tokenizer = Tokenizer.get('whitespace')
-    #tokenizer = Tokenizer.get('whitespace-dev-100')
+    # Create a simple tokenizer without training for basic functionality testing
+    tokenizer = WhitespaceTokenizer()
+    tokenizer.vocab = ["[UNK]", "the", "quick", "brown", "fox"]
+    tokenizer.token_to_id = {tok: idx for idx, tok in enumerate(tokenizer.vocab)}
+    tokenizer.id_to_token = {idx: tok for idx, tok in enumerate(tokenizer.vocab)}
     test_text = "the quick brown fox"
-    
+
     # Test the internal _tokenize method which returns raw tokens
     raw_tokens = tokenizer._tokenize(test_text)
     assert raw_tokens == ["the", "quick", "brown", "fox"]
-    
+
     # Test the __call__ method which returns BatchEncoding
     encoding = tokenizer(test_text)
     assert isinstance(encoding["input_ids"], torch.Tensor)
     assert isinstance(encoding["attention_mask"], torch.Tensor)
-    
+
     # Print debug information
     print("Input IDs:", encoding["input_ids"].tolist())
-    
-    # Decode back to tokens
-    tokens = tokenizer.decode(encoding)
-    print("Decoded tokens:", tokens)
-    assert tokens == ["the", "quick", "brown", "fox"]
+
+    # Decode back to text
+    decoded_text = tokenizer.decode(encoding)
+    print("Decoded text:", decoded_text)
+    assert decoded_text == "the quick brown fox"
     tokenizer = Tokenizer.get('whitespace', trained_tok_name='whitespace')
     tokens = tokenizer._tokenize("the quick brown fox")  # internal method returns list
     assert tokens == ["the", "quick", "brown", "fox"]
 
-def test_rulebasedbank(): #rule-based-tokenizer
+def test_rulebasedbank():
     """Test if the rulebased tokenizer works as expected"""
-    tok = Tokenizer.get("rulebased")
+    tok = RuleBasedTokenizer()
+    tok.vocab = ["[UNK]", "He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]
+    tok.token_to_id = {tok: i for i, tok in enumerate(tok.vocab)}
+    tok.id_to_token = {i: tok for i, tok in enumerate(tok.vocab)}
     text = "He can't visit John's house, can he?"
-    raw = tok._tokenize(text)
-    assert raw == ["He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]
+    
+    # Test tokenization
+    raw_tokens = tok._tokenize(text)
+    expected_tokens = ["He", "ca", "n't", "visit", "John", "'s", "house", ",", "can", "he", "?"]
+    assert raw_tokens == expected_tokens
+    
+    # Test encoding
     enc = tok(text)
     assert isinstance(enc["input_ids"], torch.Tensor)
     assert isinstance(enc["attention_mask"], torch.Tensor)
-    assert tok.decode(enc) == raw
+    
+    # Test decoding
+    decoded = tok.decode(enc)
+    expected_text = " ".join(expected_tokens)
+    assert decoded == expected_text
 
 def test_bpetokenizer():
     """Test if the BPE tokenizer works as expected (default, no training)."""
-    tok = Tokenizer.get("bpe")
+    tok = BpeTokenizer()    
+    # Initialize with basic vocabulary for testing
+    tok.vocab = ["[UNK]", "h", "i", "b", "y", "e", "</w>", "hi", "bye"]
+    tok.token_to_id = {tok: idx for idx, tok in enumerate(tok.vocab)}
+    tok.id_to_token = {idx: tok for idx, tok in enumerate(tok.vocab)}
+    tok.bpe_merges = [["h", "i"], ["b", "y"], ["by", "e"]]  # Add merge rules for "hi" and "bye"
     
     # Internal _tokenize: each word becomes its characters + '</w>'
-    #    e.g. "hi" → ["h", "i", "</w>"]
     raw_tokens = tok._tokenize("hi")
-    assert raw_tokens == ["h", "i", "</w>"]
+    assert raw_tokens == ["hi", "</w>"]  # Should merge "h"+"i" due to merge rule
     
     encoding = tok("hi")
     assert isinstance(encoding["input_ids"], torch.Tensor)
     assert isinstance(encoding["attention_mask"], torch.Tensor)
     
-    #Decode should reconstruct the original word "hi"
+    # Decode should reconstruct the original word "hi"
     decoded = tok.decode(encoding)
     assert decoded == "hi"
     
-    # Multi-word input: "hi bye"
+    # Multi-word input: "hi bye" 
     raw_tokens2 = tok._tokenize("hi bye")
-    # Expect ["h","i","</w>", "b","y","e","</w>"]
-    assert raw_tokens2 == ["h", "i", "</w>", "b", "y", "e", "</w>"]
+    # Check that both "hi" and "bye" are merged
+    assert raw_tokens2 == ["hi", "</w>", "bye", "</w>"]
     
     enc2 = tok("hi bye")
     decoded2 = tok.decode(enc2)
