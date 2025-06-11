@@ -69,47 +69,37 @@ class Dataset(ABC):
             return False
 
 
-class StreamingFFNNDataset(IterableDataset):
-    """Streaming version of FFNNDataset - yields same format without loading all into memory."""
-    
-    def __init__(self, dataset_name, tokenizer, context_size, vocab):
-        """Initialize streaming dataset.
-        
-        Args:
-            dataset_name: Name of the dataset to stream from
-            tokenizer: Tokenizer for text processing
-            context_size: Size of context window for prediction
-            vocab: Set of valid token IDs
-        """
+class StreamingLanguageModelDataset(IterableDataset):
+    """Streaming dataset for language models (FFNN, RNN, etc.).
+    Yields context/target pairs for FFNN or input/target sequences for RNN.
+    """
+    def __init__(self, dataset_name, tokenizer, mode, context_size=None, seq_length=None, vocab=None):
         self.dataset_name = dataset_name
         self.tokenizer = tokenizer
+        self.mode = mode  # 'ffnn' or 'rnn'
         self.context_size = context_size
+        self.seq_length = seq_length
         self.vocab = vocab
-    
+
     def __iter__(self):
-        """Stream context-target pairs directly from dataset.
-        
-        Yields same format as FFNNDataset.__getitem__():
-        (context_tensor, target_tensor)
-        """
         dataset = Dataset.get(self.dataset_name)
-        
         for document in dataset:
-            # Tokenize document
             encoding = self.tokenizer(document)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
-            
-            # No need to filter tokens now that tokenizer handles unknowns properly
-            # using the [UNK] token instead of expanding vocabulary
-            
-            # Create context-target pairs (same logic as FFNNDataset.__init__)
-            for i in range(self.context_size, len(tokens)):
-                context = tokens[i - self.context_size:i]
-                target = tokens[i]
-                
-                # Yield same format as FFNNDataset.__getitem__()
-                yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
+
+            if self.mode == "ffnn":
+                for i in range(self.context_size, len(tokens)):
+                    context = tokens[i - self.context_size:i]
+                    target = tokens[i]
+                    yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
+            elif self.mode == "rnn":
+                for i in range(0, len(tokens) - self.seq_length):
+                    input_seq = tokens[i:i + self.seq_length]
+                    target_seq = tokens[i + 1:i + self.seq_length + 1]
+                    yield torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
+            else:
+                raise ValueError(f"Unsupported mode: {self.mode}")
 
 
 class ShakespeareDataset(Dataset):

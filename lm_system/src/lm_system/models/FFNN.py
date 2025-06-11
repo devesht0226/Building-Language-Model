@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data, StreamingFFNNDataset
+from lm_system.dataset import Dataset, prepare_model_data, StreamingLanguageModelDataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import SettingX
 from lm_system.models.model import Model
@@ -517,7 +517,9 @@ class FFNNModel(Model):
             _, vocab_size, vocab = prepare_model_data(dataset_name, tokenizer, max_vocab_size, chunk_size=1)
             
             # Create streaming dataset that yields context-target pairs directly
-            streaming_dataset = StreamingFFNNDataset(dataset_name, tokenizer, context_size, vocab)
+            streaming_dataset = StreamingLanguageModelDataset(
+                dataset_name, tokenizer, mode="ffnn", context_size=context_size, vocab=vocab
+            )
             train_loader = DataLoader(streaming_dataset, batch_size=batch_size)
             
         else:

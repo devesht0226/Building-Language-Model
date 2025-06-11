@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, Dataset as TorchDataset
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data
+from lm_system.dataset import Dataset, prepare_model_data, StreamingLanguageModelDataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import SettingX
 from lm_system.models.model import Model
@@ -520,18 +520,27 @@ class RNNModel(Model):
         Returns:
             Tuple of (DataLoader, vocab_size)
         """
-        # Use the existing prepare_model_data function for tokenization and vocabulary building
-        filtered_token_ids, vocab_size, vocab = prepare_model_data(
-            dataset_name=dataset_name, 
-            tokenizer=tokenizer, 
-            max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size
-        )
-        
-        # Create RNN dataset from the tokenized data
-        train_dataset = RNNDataset(filtered_token_ids, seq_length)
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        
+        dataset = Dataset.get(dataset_name)
+        is_large = dataset.is_large_dataset(threshold=1000)
+        if is_large:
+            # Large dataset: Use streaming approach
+            logger.info("Using STREAMING approach for large dataset")
+            _, vocab_size, vocab = prepare_model_data(dataset_name, tokenizer, max_vocab_size, chunk_size=1)
+            streaming_dataset = StreamingLanguageModelDataset(
+                dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
+            )
+            train_loader = DataLoader(streaming_dataset, batch_size=batch_size)
+        else:
+            # Small dataset: Use chunking approach
+            logger.info("Using CHUNKING approach for small dataset")
+            filtered_token_ids, vocab_size, vocab = prepare_model_data(
+                dataset_name=dataset_name, 
+                tokenizer=tokenizer, 
+                max_vocab_size=max_vocab_size,
+                chunk_size=chunk_size
+            )
+            train_dataset = RNNDataset(filtered_token_ids, seq_length)
+            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         self.vocab = vocab
         return train_loader, vocab_size
     
@@ -719,45 +728,3 @@ class RNNModel(Model):
             True if the model class is available, False otherwise
         """
         return True
-
-    def _batched_evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Efficient batched evaluation for RNN models."""
-        dataset = Dataset.get(dataset_name)
-        total_log_likelihood = 0.0
-        total_tokens = 0
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            if len(tokens) < 2:
-                continue
-            input_seqs = []
-            target_seqs = []
-            for i in range(1, len(tokens)):
-                input_seqs.append(tokens[:i])
-                target_seqs.append(tokens[i])
-            if not input_seqs:
-                continue
-            # Pad input sequences to the same length
-            max_len = max(len(seq) for seq in input_seqs)
-            padded_inputs = [([0] * (max_len - len(seq)) + seq) for seq in input_seqs]
-            input_tensor = torch.tensor(padded_inputs, dtype=torch.long).to(self.device)
-            target_tensor = torch.tensor(target_seqs, dtype=torch.long).to(self.device)
-            self.network.eval()
-            with torch.no_grad():
-                logits, _ = self.network(input_tensor)
-                # Only use the last output for each sequence
-                last_logits = logits[range(len(target_seqs)), -1, :]
-                probs = F.softmax(last_logits, dim=-1)
-                chosen_probs = probs[range(len(target_seqs)), target_tensor]
-                total_log_likelihood += torch.log(chosen_probs + 1e-10).sum().item()
-                total_tokens += len(target_seqs)
-        if total_tokens == 0:
-            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
-        avg_log_likelihood = total_log_likelihood / total_tokens
-        perplexity = np.exp(-avg_log_likelihood)
-        return {
-            'perplexity': perplexity,
-            'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
-        }
