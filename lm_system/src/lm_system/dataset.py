@@ -332,6 +332,20 @@ class GutenbergProjectDataset(Dataset):
         except Exception as e:
             logger.error(f"Saving failed: {e}")
 
+    def save_to_text(self, filename="gutenberg_1_sample.txt"):
+        """Save the cleaned texts as one big text file"""
+        path = cfg.DATA_PATH / filename
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                for doc in self.documents:
+                    f.write(doc["text"].strip())
+                    f.write('\n\n')  # Separate documents
+
+            logger.info(f"Saved {len(self.documents)} documents as text to: {path}")
+
+        except Exception as e:
+            logger.error(f"Saving plain text failed: {e}")
+
 
 
 
@@ -383,6 +397,7 @@ if __name__ == "__main__":
 
     if dataset.documents:
         dataset.save_to_json()
+        dataset.save_to_text()
     else:
         logger.warning("No documents loaded. Skipping save.")
 
