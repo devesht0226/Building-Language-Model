@@ -380,6 +380,7 @@ def test_adaptive_return_to_greedy():
     logits1 = torch.tensor([1.0, 5.0, 2.0, 1.5, 3.0])  # Token 1 highest
     logits2 = torch.tensor([5.0, 1.0, 2.0, 1.5, 3.0])  # Token 0 highest
     logits3 = torch.tensor([1.0, 2.0, 5.0, 1.5, 3.0])  # Token 2 highest
+    logits4 = torch.tensor([2.0, 1.0, 1.0, 5.0, 2.0])  # Token 3 highest
     
     # Force repetition to trigger contrastive mode
     sampler(logits1)  # Token 1
@@ -388,11 +389,21 @@ def test_adaptive_return_to_greedy():
     assert sampler.get_current_mode() == "contrastive", "Should be in contrastive mode"
     
     # Generate diverse tokens to trigger return to greedy
-    sampler(logits2)  # Different token
-    sampler(logits3)  # Another different token
-    sampler(logits2)  # Another different token
+    # Use different logits to ensure we get different tokens and avoid immediate repetition
+    sampler(logits2)  # Different token (0)
+    sampler(logits3)  # Another different token (2)
+    sampler(logits4)  # Another different token (3)
     
-    # Should have returned to greedy mode
+    # Should have returned to greedy mode after generating diverse tokens
+    assert sampler.get_current_mode() == "greedy", "Should have returned to greedy mode"
+    
+    # Verify that the strategy is actually working by checking statistics
+    stats = sampler.get_statistics()
+    assert stats["total_tokens_generated"] == 5, "Should have generated 5 tokens total"
+    
+    # The recent tokens should be diverse (no immediate repetition)
+    recent_tokens = stats["recent_tokens"]
+    assert len(set(recent_tokens[-3:])) >= 2, "Recent tokens should be diverse"
     assert sampler.get_current_mode() == "greedy", "Should have returned to greedy mode"
 
 
