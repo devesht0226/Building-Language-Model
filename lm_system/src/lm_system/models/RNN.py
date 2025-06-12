@@ -32,10 +32,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from torch.utils.data import DataLoader, Dataset as TorchDataset
+from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data, StreamingLanguageModelDataset
+from lm_system.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import SettingX
 from lm_system.models.model import Model
@@ -58,47 +58,7 @@ DEFAULT_MAX_VOCAB_SIZE = 50000
 DEFAULT_RNN_TYPE = "gru"  # Options: "gru", "lstm", "simple"
 
 
-class RNNDataset(TorchDataset):
-    """PyTorch Dataset for RNN language modeling.
-    
-    Creates sequence pairs for training. Each sample consists of a sequence of tokens
-    and the shifted sequence for next token prediction.
-    """
-    
-    def __init__(self, token_ids: List[int], seq_length: int):
-        """Initialize the dataset.
-        
-        Args:
-            token_ids: List of all token IDs from the corpus
-            seq_length: Length of sequences for prediction
-        """
-        self.token_ids = token_ids
-        self.seq_length = seq_length
-        
-        # Create input-target sequence pairs
-        self.samples = []
-        for i in range(0, len(token_ids) - seq_length, 1):
-            # Input sequence
-            input_seq = token_ids[i:i + seq_length]
-            # Target sequence (shifted by one for next token prediction)
-            target_seq = token_ids[i + 1:i + seq_length + 1]
-            self.samples.append((input_seq, target_seq))
-
-    def __len__(self):
-        """Return the number of sequence pairs available for training."""
-        return len(self.samples)
-
-    def __getitem__(self, idx):
-        """Get a single training sample.
-        
-        Args:
-            idx: Index of the sample to retrieve
-            
-        Returns:
-            tuple: (input_tensor, target_tensor)
-        """
-        input_seq, target_seq = self.samples[idx]
-        return torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
+# RNNDataset is now implemented in dataset.py as ChunkedDataset with mode="rnn"
 
 
 class RNNNetwork(nn.Module):
@@ -520,27 +480,16 @@ class RNNModel(Model):
         Returns:
             Tuple of (DataLoader, vocab_size)
         """
-        dataset = Dataset.get(dataset_name)
-        is_large = dataset.is_large_dataset(threshold=1000)
-        if is_large:
-            # Large dataset: Use streaming approach
-            logger.info("Using STREAMING approach for large dataset")
-            _, vocab_size, vocab = prepare_model_data(dataset_name, tokenizer, max_vocab_size, chunk_size=1)
-            streaming_dataset = StreamingLanguageModelDataset(
-                dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
-            )
-            train_loader = DataLoader(streaming_dataset, batch_size=batch_size)
-        else:
-            # Small dataset: Use chunking approach
-            logger.info("Using CHUNKING approach for small dataset")
-            filtered_token_ids, vocab_size, vocab = prepare_model_data(
-                dataset_name=dataset_name, 
-                tokenizer=tokenizer, 
-                max_vocab_size=max_vocab_size,
-                chunk_size=chunk_size
-            )
-            train_dataset = RNNDataset(filtered_token_ids, seq_length)
-            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        # Use centralized data preparation function
+        train_loader, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="rnn",
+            batch_size=batch_size,
+            seq_length=seq_length,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size
+        )
         self.vocab = vocab
         return train_loader, vocab_size
     

@@ -18,7 +18,6 @@ import gzip
 import re
 import yaml
 import torch
-from torch.utils.data import IterableDataset
 from lm_system.settings import SettingX
 
 
@@ -46,8 +45,8 @@ class Dataset(ABC):
                 for data in cls.__subclasses__()
                 if data.is_available()]
 
-    def is_large_dataset(self, threshold=1000):
-        """Simple size check: count documents.
+    def dataset_size(self, threshold=1000):
+        """Determine if dataset is large based on document count.
         
         Args:
             threshold: Number of documents threshold for large dataset classification
@@ -69,9 +68,67 @@ class Dataset(ABC):
             return False
 
 
-class StreamingLanguageModelDataset(IterableDataset):
+class ChunkedDataset(torch.utils.data.Dataset):
+    """PyTorch Dataset for language modeling (both FFNN and RNN).
+    
+    Creates appropriate training examples based on model type.
+    For small datasets where all token IDs can be loaded into memory at once.
+    """
+    
+    def __init__(self, token_ids, mode, context_size=None, seq_length=None):
+        """Initialize the dataset.
+        
+        Args:
+            token_ids: List of all token IDs from the corpus
+            mode: "ffnn" or "rnn"
+            context_size: Size of context window for FFNN
+            seq_length: Length of sequences for RNN
+        """
+        self.token_ids = token_ids
+        self.mode = mode
+        self.context_size = context_size
+        self.seq_length = seq_length
+        
+        # Create samples based on mode
+        self.samples = []
+        
+        if mode == "ffnn":
+            if context_size is None:
+                raise ValueError("context_size must be provided for FFNN mode")
+            
+            # Create context-target pairs for FFNN
+            for i in range(context_size, len(token_ids)):
+                context = token_ids[i - context_size:i]
+                target = token_ids[i]
+                self.samples.append((context, target))
+                
+        elif mode == "rnn":
+            if seq_length is None:
+                raise ValueError("seq_length must be provided for RNN mode")
+            
+            # Create input-target sequence pairs for RNN
+            for i in range(0, len(token_ids) - seq_length, 1):
+                input_seq = token_ids[i:i + seq_length]
+                target_seq = token_ids[i + 1:i + seq_length + 1]
+                self.samples.append((input_seq, target_seq))
+                
+        else:
+            raise ValueError(f"Unsupported mode: {mode}")
+    
+    def __len__(self):
+        """Return the number of samples available for training."""
+        return len(self.samples)
+    
+    def __getitem__(self, idx):
+        """Get a single training sample."""
+        input_data, target_data = self.samples[idx]
+        return torch.tensor(input_data, dtype=torch.long), torch.tensor(target_data, dtype=torch.long)
+
+
+class StreamingDataset(torch.utils.data.IterableDataset):
     """Streaming dataset for language models (FFNN, RNN, etc.).
     Yields context/target pairs for FFNN or input/target sequences for RNN.
+    For large datasets where token IDs are processed on-the-fly.
     """
     def __init__(self, dataset_name, tokenizer, mode, context_size=None, seq_length=None, vocab=None):
         self.dataset_name = dataset_name
@@ -100,6 +157,156 @@ class StreamingLanguageModelDataset(IterableDataset):
                     yield torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
             else:
                 raise ValueError(f"Unsupported mode: {self.mode}")
+
+
+def data_preparation(
+    dataset_name: str,
+    tokenizer: Tokenizer,
+    model_type: str,  # "ffnn", "rnn", or "ngram"
+    batch_size: int = None,  # Required for neural models
+    context_size: int = None,  # For FFNN
+    seq_length: int = None,   # For RNN
+    max_vocab_size: int = None,
+    chunk_size: int = 100,
+    threshold: int = 1000
+):
+    """Unified data preparation function for all model types.
+    
+    This function handles data preparation for all model types (FFNN, RNN, and NGram).
+    It processes documents in memory-efficient chunks and handles both small and large datasets.
+    For large datasets, it uses a streaming approach; for small datasets, it loads all data in memory.
+    
+    Args:
+        dataset_name: Name of dataset to use
+        tokenizer: Tokenizer for text processing
+        model_type: Type of model ("ffnn", "rnn", or "ngram")
+        batch_size: Batch size for neural models (required for ffnn and rnn)
+        context_size: Context window size for FFNN
+        seq_length: Sequence length for RNN
+        max_vocab_size: Maximum vocabulary size
+        chunk_size: Number of documents to process per chunk (default: 100)
+        threshold: Document count threshold for large dataset classification (default: 1000)
+        
+    Returns:
+        If model_type is "ngram":
+            Tuple of (all_token_ids, vocab_size, vocab)
+        If model_type is "ffnn" or "rnn":
+            Tuple of (data_loader, vocab_size, vocab)
+    """
+    # Get vocabulary directly from tokenizer
+    vocab = set(tokenizer.token_to_id.values())
+    vocab_size = len(vocab)
+    logger.info(f"Using tokenizer vocabulary of size {vocab_size}")
+    
+    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size})")
+    
+    # Helper function to get token IDs from dataset
+    def get_token_ids():
+        all_token_ids = []
+        current_chunk = []
+        document_count = 0
+        
+        dataset = Dataset.get(dataset_name)
+        for document in dataset:
+            current_chunk.append(document)
+            document_count += 1
+            
+            # When chunk is full, process it
+            if len(current_chunk) == chunk_size:
+                # Process this chunk of documents
+                chunk_token_ids = []  # Temporary list for this chunk
+                for doc in current_chunk:
+                    encoding = tokenizer(doc, add_special_tokens=False)
+                    ids = encoding['input_ids'].tolist()
+                    tokens = ids[0] if isinstance(ids[0], list) else ids
+                    chunk_token_ids.extend(tokens)
+                
+                # Add tokens to final list
+                all_token_ids.extend(chunk_token_ids)
+                
+                # Clear chunk from memory
+                current_chunk = []
+                chunk_token_ids = []  # Clear this too
+                
+                logger.info(f"Processed chunk: {document_count} documents total, current tokens: {len(all_token_ids)}")
+        
+        # Process remaining documents (last partial chunk)
+        if current_chunk:
+            chunk_token_ids = []  # Temporary list for final chunk
+            for doc in current_chunk:
+                encoding = tokenizer(doc, add_special_tokens=False)
+                ids = encoding['input_ids'].tolist()
+                tokens = ids[0] if isinstance(ids[0], list) else ids
+                chunk_token_ids.extend(tokens)
+            
+            all_token_ids.extend(chunk_token_ids)
+            
+            logger.info(f"Processed final chunk: {document_count} documents total")
+        
+        logger.info(f"Total documents processed: {document_count}")
+        logger.info(f"Total tokens after chunked processing: {len(all_token_ids)}")
+        logger.info(f"Final vocabulary size: {vocab_size}")
+        return all_token_ids
+    
+    # For NGram, we always need all token IDs
+    if model_type == "ngram":
+        all_token_ids = get_token_ids()
+        return all_token_ids, vocab_size, vocab
+    
+    # For neural models, check if dataset is large or small
+    elif model_type in ["ffnn", "rnn"]:
+        if batch_size is None:
+            raise ValueError("batch_size must be provided for neural models")
+        
+        dataset = Dataset.get(dataset_name)
+        is_large = dataset.dataset_size(threshold=threshold)
+        
+        if is_large:
+            # Large dataset: Use streaming approach
+            logger.info("Using STREAMING approach for large dataset")
+            
+            # Create streaming dataset based on model type
+            if model_type == "ffnn":
+                if context_size is None:
+                    raise ValueError("context_size must be provided for FFNN")
+                streaming_dataset = StreamingDataset(
+                    dataset_name, tokenizer, mode="ffnn", context_size=context_size, vocab=vocab
+                )
+            else:  # model_type == "rnn"
+                if seq_length is None:
+                    raise ValueError("seq_length must be provided for RNN")
+                streaming_dataset = StreamingDataset(
+                    dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
+                )
+                
+            data_loader = DataLoader(streaming_dataset, batch_size=batch_size)
+            return data_loader, vocab_size, vocab
+            
+        else:
+            # Small dataset: Use chunking approach
+            logger.info("Using CHUNKING approach for small dataset")
+            
+            # Process all documents and collect token IDs
+            all_token_ids = get_token_ids()
+            
+            # Create dataset based on model type
+            if model_type == "ffnn":
+                if context_size is None:
+                    raise ValueError("context_size must be provided for FFNN")
+                train_dataset = ChunkedDataset(all_token_ids, mode="ffnn", context_size=context_size)
+            else:  # model_type == "rnn"
+                if seq_length is None:
+                    raise ValueError("seq_length must be provided for RNN")
+                train_dataset = ChunkedDataset(all_token_ids, mode="rnn", seq_length=seq_length)
+                
+            data_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+            return data_loader, vocab_size, vocab
+    
+    else:
+        raise ValueError(f"Unsupported model_type: {model_type}")
+
+
+
 
 
 class ShakespeareDataset(Dataset):
@@ -390,84 +597,3 @@ if __name__ == "__main__":
         dataset.save_to_text()
     else:
         logger.warning("No documents loaded. Skipping save.")
-
-
-def prepare_model_data(dataset_name: str, tokenizer, max_vocab_size: int, 
-                       chunk_size: int = 100):
-    """Prepare data for model training with real chunking - memory efficient processing.
-    
-    Real chunking: Collect documents into chunks, process each chunk, clear memory between chunks.
-    This prevents memory explosion while processing large datasets by only keeping a limited
-    number of documents in memory at any given time.
-    
-    Args:
-        dataset_name: Name of the dataset to process
-        tokenizer: Tokenizer instance for text processing  
-        max_vocab_size: Maximum vocabulary size
-        chunk_size: Number of documents to process in each chunk (default: 100)
-        
-    Returns:
-        tuple: (filtered_token_ids, vocab_size, vocab)
-            - filtered_token_ids: List of all valid token IDs from all documents
-            - vocab_size: Final vocabulary size used
-            - vocab: Set of valid token IDs
-    """
-    
-    dataset = Dataset.get(dataset_name)
-    
-    # SIMPLIFIED: Use tokenizer's actual vocabulary directly
-    # Now that tokenizers don't dynamically expand vocab, we can directly use their vocabulary
-    vocab = set(tokenizer.token_to_id.values())
-    vocab_size = len(vocab)
-    
-    logger.info(f"Using tokenizer vocabulary of size {vocab_size}")
-    
-    # REAL CHUNKING: Process documents in chunks to save memory
-    all_token_ids = []
-    current_chunk = []
-    document_count = 0
-    
-    logger.info(f"Starting CHUNKED data preparation for {dataset_name} (chunk_size={chunk_size})")
-    
-    for document in dataset:
-        # Add document to current chunk
-        current_chunk.append(document)
-        document_count += 1
-        
-        # When chunk is full, process it
-        if len(current_chunk) == chunk_size:
-            # Process this chunk of documents
-            chunk_token_ids = []
-            for doc in current_chunk:
-                encoding = tokenizer(doc, add_special_tokens=False)
-                ids = encoding['input_ids'].tolist()
-                tokens = ids[0] if isinstance(ids[0], list) else ids
-                chunk_token_ids.extend(tokens)
-            
-            # Add tokens to final list (no need to filter since tokenizer now handles unknown tokens properly)
-            all_token_ids.extend(chunk_token_ids)
-            
-            # Clear chunk from memory (this saves memory!)
-            current_chunk = []
-            chunk_token_ids = []  # Clear this too
-            
-            logger.info(f"Processed chunk: {document_count} documents total, current tokens: {len(all_token_ids)}")
-    
-    # Process remaining documents (last partial chunk)
-    if current_chunk:
-        chunk_token_ids = []
-        for doc in current_chunk:
-            encoding = tokenizer(doc, add_special_tokens=False)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            chunk_token_ids.extend(tokens)
-        
-        all_token_ids.extend(chunk_token_ids)
-        
-        logger.info(f"Processed final chunk: {document_count} documents total")
-    
-    logger.info(f"Total documents processed: {document_count}")
-    logger.info(f"Total tokens after chunked processing: {len(all_token_ids)}")
-    logger.info(f"Final vocabulary size: {vocab_size}")
-    
-    return all_token_ids, vocab_size, vocab

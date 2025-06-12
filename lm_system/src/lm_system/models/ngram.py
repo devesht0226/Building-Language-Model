@@ -30,7 +30,7 @@ from typing import Dict, Optional, Tuple, Any, List
 import numpy as np
 import torch
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data
+from lm_system.dataset import Dataset, data_preparation
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
@@ -432,9 +432,12 @@ class NgramModel(Model):
         # Store the trained tokenizer name if available
         model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Use the external data preparation function
-        all_token_ids, vocab_size, vocab = prepare_model_data(
-            dataset_name, tokenizer, max_vocab_size
+        # Use the centralized data preparation function
+        all_token_ids, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="ngram",
+            max_vocab_size=max_vocab_size
         )
         
         # Use the tokenizer's vocabulary
