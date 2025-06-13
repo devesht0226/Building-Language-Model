@@ -161,7 +161,7 @@ class StreamingDataset(torch.utils.data.IterableDataset):
 
 def data_preparation(
     dataset_name: str,
-    tokenizer: Tokenizer,
+    tokenizer: "Tokenizer",
     model_type: str,  # "ffnn", "rnn", or "ngram"
     batch_size: int = None,  # Required for neural models
     context_size: int = None,  # For FFNN

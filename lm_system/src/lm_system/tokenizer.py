@@ -504,9 +504,9 @@ class BpeTokenizer(Tokenizer):
         if vocab_path.is_file():
             with open(vocab_path, 'r', encoding="utf-8") as f:
                 self.vocab = json.load(f)
-        else:
-            logger.warning(f"BPE vocab not found for '{trained_tok_name}', using [UNK]")
-            self.vocab = ["[UNK]"]
+        else: # If vocab file missing, error out
+            logger.warning(f"BPE vocab not found for '{trained_tok_name}'")
+            #self.vocab = ["[UNK]"]
 
         # Build lookup maps
         self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
@@ -517,11 +517,11 @@ class BpeTokenizer(Tokenizer):
             with open(merges_path, 'r', encoding="utf-8") as mf:
                 self.bpe_merges = json.load(mf)
         else:
-            logger.warning(f"BPE merges not found for '{trained_tok_name}', BPE will act as char-level")
-            self.bpe_merges = []
+            logger.warning(f"BPE merges not found for '{trained_tok_name}'")
+            #self.bpe_merges = []
 
     @classmethod
-    def train(cls, dataset: str, max_size: int = 10000, **kwargs) -> None:
+    def train(cls, dataset: str, max_size: int = 50000, **kwargs) -> None:
         """
         Build a BPE vocabulary & merge rules from the given Dataset.
         - `dataset`: identifier for lm_system.dataset.Dataset
@@ -552,27 +552,32 @@ class BpeTokenizer(Tokenizer):
                     pairs[pair] = pairs.get(pair, 0) + freq
             return pairs
 
-        # 2) Iteratively perform `num_merges` merges
+        # 2) Merge until vocab size ≥ max_size or no pairs left
         merges = []
-        for _ in range(max_size):
+        while True:
+            # current subword set
+            subword_set = set()
+            for symbols in word_freq:
+                subword_set.update(symbols)
+
+            if len(subword_set) >= max_size:
+                break
+
             pair_counts = get_pair_counts(word_freq)
             if not pair_counts:
                 break
-            # Find highest-frequency pair
-            best_pair = max(pair_counts, key=pair_counts.get)
-            merges.append(list(best_pair))
 
-            # Merge best_pair in all words
-            new_word_freq = {}
-            bigram = re.escape(best_pair[0] + " " + best_pair[1])
-            pattern = re.compile(rf"(?<!\S){best_pair[0]}\s{best_pair[1]}(?!\S)")
+            best = max(pair_counts, key=pair_counts.get)
+            merges.append(list(best))
+
+            # apply that merge everywhere
+            pattern = re.compile(rf"(?<!\S){re.escape(best[0])}\s{re.escape(best[1])}(?!\S)")
+            new_wf = {}
             for symbols, freq in word_freq.items():
-                symbol_str = " ".join(symbols)
-                # Replace occurrences of "X Y" -> "XY"
-                new_symbol_str = pattern.sub(best_pair[0] + best_pair[1], symbol_str)
-                new_symbols = tuple(new_symbol_str.split(" "))
-                new_word_freq[new_symbols] = freq + new_word_freq.get(new_symbols, 0)
-            word_freq = new_word_freq
+                s = " ".join(symbols)
+                s_new = pattern.sub(best[0]+best[1], s)
+                new_wf[tuple(s_new.split())] = new_wf.get(tuple(s_new.split()), 0) + freq
+            word_freq = new_wf
 
         # 3) Build final vocabulary of subwords
         subword_set = set()
@@ -590,33 +595,59 @@ class BpeTokenizer(Tokenizer):
 
         # 4) Save vocab & merges to disk
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
-        SettingX.ensure_dirs()
-        (TOKENIZER_PATH / trained_name).mkdir(parents=True, exist_ok=True)
+        
+        try:
+            # Ensure base directories exist
+            SettingX.ensure_dirs()
+            
+            # Create tokenizer directory with parents
+            tokenizer_dir = TOKENIZER_PATH / trained_name
+            tokenizer_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Define paths
+            vocab_path = tokenizer_dir / "vocabulary.json"
+            merges_path = tokenizer_dir / "merges.json"
+            cfg_file = SettingX.config_path(trained_name)
+            
+            # Save vocabulary
+            try:
+                with open(str(vocab_path), "w", encoding="utf-8") as vf:
+                    json.dump(subword_list, vf, ensure_ascii=False, indent=2)
+                logger.info(f"Saved vocabulary to {vocab_path}")
+            except OSError as e:
+                logger.error(f"Error saving vocabulary file: {e}")
+                raise
+                
+            # Save merges
+            try:
+                with open(str(merges_path), "w", encoding="utf-8") as mf:
+                    json.dump(merges, mf, ensure_ascii=False, indent=2)
+                logger.info(f"Saved merges to {merges_path}")
+            except OSError as e:
+                logger.error(f"Error saving merges file: {e}")
+                raise
 
-        vocab_path = (TOKENIZER_PATH / trained_name) / "vocabulary.json"
-        merges_path = (TOKENIZER_PATH / trained_name) / "merges.json"
+            # Save config
+            cfg_data = {
+                "trained_tok_name": trained_name,
+                "tokenizer_name": cls.tokenizer_name,
+                "dataset_name": dataset,
+                "max_size": max_size,
+            }
+            
+            try:
+                with open(str(cfg_file), "w", encoding="utf-8") as cf:
+                    yaml.safe_dump(cfg_data, cf, default_flow_style=False)
+                logger.info(f"Saved config to {cfg_file}")
+            except OSError as e:
+                logger.error(f"Error saving config file: {e}")
+                raise
 
-        with open(vocab_path, "w", encoding="utf-8") as vf:
-            json.dump(subword_list, vf, ensure_ascii=False, indent=2)
-
-        with open(merges_path, "w", encoding="utf-8") as mf:
-            json.dump(merges, mf, ensure_ascii=False, indent=2)
-
-        # YAML config
-        cfg_file = SettingX.config_path(trained_name)
-        cfg_data = {
-            "trained_tok_name": trained_name,
-            "tokenizer_name": cls.tokenizer_name,
-            "dataset_name": dataset,
-            "max_size": max_size,
-        }
-        with open(cfg_file, "w", encoding="utf-8") as cf:
-            yaml.safe_dump(cfg_data, cf, default_flow_style=False)
-
-        logger.info(f"BPE tokenizer trained: vocab size={len(subword_list)}, merges={len(merges)}")
-        logger.info(f"  vocab path: {vocab_path!r}")
-        logger.info(f"  merges path: {merges_path!r}")
-
+            logger.info(f"BPE tokenizer trained: vocab size={len(subword_list)}, merges={len(merges)}")
+            
+        except Exception as e:
+            logger.error(f"Failed to train BPE tokenizer: {str(e)}")
+            raise
     def _apply_bpe(self, word: str) -> List[str]:
         """
         Given a single word (string), apply the stored BPE merges iteratively
