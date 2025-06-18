@@ -12,8 +12,8 @@
 
 ## TODO
 
--[ ] backoff
--[ ] laplace smoothing
+-[x] backoff
+-[x] laplace smoothing
 
 ## TODO 2
 
