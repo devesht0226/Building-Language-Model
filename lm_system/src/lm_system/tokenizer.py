@@ -324,7 +324,16 @@ class RuleBasedTokenizer(Tokenizer):
             text
         )
 
-        # 3) Starting quotes
+        # 3) Strip out anything that looks like an emoji (will match any 2- or 3-character Western-style emoticon)
+        #    Eyes: one of `:`, `;`, `8`, `=`; Optional nose: zero or one of -  o  *  '
+        #    Mouth: exactly one of )   ]   (   [   d   D   p   P   /   :   }   {   @   |   \
+        #    This will match emoticons like :) :( :D :P ;D :-) :-/ :'( etc.
+        """text = re.sub(
+            r"[=:;8][\-o\*']?[\)\]\(\[dDpP/\:\}\{@\|\\]", 
+            text
+        )"""
+
+        # 4) Starting quotes
         STARTING_QUOTES = [
             (re.compile(r'^"'), r' `` '),
             (re.compile(r"(``)"), r" \1 "),
@@ -333,7 +342,7 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in STARTING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 4) Punctuation handling
+        # 5) Punctuation handling
         PUNCTUATION = [
             (re.compile(r'([:,])([^\d])'), r' \1 \2'),
             (re.compile(r'([:,])$'), r' \1 '),
@@ -349,15 +358,15 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in PUNCTUATION:
             text = patt.sub(repl, text)
 
-        # 5) Double dashes
+        # 6) Double dashes
         DOUBLE_DASHES = (re.compile(r"--"), r" -- ")
         text = DOUBLE_DASHES[0].sub(DOUBLE_DASHES[1], text)
 
-        # 6) Parentheses and brackets
+        # 7) Parentheses and brackets
         PARENS_BRACKETS = (re.compile(r"[\]\[\(\)\{\}\<\>]"), r" \g<0> ")
         text = PARENS_BRACKETS[0].sub(PARENS_BRACKETS[1], text)
 
-        # 7) Convert parentheses to PTB symbols
+        # 8) Convert parentheses to PTB symbols
         CONVERT_PARENTHESES = [
             (re.compile(r"\("), "-LRB-"),
             (re.compile(r"\)"), "-RRB-"),
@@ -369,7 +378,7 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in CONVERT_PARENTHESES:
             text = patt.sub(f" {repl} ", text)
 
-        # 8) Ending quotes
+        # 9) Ending quotes
         ENDING_QUOTES = [
             (re.compile(r"''"), r" '' "),
             (re.compile(r'"'), r" '' "),
@@ -381,7 +390,7 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in ENDING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 9) Split on whitespace
+        # 10) Split on whitespace
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
@@ -801,7 +810,8 @@ def cli():
 def train(dataset: str, max_size: int, min_freq: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
-
+    Example:
+      python -m lm_system.tokenizer train whitespace --dataset harry-potter --max-size 200
     >>> tokenizer.py train [-- OPTIONS] name
     """
     tokenizer_cls = Tokenizer.get_class(name)
@@ -812,15 +822,14 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
 
 @cli.command(name='build-vocab')
 @click.argument('name', type=str)
-@click.option('--dataset',  '-d', required=True, help="Dataset identifier")
-@click.option('--max-size', '-m', default=50000, help="Max vocab size")
+@click.option('--dataset', '-d', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.`')
+@click.option('--max-size', '-m', type=int, default=50000, help='The maximum size of the vocabulary')
 def build_vocab(name: str, dataset: str, max_size: int):
     """
     Build a static vocabulary for a rule-based tokenizer.
 
     Example:
-      python -m lm_system.tokenizer build-vocab rulebased \
-             --dataset harry-potter --max-size 200
+      python -m lm_system.tokenizer build-vocab rulebased --dataset harry-potter --max-size 200
     """
     tokenizer_cls = Tokenizer.get_class(name)
     if not hasattr(tokenizer_cls, 'build_ptb_vocab'):
