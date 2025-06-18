@@ -384,7 +384,7 @@ class GutenbergProjectDataset(Dataset):
 
     def __init__(self):
         super().__init__()
-        self.file_path = cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz"
+        self.file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
         self.documents = []
         self.current_index = 0
 
@@ -396,8 +396,9 @@ class GutenbergProjectDataset(Dataset):
             with gzip.open(self.file_path, 'rt', encoding='utf-8', errors='ignore') as f:
                 count = 0
                 for line in f:
-                    if count >= 100:
-                        break
+                    # if count >= 100:
+                    #     break
+                    
 
                     line = line.strip()
                     if not line:
@@ -504,10 +505,14 @@ class GutenbergProjectDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-        return (cfg.DATA_PATH / "gutenberg-corpus-09-2020.jsonl.gz").exists()
+        return (cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz").exists()
+    
 
-    def save_to_json(self, filename="gutenberg_1_sample.json.gz"):
-        path = cfg.DATA_PATH / filename
+    # def save_to_json(self, filename="gutenberg_1_sample.json.gz"):
+    # def save_to_json(self, filename="gutenberg_2_sample.json.gz"):
+    def save_to_json(self, filename="gutenberg_sample_all.json.gz"):
+        path = cfg.DATA_PATH / self.dataset_name / filename
+        (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
         try:
             data = {
                 "dataset_info": {
@@ -529,9 +534,12 @@ class GutenbergProjectDataset(Dataset):
         except Exception as e:
             logger.error(f"Saving failed: {e}")
 
-    def save_to_text(self, filename="gutenberg_1_sample.txt"):
+    # def save_to_text(self, filename="gutenberg_1_sample.txt"):
+    # def save_to_text(self, filename="gutenberg_2_sample.txt"):
+    def save_to_text(self, filename="gutenberg_sample_all.txt"):
         """Save the cleaned texts as one big text file"""
-        path = cfg.DATA_PATH / filename
+        path = cfg.DATA_PATH / self.dataset_name / filename
+        (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
         try:
             with open(path, 'w', encoding='utf-8') as f:
                 for doc in self.documents:
@@ -542,7 +550,6 @@ class GutenbergProjectDataset(Dataset):
 
         except Exception as e:
             logger.error(f"Saving plain text failed: {e}")
-
 
 
 
@@ -584,10 +591,23 @@ class HarryPotterDataset(Dataset):
         """Check if the dataset file exists in shared storage"""
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
+def count_gutenberg_docs():
+    file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
+    count = 0
+    try:
+        with gzip.open(file_path, 'rt', encoding='utf-8', errors='ignore') as f:
+            for _ in f:
+                count += 1
+        print(f"Gutenberg corpus contains {count} documents.")
+    except Exception as e:
+        print(f"Filed to count documents: {e}")
 
 if __name__ == "__main__":
     print('Available Datasets: ')
     print(Dataset.available())
+
+    count_gutenberg_docs()
+
     logger.info("Starting Gutenberg dataset processing")
 
     dataset = Dataset.get("gutenberg")
