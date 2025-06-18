@@ -32,10 +32,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from torch.utils.data import DataLoader, Dataset as TorchDataset
+from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data
+from lm_system.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import SettingX
 from lm_system.models.model import Model
@@ -58,47 +58,7 @@ DEFAULT_MAX_VOCAB_SIZE = 50000
 DEFAULT_RNN_TYPE = "gru"  # Options: "gru", "lstm", "simple"
 
 
-class RNNDataset(TorchDataset):
-    """PyTorch Dataset for RNN language modeling.
-    
-    Creates sequence pairs for training. Each sample consists of a sequence of tokens
-    and the shifted sequence for next token prediction.
-    """
-    
-    def __init__(self, token_ids: List[int], seq_length: int):
-        """Initialize the dataset.
-        
-        Args:
-            token_ids: List of all token IDs from the corpus
-            seq_length: Length of sequences for prediction
-        """
-        self.token_ids = token_ids
-        self.seq_length = seq_length
-        
-        # Create input-target sequence pairs
-        self.samples = []
-        for i in range(0, len(token_ids) - seq_length, 1):
-            # Input sequence
-            input_seq = token_ids[i:i + seq_length]
-            # Target sequence (shifted by one for next token prediction)
-            target_seq = token_ids[i + 1:i + seq_length + 1]
-            self.samples.append((input_seq, target_seq))
-
-    def __len__(self):
-        """Return the number of sequence pairs available for training."""
-        return len(self.samples)
-
-    def __getitem__(self, idx):
-        """Get a single training sample.
-        
-        Args:
-            idx: Index of the sample to retrieve
-            
-        Returns:
-            tuple: (input_tensor, target_tensor)
-        """
-        input_seq, target_seq = self.samples[idx]
-        return torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
+# RNNDataset is now implemented in dataset.py as ChunkedDataset with mode="rnn"
 
 
 class RNNNetwork(nn.Module):
@@ -520,18 +480,16 @@ class RNNModel(Model):
         Returns:
             Tuple of (DataLoader, vocab_size)
         """
-        # Use the existing prepare_model_data function for tokenization and vocabulary building
-        filtered_token_ids, vocab_size, vocab = prepare_model_data(
-            dataset_name=dataset_name, 
-            tokenizer=tokenizer, 
+        # Use centralized data preparation function
+        train_loader, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="rnn",
+            batch_size=batch_size,
+            seq_length=seq_length,
             max_vocab_size=max_vocab_size,
             chunk_size=chunk_size
         )
-        
-        # Create RNN dataset from the tokenized data
-        train_dataset = RNNDataset(filtered_token_ids, seq_length)
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        
         self.vocab = vocab
         return train_loader, vocab_size
     
@@ -719,45 +677,3 @@ class RNNModel(Model):
             True if the model class is available, False otherwise
         """
         return True
-
-    def _batched_evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Efficient batched evaluation for RNN models."""
-        dataset = Dataset.get(dataset_name)
-        total_log_likelihood = 0.0
-        total_tokens = 0
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            if len(tokens) < 2:
-                continue
-            input_seqs = []
-            target_seqs = []
-            for i in range(1, len(tokens)):
-                input_seqs.append(tokens[:i])
-                target_seqs.append(tokens[i])
-            if not input_seqs:
-                continue
-            # Pad input sequences to the same length
-            max_len = max(len(seq) for seq in input_seqs)
-            padded_inputs = [([0] * (max_len - len(seq)) + seq) for seq in input_seqs]
-            input_tensor = torch.tensor(padded_inputs, dtype=torch.long).to(self.device)
-            target_tensor = torch.tensor(target_seqs, dtype=torch.long).to(self.device)
-            self.network.eval()
-            with torch.no_grad():
-                logits, _ = self.network(input_tensor)
-                # Only use the last output for each sequence
-                last_logits = logits[range(len(target_seqs)), -1, :]
-                probs = F.softmax(last_logits, dim=-1)
-                chosen_probs = probs[range(len(target_seqs)), target_tensor]
-                total_log_likelihood += torch.log(chosen_probs + 1e-10).sum().item()
-                total_tokens += len(target_seqs)
-        if total_tokens == 0:
-            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
-        avg_log_likelihood = total_log_likelihood / total_tokens
-        perplexity = np.exp(-avg_log_likelihood)
-        return {
-            'perplexity': perplexity,
-            'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
-        }

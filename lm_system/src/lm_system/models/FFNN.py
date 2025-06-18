@@ -32,10 +32,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
-from torch.utils.data import DataLoader, Dataset as TorchDataset
+from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, prepare_model_data, StreamingFFNNDataset
+from lm_system.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import SettingX
 from lm_system.models.model import Model
@@ -57,45 +57,7 @@ DEFAULT_EPOCHS = 5
 DEFAULT_MAX_VOCAB_SIZE = 50000
 
 
-class FFNNDataset(TorchDataset):
-    """PyTorch Dataset for FFNN language modeling.
-    
-    Creates context-target pairs for training. Each sample consists of a context 
-    window of tokens and the target next token.
-    """
-    
-    def __init__(self, token_ids: List[int], context_size: int):
-        """Initialize the dataset.
-        
-        Args:
-            token_ids: List of all token IDs from the corpus
-            context_size: Size of context window for prediction
-        """
-        self.token_ids = token_ids
-        self.context_size = context_size
-        
-        # Create context-target pairs
-        self.samples = []
-        for i in range(context_size, len(token_ids)):
-            context = token_ids[i - context_size:i]
-            target = token_ids[i]
-            self.samples.append((context, target))
-    
-    def __len__(self):
-        """Return the number of context-target pairs available for training."""
-        return len(self.samples)
-    
-    def __getitem__(self, idx):
-        """Get a single training sample.
-        
-        Args:
-            idx: Index of the sample to retrieve
-            
-        Returns:
-            tuple: (context_tensor, target_tensor)
-        """
-        context, target = self.samples[idx]
-        return torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
+# FFNNDataset is now implemented in dataset.py as ChunkedDataset with mode="ffnn"
 
 
 class FFNNNetwork(nn.Module):
@@ -504,37 +466,16 @@ class FFNNModel(Model):
             max_vocab_size: Maximum vocabulary size
             chunk_size: Number of documents to process per chunk (default: 100)
         """
-        
-        # Check if dataset is large or small
-        dataset = Dataset.get(dataset_name)
-        is_large = dataset.is_large_dataset(threshold=1000)
-        
-        if is_large:
-            # Large dataset: Use streaming approach
-            logger.info("Using STREAMING approach for large dataset")
-            
-            # Get vocab using existing prepare_model_data function (minimal processing)
-            _, vocab_size, vocab = prepare_model_data(dataset_name, tokenizer, max_vocab_size, chunk_size=1)
-            
-            # Create streaming dataset that yields context-target pairs directly
-            streaming_dataset = StreamingFFNNDataset(dataset_name, tokenizer, context_size, vocab)
-            train_loader = DataLoader(streaming_dataset, batch_size=batch_size)
-            
-        else:
-            # Small dataset: Use chunking approach (current implementation)
-            logger.info("Using CHUNKING approach for small dataset")
-            
-            # Use external data preparation with chunking support
-            filtered_token_ids, vocab_size, vocab = prepare_model_data(
-                dataset_name=dataset_name, 
-                tokenizer=tokenizer, 
-                max_vocab_size=max_vocab_size,
-                chunk_size=chunk_size
-            )
-            
-            # Create regular FFNNDataset with all tokens in memory
-            train_dataset = FFNNDataset(filtered_token_ids, context_size)
-            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        # Use centralized data preparation function
+        train_loader, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="ffnn",
+            batch_size=batch_size,
+            context_size=context_size,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size
+        )
         
         self.vocab = vocab
         return train_loader, vocab_size
