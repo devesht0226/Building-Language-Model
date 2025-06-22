@@ -279,7 +279,9 @@ def data_preparation(
                     dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
                 )
                 
-            data_loader = DataLoader(streaming_dataset, batch_size=batch_size)
+            # For RNN, maintain sequential order (disable shuffling)
+            shuffle = model_type != "rnn"
+            data_loader = DataLoader(streaming_dataset, batch_size=batch_size, shuffle=shuffle)
             return data_loader, vocab_size, vocab
             
         else:
@@ -299,7 +301,9 @@ def data_preparation(
                     raise ValueError("seq_length must be provided for RNN")
                 train_dataset = ChunkedDataset(all_token_ids, mode="rnn", seq_length=seq_length)
                 
-            data_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+            # For RNN, maintain sequential order (disable shuffling)
+            shuffle = model_type != "rnn"
+            data_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=shuffle)
             return data_loader, vocab_size, vocab
     
     else:
