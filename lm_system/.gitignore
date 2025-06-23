@@ -3,7 +3,7 @@ generated/
 wandb/
 *.svg
 src/lm_system/setting.yaml
-
+logs/
 
 # Editors
 .vscode/
