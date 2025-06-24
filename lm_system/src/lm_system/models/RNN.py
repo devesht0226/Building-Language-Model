@@ -418,8 +418,15 @@ class RNNModel(Model):
         total_loss = 0
         num_batches = len(train_loader)
         
+        # Define a reset interval for hidden states (standard practice to avoid 
+        # error accumulation over very long sequences)
+        reset_interval = 100  # Reset every 100 batches
+        
         for epoch in range(epochs):
             epoch_loss = 0
+            
+            # Initialize hidden state at the beginning of each epoch
+            hidden = None
             
             for batch_idx, (inputs, targets) in enumerate(train_loader):
                 inputs = inputs.to(model.device)
@@ -427,8 +434,18 @@ class RNNModel(Model):
                 
                 optimizer.zero_grad()
                 
-                # Forward pass - start fresh for each batch (standard approach)
-                logits, _ = model.network(inputs, hidden=None)
+                # Forward pass - using previous hidden state if available
+                logits, new_hidden = model.network(inputs, hidden=hidden)
+                
+                # Detach hidden state to prevent backprop through entire history
+                if isinstance(new_hidden, tuple):  # LSTM returns (hidden, cell)
+                    hidden = tuple(h.detach() for h in new_hidden)
+                else:
+                    hidden = new_hidden.detach()
+                
+                # Periodically reset hidden state to prevent error accumulation
+                if (batch_idx + 1) % reset_interval == 0:
+                    hidden = None
                 
                 # Reshape for loss calculation
                 logits_flat = logits.view(-1, vocab_size)
@@ -494,27 +511,60 @@ class RNNModel(Model):
         return train_loader, vocab_size
     
     def get_token_probabilities_for_document(self, tokens: list) -> list:
-        """Return a list of probabilities for each token position in the document (batched RNN logic)."""
+        """Return a list of probabilities for each token position in the document.
+        
+        Uses a standard RNN evaluation approach with chunked processing and hidden state
+        propagation between chunks to efficiently handle documents of any length without
+        redundant computation.
+        
+        Args:
+            tokens: List of token IDs representing the document
+            
+        Returns:
+            list: Probabilities for each token position (from position 1 onward)
+        """
         if len(tokens) < 2:
             return []
-        input_seqs = []
-        target_seqs = []
-        for i in range(1, len(tokens)):
-            input_seqs.append(tokens[:i])
-            target_seqs.append(tokens[i])
-        if not input_seqs:
-            return []
-        max_len = max(len(seq) for seq in input_seqs)
-        padded_inputs = [([0] * (max_len - len(seq)) + seq) for seq in input_seqs]
-        input_tensor = torch.tensor(padded_inputs, dtype=torch.long).to(self.device)
-        target_tensor = torch.tensor(target_seqs, dtype=torch.long).to(self.device)
-        self.network.eval()
-        with torch.no_grad():
-            logits, _ = self.network(input_tensor)
-            last_logits = logits[range(len(target_seqs)), -1, :]
-            probs = torch.softmax(last_logits, dim=-1)
-            chosen_probs = probs[range(len(target_seqs)), target_tensor]
-            return chosen_probs.cpu().numpy().tolist()
+        
+        # Standard chunk size for efficient processing
+        chunk_size = 512
+        probs = []
+        
+        # Initial hidden state
+        hidden = None
+        
+        # Process document in chunks, maintaining hidden state between chunks
+        for chunk_start in range(0, len(tokens) - 1, chunk_size):
+            # Determine end of current chunk
+            chunk_end = min(chunk_start + chunk_size + 1, len(tokens))
+            
+            # Get tokens for this chunk (include one extra for target)
+            chunk_tokens = tokens[chunk_start:chunk_end]
+            
+            # Convert to tensor with batch dimension
+            input_tensor = torch.tensor([chunk_tokens[:-1]], dtype=torch.long).to(self.device)
+            target_tensor = torch.tensor(chunk_tokens[1:], dtype=torch.long).to(self.device)
+            
+            # Process through network, carrying forward hidden state
+            self.network.eval()
+            with torch.no_grad():
+                logits, hidden = self.network(input_tensor, hidden)
+                
+                # Get probabilities for each position
+                logits_squeezed = logits.squeeze(0)  # Remove batch dimension
+                probs_tensor = torch.softmax(logits_squeezed, dim=-1)
+                
+                # Extract probability of actual next token for each position
+                chunk_probs = probs_tensor[range(len(target_tensor)), target_tensor].cpu().numpy().tolist()
+                probs.extend(chunk_probs)
+                
+                # Detach hidden state to prevent memory issues
+                if isinstance(hidden, tuple):  # LSTM returns (hidden, cell)
+                    hidden = tuple(h.detach() for h in hidden)
+                else:
+                    hidden = hidden.detach()
+        
+        return probs
     
     def save(self):
         """Save the model to disk with all necessary components.

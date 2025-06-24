@@ -153,9 +153,33 @@ libraries to look at for rule tokenization:
 
 ### TODOs
 
-- Dataset: Gutenberg preprocessing/loading
-- Dataset: Scale English Wikipedia processing (continued)
-- rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do (continue, see week 21)
-- BytePair: finalize (see TODO), train some tokenizers to inspect the vocabulary aso. 
-- FF neural network language model - see TODOs. Include in generation pipeline and generate some text + train larger ones on slurm
-- RNN - integrate (see how ffnn does it) + deploy on slurm
+- Dataset: Gutenberg preprocessing
+-[x] Dataset: Scale English Wikipedia processing (continued) -> maybe remove "see also, references, citations, further reading, external links"
+-[x] rule-based tokenizer: check what nltk/textblob/spacy english tokenizers do (continue, see week 21)
+-[x] BytePair: finalize (see TODO), train some tokenizers to inspect the vocabulary aso. 
+-[x] FF neural network language model - see TODOs. Include in generation pipeline and generate some text + train larger ones on slurm
+-[x] RNN - integrate (see how ffnn does it) + deploy on slurm
+
+
+# Week 24
+
+- Skipped because Matti was not there
+
+
+# Week 25
+
+### NOTES
+
+- Absent: Shubham (excused)
+- https://docs.python.org/3/library/mmap.html
+
+
+### TODOs
+
+- Dataset: Gutenberg preprocessing
+- Good-Turing: intial research (how it works, how to implement for n-gram LMs)
+- rule-based tokenizer: splitting punctuation
+- BytePair: fix errors, character or byte based BPE?
+- FFNN, RNN - training on slurm
+- ngram models - efficiency with large datasets? - what and how are the data saved. memory complexity while smoothing? keep large n-gram database in memory. What to do when we cant keep thin in main memory -> memorymap?
+

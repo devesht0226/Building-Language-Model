@@ -1,6 +1,0 @@
-model_name: ngram
-n: 2
-smoothing_method: laplace
-tokenizer_type: whitespace
-trained_model_name: test-ngram-2-dev
-trained_tokenizer_name: test-tokenizer
