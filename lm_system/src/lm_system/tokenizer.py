@@ -312,28 +312,12 @@ class RuleBasedTokenizer(Tokenizer):
         A simple regex‐based approximation of PTB tokenization:
         splits words and punctuation into separate tokens.
         """
-        # 1) Remove email addresses (anything like foo@bar.baz)
-        text = re.sub(r'\b[\w\.-]+@[\w\.-]+\.\w+\b', '', text)
 
-        # 2) Strip out anything that looks like a phone number (7+ digits, with optional “+” and separators)
-        #    This matches E.164 style (+44 20 1234 5678), US style (123-456-7890), 
-        #    or any other grouping like (123)456 7890, 123.456.7890, etc.
-        text = re.sub(
-            r'\+?(?:[ \-\.\(\)]*\d){7,}(?:[ \-\.\(\)]*\d)*', 
-            '', 
-            text
-        )
+        # 0) normalize curly apostrophes
+        text = text.replace("’", "'").replace("‘", "'")
+        text = text.replace("“", '"').replace("”", '"')
 
-        # 3) Strip out anything that looks like an emoji (will match any 2- or 3-character Western-style emoticon)
-        #    Eyes: one of `:`, `;`, `8`, `=`; Optional nose: zero or one of -  o  *  '
-        #    Mouth: exactly one of )   ]   (   [   d   D   p   P   /   :   }   {   @   |   \
-        #    This will match emoticons like :) :( :D :P ;D :-) :-/ :'( etc.
-        """text = re.sub(
-            r"[=:;8][\-o\*']?[\)\]\(\[dDpP/\:\}\{@\|\\]", 
-            text
-        )"""
-
-        # 4) Starting quotes
+        # 1) Starting quotes
         STARTING_QUOTES = [
             (re.compile(r'^"'), r' `` '),
             (re.compile(r"(``)"), r" \1 "),
@@ -342,7 +326,7 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in STARTING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 5) Punctuation handling
+        # 2) Punctuation handling
         PUNCTUATION = [
             (re.compile(r'([:,])([^\d])'), r' \1 \2'),
             (re.compile(r'([:,])$'), r' \1 '),
@@ -352,21 +336,21 @@ class RuleBasedTokenizer(Tokenizer):
                 re.compile(r'([^\.])(\.)([\]\)}>"\']*)\s*$'),
                 r"\1 \2\3 ",
             ),  # Final period, possibly followed by closing punctuation
-            (re.compile(r'[?!]'), r' \g<0> '),
+            (re.compile(r'[?!.]'), r' \g<0> '),
             (re.compile(r"([^'])' "), r"\1 ' "),
         ]
         for patt, repl in PUNCTUATION:
             text = patt.sub(repl, text)
 
-        # 6) Double dashes
+        # 3) Double dashes
         DOUBLE_DASHES = (re.compile(r"--"), r" -- ")
         text = DOUBLE_DASHES[0].sub(DOUBLE_DASHES[1], text)
 
-        # 7) Parentheses and brackets
+        # 4) Parentheses and brackets
         PARENS_BRACKETS = (re.compile(r"[\]\[\(\)\{\}\<\>]"), r" \g<0> ")
         text = PARENS_BRACKETS[0].sub(PARENS_BRACKETS[1], text)
 
-        # 8) Convert parentheses to PTB symbols
+        # 5) Convert parentheses to PTB symbols
         CONVERT_PARENTHESES = [
             (re.compile(r"\("), "-LRB-"),
             (re.compile(r"\)"), "-RRB-"),
@@ -378,19 +362,69 @@ class RuleBasedTokenizer(Tokenizer):
         for patt, repl in CONVERT_PARENTHESES:
             text = patt.sub(f" {repl} ", text)
 
-        # 9) Ending quotes
+        # 6) Ending quotes
         ENDING_QUOTES = [
             (re.compile(r"''"), r" '' "),
             (re.compile(r'"'), r" '' "),
-            (re.compile(r"([^' ])('s) "), r"\1 \2 "),
-            (re.compile(r"([^' ])('m) "), r"\1 \2 "),
-            (re.compile(r"([^' ])('d) "), r"\1 \2 "),
-            (re.compile(r"([^' ])('ll|'LL|'re|'RE|'ve|'VE|n't|N'T) "), r"\1 \2 "),
+            (re.compile(r"([^' ])('s)\b"), r"\1 \2 "),
+            (re.compile(r"([^' ])('m)\b"), r"\1 \2 "),
+            (re.compile(r"([^' ])('d)\b"), r"\1 \2 "),
+            (re.compile(r"([^' ])('ll|'LL|'re|'RE|'ve|'VE|n't|N'T)\b"), r"\1 \2 "),
         ]
         for patt, repl in ENDING_QUOTES:
             text = patt.sub(repl, text)
 
-        # 10) Split on whitespace
+        # 7) Remove email addresses (anything like foo@bar.baz)
+        # https://www.regular-expressions.info/email.html
+        text = re.sub(r'\b[\w\.-]+@[\w\.-]+\.\w+\b', '', text)
+
+        # 8) Strip out anything that looks like a phone number (7+ digits, with optional “+” and separators)
+        #    This matches E.164 style (+44 20 1234 5678), US style (123-456-7890), 
+        #    or any other grouping like (123)456 7890, 123.456.7890, etc.
+        # stackoverflow.com/questions/49887511
+        text = re.sub(
+            r'\+?(?:[ \-\.\(\)]*\d){7,}(?:[ \-\.\(\)]*\d)*', 
+            '', 
+            text
+        )
+
+        # 9) Strip out any emoticon or kaomoji (2–3 char Western‐style emoticons like :) :D :-/ :'(
+        #    plus a broad set of multi‐char “pixel‐art” faces from ygorg/Emoticon_Regex)
+        # optional “hat” decorations above the face (e.g. *<, 3>, (), etc.)
+        # common eye shapes (ASCII, letters, symbol variants) or the special '(:)'
+        # optional “nose” characters: hyphen, apostrophe, o, caret, tilde
+        # mouth shapes: parentheses, brackets, letters, and various symbols
+        # “pixel‐art” kaomoji: multi‐character sequences like <3, (づ｡◕‿‿◕｡)づ, []==[], etc.
+        # https://github.com/ygorg/Emoticon_Regex/blob/master/README.md
+        _hat = r"(?:\*?[03<>]|\(\)|3>)"
+        _eyes = r"(?:[¦\|:;=38BEXxz@%+]|\(:\))"
+        _nose = r"[-'o^~]"
+        _mouth = r"[\)\(\|\]\[}{>3DdQPpOoXxSs@€*$#\/\\°~]"
+        _pixelart = (
+            r"<(?:/|\\)?3"
+            r"|&\[ \]"
+            r"|\[]==\[]"
+            r"|\(___\(--#"
+            r"|>°\)"
+            r"|><"
+            r"|69"
+            r"|\(\.\\°\)"
+            r"|\([_ ][Y¤\)()][_ ]\)"
+            r"|\( [o\.] (?:\)\(|Y) [o\.] \)"
+            r"|(?:\(_\)_\)|[c83])=+[D3]"
+            r"|{\('\)}"
+            r"|_@_/"
+            r"|i@_"
+            r"|@}[->',]+"
+        )
+        kaomoji = re.compile(rf"(?:{_hat}?{_eyes}'?{_nose}?{_mouth}|{_pixelart})")
+        text = kaomoji.sub("", text)
+
+        # 10) Strip out any “unknown” kaomoji in parentheses (ASCII or full-width)
+        generic_kaomoji = re.compile(r'(?:\(|（)[^()\s]{2,15}(?:\)|）)')
+        text = generic_kaomoji.sub("", text)
+
+        # 11) Split on whitespace
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
@@ -551,7 +585,7 @@ class BpeTokenizer(Tokenizer):
                 self.bpe_merges = json.load(mf)
         else:
             logger.warning(f"BPE merges not found for '{trained_tok_name}'")
-            #self.bpe_merges = []
+            #self.bpe_merges = []"""
 
     @classmethod
     def train(cls, dataset: str, max_size: int = 50000, **kwargs) -> None:
@@ -680,6 +714,7 @@ class BpeTokenizer(Tokenizer):
         except Exception as e:
             logger.error(f"Failed to train BPE tokenizer: {str(e)}")
             raise
+        
     def _apply_bpe(self, word: str) -> List[str]:
         """
         Given a single word (string), apply the stored BPE merges iteratively
@@ -835,6 +870,26 @@ def build_vocab(name: str, dataset: str, max_size: int):
     if not hasattr(tokenizer_cls, 'build_ptb_vocab'):
         raise click.UsageError(f"Tokenizer '{name}' does not support build-vocab")
     tokenizer_cls.build_ptb_vocab(dataset, max_size)
+
+# For testing decode function
+# Example:
+#      python -m lm_system.tokenizer decode bpe-shakespeare-20000 "The quick brown fox"
+@cli.command()
+@click.argument("name", type=str, metavar="TOKENIZER")
+@click.argument("text", type=str, metavar="TEXT")
+def decode(name: str, text: str):
+    """
+    Decode a piece of text using a trained tokenizer.
+
+    Example:
+      python -m lm_system.tokenizer decode bpe-harry-potter-20000 "The quick brown fox"
+    """
+    # figure out whether it's a rulebased, whitespace, or bpe tokenizer
+    # by splitting the name on '-' and taking the prefix
+    prefix = name.split("-", 1)[0]
+    tok = Tokenizer.get(prefix, trained_tok_name=name)
+    enc = tok(text)
+    print(tok.decode(enc))
 
 
 if __name__ == "__main__":
