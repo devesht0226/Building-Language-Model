@@ -168,7 +168,8 @@ def data_preparation(
     seq_length: int = None,   # For RNN
     max_vocab_size: int = None,
     chunk_size: int = 100,
-    threshold: int = 1000
+    threshold: int = 1000,
+    streaming_mode: bool = False  # Use streaming approach for large datasets
 ):
     """Unified data preparation function for all model types.
     
@@ -250,8 +251,25 @@ def data_preparation(
     
     # For NGram, we always need all token IDs
     if model_type == "ngram":
-        all_token_ids = get_token_ids()
-        return all_token_ids, vocab_size, vocab
+        if streaming_mode:
+            # Return generator instead of loading all data
+            def token_stream():
+                dataset = Dataset.get(dataset_name)
+                for document in dataset:
+                    encoding = tokenizer(document, add_special_tokens=False)
+                    ids = encoding['input_ids'].tolist()
+                    tokens = ids[0] if isinstance(ids[0], list) else ids
+                    yield tokens
+            
+            # Get vocabulary size from tokenizer
+            vocab = set(tokenizer.token_to_id.values())
+            vocab_size = len(vocab)
+            
+            return token_stream(), vocab_size, vocab
+        else:
+            # Original behavior for backward compatibility
+            all_token_ids = get_token_ids() 
+            return all_token_ids, vocab_size, vocab
     
     # For neural models, check if dataset is large or small
     elif model_type in ["ffnn", "rnn"]:
