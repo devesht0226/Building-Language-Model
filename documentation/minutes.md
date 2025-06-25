@@ -177,9 +177,23 @@ libraries to look at for rule tokenization:
 ### TODOs
 
 - Dataset: Gutenberg preprocessing
-- Good-Turing: intial research (how it works, how to implement for n-gram LMs)
-- rule-based tokenizer: splitting punctuation
-- BytePair: fix errors, character or byte based BPE?
+- Good-Turing: initial research (how it works, how to implement for n-gram LMs)
+-[x] rule-based tokenizer: splitting punctuation
+-[x] BytePair: fix errors, character or byte based BPE?
 - FFNN, RNN - training on slurm
 - ngram models - efficiency with large datasets? - what and how are the data saved. memory complexity while smoothing? keep large n-gram database in memory. What to do when we cant keep thin in main memory -> memorymap?
 
+
+# Week 26
+
+### NOTES
+
+- Absent: Hevin (excused), Asker (excused)
+
+
+### TODOs
+
+- Dataset: Gutenberg preprocessing
+- Good-Turing: initial research (how it works, how to implement for n-gram LMs)
+- FFNN, RNN - training on slurm
+- ngram models - train some models of different sizes, time and memory tests
