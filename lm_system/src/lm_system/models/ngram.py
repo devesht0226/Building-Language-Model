@@ -425,42 +425,88 @@ class NgramModel(Model):
         :rtype: NgramModel
         """
         # Create a new instance of the model
+        # Create model instance
         model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method)
         
-        logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
+        logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}' using streaming...")
         
-        # Store the trained tokenizer name if available
+        # Store tokenizer info
         model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Use the centralized data preparation function
-        all_token_ids, vocab_size, vocab = data_preparation(
-            dataset_name=dataset_name,
-            tokenizer=tokenizer,
-            model_type="ngram",
-            max_vocab_size=max_vocab_size
-        )
+        # Initialize vocabulary tracking
+        token_freq = {}  # Track token frequencies for vocabulary selection
+        total_documents = 0
         
-        # Use the tokenizer's vocabulary
-        model.vocab = vocab
+        # PHASE 1: Stream through dataset to build vocabulary
+        logger.info("Phase 1: Building vocabulary from streaming data...")
+        dataset = Dataset.get(dataset_name)
         
-        # Count n-grams using the processed tokens
-        for i, token_id in enumerate(all_token_ids):
-            # Update unigram count
-            model._update_ngram_count((token_id,))
+        for doc_idx, document in enumerate(dataset):
+            # Process one document at a time
+            encoding = tokenizer(document, add_special_tokens=False)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
             
-            # Update higher-order n-gram counts
-            for order in range(2, model.n + 1):
-                if i >= order - 1:
-                    ngram = tuple(all_token_ids[i-(order-1):i+1])
-                    model._update_ngram_count(ngram)
+            # Update token frequencies
+            for token_id in tokens:
+                token_freq[token_id] = token_freq.get(token_id, 0) + 1
+            
+            total_documents += 1
+            
+            if (doc_idx + 1) % 100 == 0:
+                logger.info(f"Processed {doc_idx + 1} documents for vocabulary building...")
         
-        # Generate a trained model name with the requested format
+        # Select vocabulary based on frequency (keeping top max_vocab_size tokens)
+        sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
+        vocab_tokens = [token for token, freq in sorted_tokens[:max_vocab_size]]
+        model.vocab = set(vocab_tokens)
+        
+        logger.info(f"Built vocabulary of size {len(model.vocab)} from {total_documents} documents")
+        
+        # PHASE 2: Stream through dataset again to count n-grams
+        logger.info("Phase 2: Counting n-grams from streaming data...")
+        dataset = Dataset.get(dataset_name)  # Reset iterator
+        
+        for doc_idx, document in enumerate(dataset):
+            # Process one document at a time
+            encoding = tokenizer(document, add_special_tokens=False)
+            ids = encoding['input_ids'].tolist()
+            tokens = ids[0] if isinstance(ids[0], list) else ids
+            
+            # Filter tokens to only include those in our vocabulary
+            filtered_tokens = [t for t in tokens if t in model.vocab]
+            
+            # Count n-grams in this document
+            model._count_ngrams_in_document(filtered_tokens)
+            
+            if (doc_idx + 1) % 100 == 0:
+                logger.info(f"Processed {doc_idx + 1} documents for n-gram counting...")
+        
+        # Generate trained model name
         model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
         
-        logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
+        logger.info(f"Training completed. Vocabulary size: {len(model.vocab)}")
         model._save()
         
         return model
+    
+    def _count_ngrams_in_document(self, tokens: List[int]):
+        """Count n-grams within a single document and update model counts.
+        
+        This processes one document at a time to avoid memory issues.
+        """
+        if len(tokens) < 1:
+            return
+        
+        # Count unigrams
+        for token_id in tokens:
+            self._update_ngram_count((token_id,))
+        
+        # Count higher-order n-grams
+        for order in range(2, self.n + 1):
+            for i in range(len(tokens) - order + 1):
+                ngram = tuple(tokens[i:i + order])
+                self._update_ngram_count(ngram)
 
     def save(self, path: Optional[str] = None):
         """Public method to save the model, as required by the Model base class."""
