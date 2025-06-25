@@ -38,7 +38,7 @@ from lm_system.dataset import Dataset, data_preparation
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
-from memory_mapped_storage import MemoryMappedNgramStorage, estimate_storage_requirements, recommend_storage_type
+from lm_system.memory_mapped_storage import MemoryMappedNgramStorage, estimate_storage_requirements, recommend_storage_type
 
 
 # Use centralized logging
@@ -1016,6 +1016,16 @@ class NgramModel(Model):
         if self.storage_type == "mmap" and hasattr(self.storage_backend, 'flush'):
             self.storage_backend.flush()
             logger.info("Memory-mapped storage flushed to disk")
+
+    def save(self, path: Optional[str] = None):
+        """Public method to save the model, as required by the Model base class."""
+        # The path parameter is for future extensibility, currently we use the internal logic
+        self._save()
+
+    def load(self, path: Optional[str] = None):
+        """Public method to load the model, as required by the Model base class."""
+        # The path parameter is for future extensibility, currently we use the internal logic
+        self._load()
 
 
     
