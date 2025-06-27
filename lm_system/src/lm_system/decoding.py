@@ -15,15 +15,11 @@ Usage examples:
 
 import torch
 import torch.nn.functional as F
-import numpy as np
 from abc import ABC, abstractmethod
-from typing import List, Optional, Tuple, Dict, Union, Any
-
+from typing import List, Optional, Dict, Any
 
 
 # BASE CLASSES
-
-
 class Decoder(ABC):
     """Base class for all decoding strategies."""
     
@@ -42,17 +38,28 @@ class Decoder(ABC):
             ValueError: If no decoding strategy with the given name exists
         """
         # Search through all decoder subclasses
-        all_decoder_classes = (
-            SamplingMethod.__subclasses__() + 
-            ScoringMethod.__subclasses__() + 
-            [BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive]  # Individual strategies
-        )
-        
+        all_decoder_classes = []
+        all_decoder_classes.extend(SamplingMethod.__subclasses__())
+        all_decoder_classes.extend(ScoringMethod.__subclasses__())
+        all_decoder_classes.extend([BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive])
+
         for decoder_class in all_decoder_classes:
-            if hasattr(decoder_class, 'sampling_name') and method_name == decoder_class.sampling_name:
+            if hasattr(decoder_class, 'name') and method_name == decoder_class.name:
                 return decoder_class(**kwargs)
         raise ValueError(f"No registered decoding strategy with name '{method_name}'")
     
+    @classmethod
+    def available(cls) -> List[Dict[str, Any]]:
+        """Get all available decoding strategies.
+        
+        Returns:
+            List of dictionaries with strategy names and descriptions
+        """
+        return {
+            "strategies": SamplingMethod.available(),
+            "scoring": ScoringMethod.available(),
+        }
+
     @abstractmethod
     def __call__(self, logits: torch.Tensor) -> int:
         """Decode the next token from logits.
@@ -68,24 +75,42 @@ class Decoder(ABC):
 
 class SamplingMethod(Decoder):
     """Base class for pure sampling strategies."""
-    pass
+    @classmethod
+    def available(cls) -> List[Dict[str, Any]]:
+        """Get all available sampling methods.
+
+        Returns:
+            List of dictionaries with sampling method names and descriptions
+        """
+        return [
+            {"name": subclass.name, "description": subclass.__doc__, 'parameters': subclass.parameters}
+            for subclass in cls.__subclasses__()
+        ]
 
 
 class ScoringMethod(Decoder):
     """Base class for scoring strategies."""
-    pass
+    @classmethod
+    def available(cls) -> List[Dict[str, Any]]:
+        """Get all available sampling methods.
 
+        Returns:
+            List of dictionaries with sampling method names and descriptions
+        """
+        return [
+            {"name": subclass.name, "description": subclass.__doc__, 'parameters': subclass.parameters}
+            for subclass in cls.__subclasses__()
+        ]
 
 
 # SAMPLING METHODS
-
-
 class GreedySampling(SamplingMethod):
     """Greedy sampling strategy.
     
     Always selects the token with highest probability.
     """
-    sampling_name = "greedy"
+    name = "greedy"
+    parameters = {}
     
     def __init__(self):
         """Initialize greedy sampling."""
@@ -109,8 +134,6 @@ class GreedySampling(SamplingMethod):
 
 
 # SCORING METHODS
-
-
 class TemperatureSampling(ScoringMethod):
     """Temperature-based sampling strategy.
     
@@ -120,7 +143,10 @@ class TemperatureSampling(ScoringMethod):
     Higher temperature (>1.0) makes the distribution more uniform (more random).
     Lower temperature (<1.0) makes the distribution more peaked (less random).
     """
-    sampling_name = "temperature"
+    name = "temperature"
+    parameters = {
+        "temperature": (0,3)
+        }
     
     def __init__(self, temperature: float = 1.0):
         """Initialize temperature sampling.
@@ -166,7 +192,10 @@ class TopKSampling(ScoringMethod):
     
     Samples from the top K most likely tokens.
     """
-    sampling_name = "top_k"
+    name = "top_k"
+    parameters = {
+        "k": (0, 1000)
+        }
     
     def __init__(self, k: int = 50, temperature: float = 1.0):
         """Initialize Top-K sampling.
@@ -223,7 +252,10 @@ class TopPSampling(ScoringMethod):
     Samples from the smallest set of tokens whose cumulative probability
     exceeds the threshold P.
     """
-    sampling_name = "top_p"
+    name = "top_p"
+    parameters = {
+        "p": (0, 1)
+        }
     
     def __init__(self, p: float = 0.9, temperature: float = 1.0):
         """Initialize Top-P sampling.
@@ -294,10 +326,7 @@ class TopPSampling(ScoringMethod):
         return next_token_id
 
 
-
 # STRATEGY: BEAM SEARCH
-
-
 class BeamSearch(Decoder):
     """Beam Search strategy.
     
@@ -306,7 +335,12 @@ class BeamSearch(Decoder):
     Note: This implementation is simplified and designed for the Pipeline class.
     It's a stateful sampler that needs to be reset between generation sessions.
     """
-    sampling_name = "beam_search"
+    name = "beam_search"
+    parameters = {
+        "beam_width": (2, 10),
+        "max_length": (1, 100)
+        }
+    
     
     def __init__(self, beam_width: int = 3, max_length: int = 50):
         """Initialize Beam Search.
@@ -390,10 +424,7 @@ class BeamSearch(Decoder):
         return torch.argmax(logits).item()
 
 
-
 # STRATEGY: CONTRASTIVE SEARCH
-
-
 class ContrastiveSearch(Decoder):
     """Contrastive Search sampling strategy.
     
@@ -405,7 +436,11 @@ class ContrastiveSearch(Decoder):
     - alpha controls the balance between model confidence and diversity
     - similarity is measured using cosine similarity between token embeddings
     """
-    sampling_name = "contrastive"
+    name = "contrastive"
+    parameters = {
+        "alpha": (0, 1),
+        "history_size": (1, 100)
+        }
     
     def __init__(self, alpha: float = 0.6, history_size: int = 20, embeddings: Optional[torch.Tensor] = None):
         """Initialize contrastive search.
@@ -554,8 +589,16 @@ class AdaptiveGreedyContrastive(Decoder):
     
     This combines the coherence of greedy decoding with the diversity of contrastive search.
     """
-    sampling_name = "adaptive_greedy_contrastive"
-    
+    name = "adaptive_greedy_contrastive"
+    parameters = {
+        "alpha": (0, 1),
+        "history_size": (1, 100),
+        "repetition_window": (1, 10),
+        "repetition_threshold": (1, 10),
+        "contrastive_duration": (1, 10),
+        "return_patience": (1, 10)
+    }
+
     def __init__(self, 
                  repetition_window: int = 8,
                  repetition_threshold: int = 2, 
@@ -749,10 +792,3 @@ class AdaptiveGreedyContrastive(Decoder):
             "tokens_since_last_repetition": self.tokens_since_last_repetition,
             "recent_tokens": self.generated_tokens[-10:] if self.generated_tokens else []
         }
-
-# BACKWARD COMPATIBILITY
-
-# For backward compatibility, create an alias with the old name
-class Sampling(Decoder):
-    """Backward compatibility class - use Decoder.get() instead."""
-    pass

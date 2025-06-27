@@ -6,7 +6,7 @@ import Icons from 'uikit/dist/js/uikit-icons';
 UIkit.use(Icons);
 
 import { ref } from 'vue'
-const server = ref("https://localhost:8080");
+const server = ref("http://127.0.0.1:8000");
 </script>
 
 <template>

@@ -9,16 +9,11 @@ Usage:
 import lm_system.settings as cfg
 from abc import ABC
 from pathlib import Path
-#from gutenbergpy.gutenbergcache import GutenbergCache
-#from gutenbergpy.textget import get_text_by_id
-#from gutenbergpy.strip_headers import strip_headers_from_etext
 from lm_system.settings import get_logger
 import json
 import gzip
 import re
-import yaml
 import torch
-from lm_system.settings import SettingX
 
 
 logger = get_logger(__name__)
@@ -41,13 +36,13 @@ class Dataset(ABC):
     
     @classmethod
     def available(cls):
-        return [data.dataset_name 
+        return [{"name": data.dataset_name, "description": data.__doc__}
                 for data in cls.__subclasses__()
                 if data.is_available()]
 
     def dataset_size(self, threshold=1000):
         """Determine if dataset is large based on document count.
-        
+        # TODO should be hard-coded for every dataset. Their size does not change.
         Args:
             threshold: Number of documents threshold for large dataset classification
             
@@ -328,10 +323,12 @@ def data_preparation(
         raise ValueError(f"Unsupported model_type: {model_type}")
 
 
-
-
-
 class ShakespeareDataset(Dataset):
+    """The Complete Works of William Shakespeare
+    Size: 4.2M
+    Genre: Plays
+    Source: https://www.gutenberg.org/ebooks/100
+    """
     dataset_name = "shakespeare"
 
     def __init__(self):
@@ -365,9 +362,12 @@ class ShakespeareDataset(Dataset):
         file_path = cfg.DATA_PATH / cls.dataset_name / "tiny_shakespeare.txt"
         return file_path.exists()
 
+
 class DevDataset(Dataset):
-    """The development dataset. 
-    The dataset consists of a small, single file of lorem ipsum
+    """A small test dataset of lorem ipsum text.
+    Size: 29K
+    Genre: Lorem Ipsum
+    Source: https://www.lipsum.com/
     """
     dataset_name = "dev"
 
@@ -398,10 +398,13 @@ class DevDataset(Dataset):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
 
-    
 
 class GutenbergProjectDataset(Dataset):
-
+    """ A collection of the works from Project Gutenberg.
+    Size: 21 GB
+    Genre: Fiction, Poetry
+    Source: A privat mirror of the Project Gutenberg dataset, created in September 2020. https://www.gutenberg.org/
+    """
     dataset_name = "gutenberg"
 
     def __init__(self):
@@ -420,8 +423,6 @@ class GutenbergProjectDataset(Dataset):
                 for line in f:
                     # if count >= 100:
                     #     break
-                    
-
                     line = line.strip()
                     if not line:
                         continue
@@ -529,9 +530,6 @@ class GutenbergProjectDataset(Dataset):
     def is_available(cls):
         return (cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz").exists()
     
-
-    # def save_to_json(self, filename="gutenberg_1_sample.json.gz"):
-    # def save_to_json(self, filename="gutenberg_2_sample.json.gz"):
     def save_to_json(self, filename="gutenberg_sample_all.json.gz"):
         path = cfg.DATA_PATH / self.dataset_name / filename
         (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
@@ -556,8 +554,6 @@ class GutenbergProjectDataset(Dataset):
         except Exception as e:
             logger.error(f"Saving failed: {e}")
 
-    # def save_to_text(self, filename="gutenberg_1_sample.txt"):
-    # def save_to_text(self, filename="gutenberg_2_sample.txt"):
     def save_to_text(self, filename="gutenberg_sample_all.txt"):
         """Save the cleaned texts as one big text file"""
         path = cfg.DATA_PATH / self.dataset_name / filename
@@ -574,24 +570,21 @@ class GutenbergProjectDataset(Dataset):
             logger.error(f"Saving plain text failed: {e}")
 
 
-
 class HarryPotterDataset(Dataset):
-    
+    """ The 7 Harry Potter books by J.K. Rowling.
+    Size: 7 MB
+    Genre: Fiction
+    Source: A privat backup.
+    """
     dataset_name = "harry-potter"
 
     def __init__(self):
         super().__init__()
+        self.documents = []
         # Path to the file in shared storage
-        file_path = cfg.DATA_PATH / self.dataset_name / "01-sorcers-stone.txt"
-        try:
-            self.text = open(file_path, encoding='utf-8').read()
-            self.documents = [self.text]
-            self.current_index = 0
-            logger.info(f"Successfully loaded Harry Potter dataset from {file_path}")
-        except Exception as e:
-            logger.error(f"Failed to load Harry Potter dataset: {str(e)}")
-            self.text = ""
-            self.documents = []
+        for text_file in (cfg.DATA_PATH / self.dataset_name).glob("*.txt"):
+            text = open(text_file, encoding='utf-8').read()
+            self.documents.append(text)
             self.current_index = 0
 
     def __iter__(self):
@@ -613,6 +606,7 @@ class HarryPotterDataset(Dataset):
         """Check if the dataset file exists in shared storage"""
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
+
 def count_gutenberg_docs():
     file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
     count = 0
@@ -623,6 +617,7 @@ def count_gutenberg_docs():
         print(f"Gutenberg corpus contains {count} documents.")
     except Exception as e:
         print(f"Filed to count documents: {e}")
+
 
 if __name__ == "__main__":
     print('Available Datasets: ')

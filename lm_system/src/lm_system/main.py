@@ -20,11 +20,14 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 from fastapi import FastAPI, Query, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from lm_system.pipeline import TextGenerationPipeline
 from lm_system.models import Model
 from lm_system.tokenizer import Tokenizer
+from lm_system.dataset import Dataset
+from lm_system.decoding import Decoder
 import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
@@ -32,7 +35,17 @@ from lm_system.settings import get_logger
 logger = get_logger(__name__)
 
 app = FastAPI(title="Language Model System API", 
-             description="API for text generation using various language models")
+              description="API for text generation using various language models")
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cfg.origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 class GenerationConfig(BaseModel):
     """Configuration model for text generation parameters."""
@@ -47,6 +60,7 @@ class GenerationConfig(BaseModel):
     early_stopping: bool = False
     prompt: str = ""
     tokenizer_name: Optional[str] = None
+
 
 @app.get("/generate")
 async def generate(
@@ -141,6 +155,7 @@ async def generate(
         logger.error(error_msg)
         raise HTTPException(status_code=500, detail=error_msg)
 
+
 @app.get("/config")
 async def config():
     """Return available model configurations and generation options.
@@ -148,37 +163,26 @@ async def config():
     This endpoint provides metadata about available models, tokenizers, and
     generation parameters that can be used with the /generate endpoint.
     
+
     :return: Dictionary containing available models, tokenizers, and generation options
     :rtype: Dict[str, Any]
-    """
-    # Get available models
-    available_models = Model.available()
-    
-    # Get available tokenizers
-    available_tokenizers = [
-        {"name": tokenizer_cls.tokenizer_name, "description": tokenizer_cls.__doc__.split("\n")[0] if tokenizer_cls.__doc__ else ""}
-        for tokenizer_cls in Tokenizer.__subclasses__()
-    ]
-    
-    # Define available generation parameters
-    generation_options = {
-        "max_length": "int (1-100): Maximum number of tokens to generate",
-        "temperature": "float (0.1-2.0): Controls randomness in sampling",
-        "sampling": ["greedy", "top_k", "top_p", "beam"],
-        "top_k": "int: Number of highest probability tokens to keep for top-k sampling",
-        "top_p": "float (0-1): Cumulative probability threshold for nucleus sampling",
-        "num_beams": "int: Number of beams for beam search decoding",
-        "repetition_penalty": "float (1.0+): Penalty for repeating tokens",
-        "no_repeat_ngram_size": "int: Size of n-grams that should not repeat",
-        "early_stopping": "bool: Whether to stop beam search early"
-    }
-    
-    logger.info("Serving configuration options for UI")
+    """    
+    logger.debug("Serving configuration options for UI")
+    # trained_models = Model.configurations()
+    # for model in trained_models:
+    #     model["tokenizers"] = Tokenizer.configurations()
+        
     return {
-        "available_models": available_models,
-        "available_tokenizers": available_tokenizers,
-        "generation_options": generation_options
+        "models": Model.available(),
+        "tokenizers": Tokenizer.available(),
+        "datasets": Dataset.available(),
+        "configurations": {
+            "models": Model.available(),
+            "tokenizers": Tokenizer.available(),
+        },
+        "generation_options": Decoder.available()
     }
+
 
 @app.get("/")
 async def root():

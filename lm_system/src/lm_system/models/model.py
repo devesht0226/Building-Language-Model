@@ -18,16 +18,14 @@ Usage examples:
     >>> logits = model(<input_ids>)
 """
 
-import json
-import pickle
 import yaml
 from abc import ABC, abstractmethod
-from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 import lm_system.settings as cfg
+from lm_system.settings import MODEL_PATH
 from lm_system.dataset import Dataset
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
@@ -37,6 +35,7 @@ logger = get_logger(__name__)
 
 # Small value to avoid log(0) - same as used in ngram.py
 EPSILON = 1e-10
+
 
 class Model(ABC):
     """Abstract base class for all language models.
@@ -79,6 +78,13 @@ class Model(ABC):
 
     @classmethod
     def available(cls) -> List[Dict[str, Any]]:
+        """ Return all registered `Model` subclasses.
+        :return: List of Tokenizer subclasses as dict {name, description}
+        """
+        return [{"name": model.model_name, "description": model.__doc__} for model in cls.__subclasses__()]
+
+    @classmethod
+    def configurations(cls) -> List[Dict[str, Any]]:
         """Return configurations of available models.
         
         Look in the config directory for available model configurations,
@@ -94,22 +100,18 @@ class Model(ABC):
         """
         config_dir = Path(cfg.MODEL_PATH) / "config"
         if not config_dir.exists():
+            logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / "config"} not found.")
             return []
-            
-        configurations = []
-        for config_file in config_dir.glob("*.yaml"):
-            with open(config_file, "r") as f:
-                config = yaml.safe_load(f)
-                model_type = config.get("model_type")
-                
-                # Find the corresponding model class and check if it's available
-                for model_class in cls.__subclasses__():
-                    if model_class.model_name == model_type and model_class.is_available():
-                        # Add the config filename (without extension) as the trained_model_name
-                        config["trained_model_name"] = config_file.stem
-                        configurations.append(config)
-                        break
-                    
+        
+        configurations = [
+            yaml.load(open(settings_file), yaml.Loader)
+            for settings_file in (MODEL_PATH / "config").glob("*.yaml")
+        ]
+
+        # normalize the "name" parameter across all `configurations()` methods
+        for _config in configurations:
+            _config["name"] = _config["model_type"]
+        
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
 
@@ -264,5 +266,3 @@ class Model(ABC):
         :type path: str, optional
         """
         pass
-
-   

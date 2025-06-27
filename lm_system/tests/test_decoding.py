@@ -23,7 +23,7 @@ if src_path not in sys.path:
 from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.pipeline import TextGenerationPipeline
-from lm_system.decoding.decoding import (
+from lm_system.decoding import (
     Decoder, GreedySampling, TemperatureSampling, TopKSampling, 
     TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive
 )

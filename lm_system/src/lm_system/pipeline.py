@@ -33,7 +33,7 @@ from pathlib import Path
 from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
 from lm_system.preprocessor import Preprocessor
-from lm_system.decoding.decoding import Decoder, GreedySampling, TopKSampling, TopPSampling, BeamSearch
+from lm_system.decoding import Decoder, GreedySampling, TopKSampling, TopPSampling, BeamSearch
 import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
@@ -347,12 +347,12 @@ class TextGenerationPipeline(Pipeline):
                 
         elif category == "contrastive":
             if strategy == "contrastive":
-                from lm_system.decoding.decoding import ContrastiveSearch
+                from lm_system.decoding import ContrastiveSearch
                 return ContrastiveSearch(alpha=alpha, history_size=history_size, embeddings=embeddings)
         
         elif category == "hybrid":
             if strategy == "adaptive_greedy_contrastive":
-                from lm_system.decoding.decoding import AdaptiveGreedyContrastive
+                from lm_system.decoding import AdaptiveGreedyContrastive
                 return AdaptiveGreedyContrastive(
                     repetition_window=repetition_window,
                     repetition_threshold=repetition_threshold,

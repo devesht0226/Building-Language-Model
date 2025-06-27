@@ -75,7 +75,6 @@ class Tokenizer(ABC):
                 return tok(**kwargs)
         raise ValueError(f"No registered tokenizer with the name {tokenizer_name}")
     
-
     @classmethod
     def get_class(cls, tokenizer_name) -> type:
         """ Getter. Return the `Tokenizer` subclass with the matching `tokenizer_name`
@@ -85,31 +84,42 @@ class Tokenizer(ABC):
                 return tok
         raise ValueError(f"No registered tokenizer with the name {tokenizer_name}")
 
+    @classmethod
+    def get_configuration(cls, trained_tokenizer_name) -> type:
+        """ Return the configuration of the specific tokenizer
+        """
+        cfg_path = (TOKENIZER_PATH / "config" / f"{trained_tokenizer_name}.yaml")
+        if not cfg_path.exists():
+            raise ValueError(f"No configuration found for tokenizer {trained_tokenizer_name}")
+        return yaml.load(open(cfg_path), yaml.Loader)
 
     @classmethod
-    def available(cls) -> List[str]:
-        """ TODO Right now this only returns the available subclasses, 
-        that means we can only have one version of each tokenizer (some set of parameters/training data)
+    def available(cls) -> List[dict]:
+        """ Return all registered `Tokenizer` subclasses.
+        :return: List of Tokenizer subclasses as dict {name, description}
+        """
+        return [{"name": tok.tokenizer_name, "description": tok.__doc__} for tok in cls.__subclasses__()]
 
-        Instead, it should look in the cache `cfg.TOKENIZER_PATH` which tokenizer configurations are prepared, and return the configuration/id of these. 
-        :return: _description_
-        # TODO load files form config directory and return configurations
-        # Check config directory, load config files, get `trained_tok_name` for each, and check check if they can be loaded
-
+    @classmethod
+    def configurations(cls) -> List[dict]:
+        """ Look in the cache `cfg.TOKENIZER_PATH / config` which tokenizer configurations are prepared, and return the configuration/id of these. 
+        :return: List of dicts with tokenizer configurations.
         """
         if not TOKENIZER_PATH.exists():
             return []
         # each subfolder name is a trained_tok_name, e.g. "whitespace-dev-50000"
         # Filter for directories that follow the pattern <tokenizer_name>-<dataset>-<size>
         # and contain a vocabulary.json file
-        return [
-            d.name for d in TOKENIZER_PATH.iterdir() 
-            if d.is_dir() 
-            and d.name != 'config'  # Exclude the config directory
-            and any(tok.tokenizer_name == d.name.split('-')[0] 
-                   for tok in cls.__subclasses__())
-            and (d / "vocabulary.json").exists()
+        configurations = [
+            yaml.load(open(settings_file), yaml.Loader)
+            for settings_file in (TOKENIZER_PATH / "config").glob("*.yaml")
         ]
+
+        # normalize the "name" parameter across all `configurations()` methods
+        for _config in configurations:
+            _config["name"] = _config["trained_tokenizer_name"]
+        
+        return configurations
 
 
 class WhitespaceTokenizer(Tokenizer):

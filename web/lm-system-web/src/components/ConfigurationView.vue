@@ -5,16 +5,26 @@ const props = defineProps<{
   server?: string
 }>()
 
+// const configuration = ref({
+//   models = [],
+//   "tokenizers": Tokenizer.available(),
+//   "datasets": Dataset.available(),
+//   "configurations": {
+//       "models": Model.available(),
+//       "tokenizers": Tokenizer.available(),
+//   },
+//   "generation_options": Decoder.available()
+// });
+
 async function updateConfiguration() {
   console.log("updateConfiguration");
   if (!props.server) {
     console.error("Server URL is not defined.");
     return;
   }
-  const url = new URL(props.server);
+  const url = new URL("/config", props.server);
   const response = await fetch(url, {
-    method: "POST",
-    body: JSON.stringify({ name: "Simon" }),
+    method: "GET",
   });
   const json = await response.json();
   console.log(json);

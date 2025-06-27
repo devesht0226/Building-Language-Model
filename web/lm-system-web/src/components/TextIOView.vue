@@ -11,28 +11,24 @@ const outputText = ref("");
 
 const inputTextareaHeight = computed(() => {
   // 82 is the max for the last line to not have clipping. 100 for all following
-  console.log("inputText.value.length", inputText.value.length)
   var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
   return (lines * 23) + 25
 })
 
 const outputTextareaHeight = computed(() => {
   // 82 is the max for the last line to not have clipping. 100 for all following
-  console.log("outputText.value.length", inputText.value.length)
   var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
   return (lines * 23) + 25
 })
 
 async function submit() {
-  console.log("submit", props.server)
   if (!props.server) {
     console.error("Server URL is not defined.");
     return;
   }
   const url = new URL(props.server);
   const response = await fetch(url, {
-    method: "POST",
-    body: JSON.stringify({ name: "Simon" }),
+    method: "GET",
   })
   const json = await response.json();
   console.log(json)
@@ -57,7 +53,7 @@ async function submit() {
         @click="submit"></a>
     </div>
   </div>
-  <ConfigurationView />
+  <ConfigurationView :server="props.server"/>
   <div class="uk-margin" uk-margin>
       <textarea class="uk-textarea"
         v-model="outputText"
