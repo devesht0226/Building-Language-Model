@@ -2,7 +2,7 @@ data/
 generated/
 wandb/
 *.svg
-src/lm_system/settings.yaml
+settings.yaml
 logs/
 
 # Editors
