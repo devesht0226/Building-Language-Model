@@ -1,13 +1,92 @@
 <script setup lang="ts">
+import ConfigurationView from './ConfigurationView.vue'
+import { ref, computed, useTemplateRef } from 'vue'
+
+const props = defineProps<{
+  server?: string
+}>()
+
+const inputText = ref("It was a bright cold day in April, and the clocks were striking thirteen.");
+const outputText = ref("");
+
+const inputTextareaHeight = computed(() => {
+  // 82 is the max for the last line to not have clipping. 100 for all following
+  console.log("inputText.value.length", inputText.value.length)
+  var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
+  return (lines * 23) + 25
+})
+
+const outputTextareaHeight = computed(() => {
+  // 82 is the max for the last line to not have clipping. 100 for all following
+  console.log("outputText.value.length", inputText.value.length)
+  var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
+  return (lines * 23) + 25
+})
+
+async function submit() {
+  console.log("submit", props.server)
+  if (!props.server) {
+    console.error("Server URL is not defined.");
+    return;
+  }
+  const url = new URL(props.server);
+  const response = await fetch(url, {
+    method: "POST",
+    body: JSON.stringify({ name: "Simon" }),
+  })
+  const json = await response.json();
+  console.log(json)
+  outputText.value = json.output
+}
 
 </script>
 
 <template>
-  <h1>
-    I/O View
-  </h1>
+  <div id="input-grid" class="uk-grid uk-grid-collapse" uk-grid>
+    <div class="uk-width-expand">
+      <textarea id="input-textarea" 
+        class="uk-textarea" 
+        v-model="inputText"
+        :style="{ height: inputTextareaHeight + 'px' }"
+        @keyup.shift.enter="submit"
+        ></textarea>
+    </div>
+    <div class="play-button">
+      <a class="uk-icon-button uk-button-primary" 
+        uk-icon="play" 
+        @click="submit"></a>
+    </div>
+  </div>
+  <ConfigurationView />
+  <div class="uk-margin" uk-margin>
+      <textarea class="uk-textarea"
+        v-model="outputText"
+        :style="{ height: outputTextareaHeight + 'px' }"
+        disabled></textarea>
+  </div>
+  Server: {{ server }}
+  
 </template>
 
 <style scoped>
 
+#input-grid {
+  position: relative;      
+}
+textarea {
+  overflow: hidden;
+  box-sizing: border-box;
+  min-height: 60px; 
+  height: 60px; 
+  resize: none;    
+}
+
+.play-button{
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+}
+.play-button a svg {
+  color: white;
+}
 </style>

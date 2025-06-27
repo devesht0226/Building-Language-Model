@@ -1,39 +1,44 @@
 <script setup lang="ts">
-import HelloWorld from './components/HelloWorld.vue'
-import TheWelcome from './components/TheWelcome.vue'
+import TextIOView from './components/TextIOView.vue'
 
 import UIkit from 'uikit';
 import Icons from 'uikit/dist/js/uikit-icons';
 UIkit.use(Icons);
+
+import { ref } from 'vue'
+const server = ref("https://localhost:8080");
 </script>
 
 <template>
-
-  <!-- TODO Webis Header -->
+  <!-- Webis Header -->
   <header>
     <div class="uk-background-secondary global-nav" data-uk-sticky>
       <nav class="uk-navbar-container uk-navbar-transparent uk-container uk-light" data-uk-navbar="mode: click">
           <div class="uk-navbar-left">
               <ul class="uk-navbar-nav">
                   <li>
-                      <a href="#"><img alt="Webis logo" class="uk-logo" src="https://assets.webis.de/img/webis-logo.png" /></a>
+                      <a href="#"><img alt="Webis logo" class="uk-logo" src="https://assets.webis.de/img/webis-logo.png" /> Webis Language Model Playground</a> 
                   </li>
               </ul>
-            
+          </div>
+          <div class="uk-navbar-right">
+            <div class="uk-inline">
+                <a class="uk-form-icon" href="#" uk-icon="icon: server"></a>
+                <input class="uk-input uk-width-large@l" type="text" v-model="server">
+            </div>
           </div>
       </nav>
     </div>
   </header> 
   <div data-uk-height-viewport="expand: true">
     <main class="uk-section uk-section-default">
-        <div class="uk-container">
-          <TextIOView />
-          <ConfigurationView />
-          <APISelector />
-        </div>
+      <div class="uk-container extra-margin-top">
+        <TextIOView :server="server" />
+      </div>
     </main>
   </div>
 
+  <!-- Webis footer -->
   <footer class="uk-section uk-section-muted footer-section">
     <div class="uk-container">
         <div class="uk-grid uk-grid-small uk-margin-top">
@@ -55,4 +60,7 @@ UIkit.use(Icons);
 </template>
 
 <style scoped>
+.extra-margin-top {
+  margin-top: 40px;
+}
 </style>
