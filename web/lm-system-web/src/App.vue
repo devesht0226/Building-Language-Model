@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import TextIOView from './components/TextIOView.vue'
+import ConfigurationView from './components/ConfigurationView.vue'
 
 import UIkit from 'uikit';
 import Icons from 'uikit/dist/js/uikit-icons';
 UIkit.use(Icons);
 
 import { ref } from 'vue'
+import type { Ref } from 'vue'
+import type { Element, ModelConfiguration, TokenizerConfiguration, Parameter, LLMElements } from './configurationTypes';
+
 const server = ref("http://127.0.0.1:8000");
+
+const selectedConfiguration = ref("");
+const parameters: Ref<Parameter[]> = ref([]);
+
 </script>
 
 <template>
@@ -14,26 +22,38 @@ const server = ref("http://127.0.0.1:8000");
   <header>
     <div class="uk-background-secondary global-nav" data-uk-sticky>
       <nav class="uk-navbar-container uk-navbar-transparent uk-container uk-light" data-uk-navbar="mode: click">
-          <div class="uk-navbar-left">
-              <ul class="uk-navbar-nav">
-                  <li>
-                      <a href="#"><img alt="Webis logo" class="uk-logo" src="https://assets.webis.de/img/webis-logo.png" /> Webis Language Model Playground</a> 
-                  </li>
-              </ul>
+        <div class="uk-navbar-left">
+          <ul class="uk-navbar-nav">
+            <li>
+              <a href="#"><img alt="Webis logo" class="uk-logo" src="https://assets.webis.de/img/webis-logo.png" /> Webis Language Model Playground</a> 
+            </li>
+          </ul>
+        </div>
+        <div class="uk-navbar-right">
+          <div class="uk-inline">
+              <span class="uk-icon" uk-icon="icon: server" />
+              &nbsp;
+              {{ server }}
           </div>
-          <div class="uk-navbar-right">
-            <div class="uk-inline">
-                <a class="uk-form-icon" href="#" uk-icon="icon: server"></a>
-                <input class="uk-input uk-width-large@l" type="text" v-model="server">
-            </div>
-          </div>
+        </div>
       </nav>
     </div>
   </header> 
+
+  
   <div data-uk-height-viewport="expand: true">
     <main class="uk-section uk-section-default">
       <div class="uk-container extra-margin-top">
-        <TextIOView :server="server" />
+        <ConfigurationView 
+          :server="server"
+          @newParameters="(newParameters) => parameters = newParameters"
+          @newSelectedConfiguration="(newSelectedConfiguration) => selectedConfiguration = newSelectedConfiguration"
+          />
+        <TextIOView 
+          :server="server"
+          :parameters="parameters"
+          :selectedConfiguration="selectedConfiguration"
+         />
       </div>
     </main>
   </div>
@@ -61,6 +81,6 @@ const server = ref("http://127.0.0.1:8000");
 
 <style scoped>
 .extra-margin-top {
-  margin-top: 40px;
+  margin-top: 10px;
 }
 </style>

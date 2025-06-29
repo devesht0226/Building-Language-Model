@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import ConfigurationView from './ConfigurationView.vue'
 import { ref, computed, useTemplateRef } from 'vue'
+import type {Parameter } from '../configurationTypes';
 
 const props = defineProps<{
-  server?: string
+  server?: string,
+  parameters: Parameter[],
+  selectedConfiguration: string,
 }>()
 
 const inputText = ref("It was a bright cold day in April, and the clocks were striking thirteen.");
@@ -26,9 +29,20 @@ async function submit() {
     console.error("Server URL is not defined.");
     return;
   }
-  const url = new URL(props.server);
+  const url = new URL("\generate", props.server);
+  const param = props.parameters.map((param) => [param.name, param.value] )
+  const body = {
+    "generate": {
+      "trained_model_name": props.selectedConfiguration,
+      "prompt": inputText.value
+      },
+      "generation_config": Object.fromEntries(param)
+    }
+  console.log(body)
+  const payload = JSON.stringify(body)
   const response = await fetch(url, {
-    method: "GET",
+    method: "POST",
+    body: payload
   })
   const json = await response.json();
   console.log(json)
@@ -53,15 +67,12 @@ async function submit() {
         @click="submit"></a>
     </div>
   </div>
-  <ConfigurationView :server="props.server"/>
   <div class="uk-margin" uk-margin>
       <textarea class="uk-textarea"
         v-model="outputText"
         :style="{ height: outputTextareaHeight + 'px' }"
         disabled></textarea>
-  </div>
-  Server: {{ server }}
-  
+  </div>  
 </template>
 
 <style scoped>

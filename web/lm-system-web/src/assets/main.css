@@ -1,35 +1,15 @@
-@import './base.css';
+:root {
+  --webis-blue-a1: #D3F8F7;
+  --webis-blue-a2: #90D7DE;
+  --webis-blue-a3: #68B4C2;
+  --webis-blue-tl1: #3A91A5;
+  --webis-blue-tl2: #156A82;
+  --webis-blue-ld: #034257;
 
-#app {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 2rem;
-  font-weight: normal;
-}
-
-a,
-.green {
-  text-decoration: none;
-  color: hsla(160, 100%, 37%, 1);
-  transition: 0.4s;
-  padding: 3px;
-}
-
-@media (hover: hover) {
-  a:hover {
-    background-color: hsla(160, 100%, 37%, 0.2);
-  }
-}
-
-@media (min-width: 1024px) {
-  body {
-    display: flex;
-    place-items: center;
-  }
-
-  #app {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 0 2rem;
-  }
-}
+  --webis-red-a1: #FFDFDB;
+  --webis-red-a2: #FFAB9E;
+  --webis-red-a3: #FF6F52;
+  --webis-red-tl1: #E64727;
+  --webis-red-tl2: #9E3723;
+  --webis-red-ld: #5B181B;
+};
