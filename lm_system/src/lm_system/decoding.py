@@ -144,9 +144,10 @@ class TemperatureSampling(ScoringMethod):
     Lower temperature (<1.0) makes the distribution more peaked (less random).
     """
     name = "temperature"
-    parameters = {
-        "temperature": (0,3)
-        }
+    parameters = [
+        {"name": "max_length", "default": 20, "min": 10, "max": 200},  # TODO this is just hacked in for lack of a better place
+        {"name": "temperature", "default": 1, "min": 0, "max": 3},
+        ]
     
     def __init__(self, temperature: float = 1.0):
         """Initialize temperature sampling.
@@ -193,9 +194,9 @@ class TopKSampling(ScoringMethod):
     Samples from the top K most likely tokens.
     """
     name = "top_k"
-    parameters = {
-        "k": (0, 1000)
-        }
+    parameters = [
+        {"name": "k", "default": 200, "min": 0, "max": 200},
+        ]
     
     def __init__(self, k: int = 50, temperature: float = 1.0):
         """Initialize Top-K sampling.
@@ -253,9 +254,9 @@ class TopPSampling(ScoringMethod):
     exceeds the threshold P.
     """
     name = "top_p"
-    parameters = {
-        "p": (0, 1)
-        }
+    parameters = [
+        {"name": "p", "default": 1, "min": 0, "max": 1},
+        ]
     
     def __init__(self, p: float = 0.9, temperature: float = 1.0):
         """Initialize Top-P sampling.
@@ -327,7 +328,7 @@ class TopPSampling(ScoringMethod):
 
 
 # STRATEGY: BEAM SEARCH
-class BeamSearch(Decoder):
+class BeamSearch(SamplingMethod):
     """Beam Search strategy.
     
     Maintains multiple candidate sequences and selects the most promising ones.
@@ -336,10 +337,10 @@ class BeamSearch(Decoder):
     It's a stateful sampler that needs to be reset between generation sessions.
     """
     name = "beam_search"
-    parameters = {
-        "beam_width": (2, 10),
-        "max_length": (1, 100)
-        }
+    parameters = [
+        {"name": "beam_width", "default": 2, "min": 2, "max": 10},
+        {"name": "max_length", "default": 1, "min": 1, "max": 100},
+        ]
     
     
     def __init__(self, beam_width: int = 3, max_length: int = 50):
@@ -425,7 +426,7 @@ class BeamSearch(Decoder):
 
 
 # STRATEGY: CONTRASTIVE SEARCH
-class ContrastiveSearch(Decoder):
+class ContrastiveSearch(SamplingMethod):
     """Contrastive Search sampling strategy.
     
     Balances between model confidence and a degeneration penalty to avoid repetition.
@@ -437,10 +438,10 @@ class ContrastiveSearch(Decoder):
     - similarity is measured using cosine similarity between token embeddings
     """
     name = "contrastive"
-    parameters = {
-        "alpha": (0, 1),
-        "history_size": (1, 100)
-        }
+    parameters = [
+        {"name": "alpha", "default": 0, "min": 0, "max": 1},
+        {"name": "history_size", "default": 20, "min": 0, "max": 100},
+        ]
     
     def __init__(self, alpha: float = 0.6, history_size: int = 20, embeddings: Optional[torch.Tensor] = None):
         """Initialize contrastive search.
@@ -575,7 +576,6 @@ class ContrastiveSearch(Decoder):
         self.generated_token_embeddings = []
 
 # STRATEGY: ADAPTIVE GREEDY-CONTRASTIVE
-
 class AdaptiveGreedyContrastive(Decoder):
     """Adaptive Greedy-Contrastive strategy.
     
@@ -590,14 +590,14 @@ class AdaptiveGreedyContrastive(Decoder):
     This combines the coherence of greedy decoding with the diversity of contrastive search.
     """
     name = "adaptive_greedy_contrastive"
-    parameters = {
-        "alpha": (0, 1),
-        "history_size": (1, 100),
-        "repetition_window": (1, 10),
-        "repetition_threshold": (1, 10),
-        "contrastive_duration": (1, 10),
-        "return_patience": (1, 10)
-    }
+    parameters = [
+        {"name": "alpha", "default": 0, "min": 0, "max": 1},
+        {"name": "history_size", "default": 20, "min": 0, "max": 100},
+        {"name": 'repetition_window', "default": 8, "min": 1, "max": 10},
+        {"name": 'repetition_threshold', "default": 2, "min": 1, "max": 10},
+        {"name": 'contrastive_duration', "default": 5, "min": 1, "max": 10},
+        {"name": 'return_patience', "default": 3, "min": 1, "max": 10},
+        ]
 
     def __init__(self, 
                  repetition_window: int = 8,

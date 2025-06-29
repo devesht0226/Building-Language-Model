@@ -24,8 +24,8 @@ def whitespace_tokenizer():
 
 def test_model_get_class_and_get(whitespace_tokenizer):
     # Registered class
-    klass = Model.get_class("ngram")
-    assert issubclass(klass, Model)
+    _class = Model.get("ngram")
+    assert issubclass(_class, Model)
 
     # Instantiation through get()
     instance = Model.get("ngram")

@@ -257,7 +257,7 @@ class RNNModel(Model):
         # For new models, set up tokenizer first
         if tokenizer is None:
             if tokenizer_type is not None:
-                tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tokenizer_name)
+                tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
             else:
                 raise ValueError("A tokenizer or tokenizer_type must be provided!")
         
@@ -819,10 +819,7 @@ class RNNModel(Model):
         Attempts to load the specific trained tokenizer if available,
         otherwise falls back to the base tokenizer type.
         """
-        if self.trained_tokenizer_name:
-            self.tokenizer = Tokenizer.get(self.tokenizer_type, trained_tok_name=self.trained_tokenizer_name)
-        else:
-            self.tokenizer = Tokenizer.get(self.tokenizer_type)
+        self.tokenizer = Tokenizer.from_pretrained(self.trained_tokenizer_name)
     
     @classmethod
     def from_config(cls, config):

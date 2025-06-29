@@ -21,16 +21,11 @@ LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)
 
 
-################## 
 ### Networking
-##################
+origins = settings.get('origins', ['*'])  # Allow all origins by default, can be overridden in production
 
-origins = settings.get('origins', [])
 
-################## 
 ### Logging
-##################
-
 def setup_logging():
     """Set up centralized logging configuration for the entire lm_system package."""
     # Configure root logger with basic settings

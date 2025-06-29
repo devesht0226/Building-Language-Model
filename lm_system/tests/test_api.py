@@ -27,3 +27,19 @@ def test_read_config():
     assert isinstance(data["tokenizers"], list)
     assert isinstance(data["datasets"], list)
     assert isinstance(data["configurations"], dict)
+
+
+def test_read_generate():
+    response = client.post(
+        "/generate/",
+        json={"generate": {
+            "trained_model_name": "ngram-3-harry-potter-whitespace-laplace-11844",
+            "prompt": "Test test"
+            },
+              "generation_config": {
+                  "max_length": 30,
+                  "temperature": 1
+              }},
+    )
+    assert response.status_code == 200
+    assert "output" in response.json()

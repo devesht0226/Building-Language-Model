@@ -58,21 +58,6 @@ class Model(ABC):
         """
         for model_cls in cls.__subclasses__():
             if model_name == model_cls.model_name:
-                return model_cls()
-        raise ValueError(f"No registered model with the name {model_name}")
-    
-    @classmethod
-    def get_class(cls, model_name: str):
-        """Get the Model subclass with the matching model_name.
-        
-        :param model_name: The name identifier of the model class to get
-        :type model_name: str
-        :return: The requested model class (not an instance)
-        :rtype: type
-        :raises ValueError: If no model with the given name is found
-        """
-        for model_cls in cls.__subclasses__():
-            if model_name == model_cls.model_name:
                 return model_cls
         raise ValueError(f"No registered model with the name {model_name}")
 
@@ -110,7 +95,7 @@ class Model(ABC):
 
         # normalize the "name" parameter across all `configurations()` methods
         for _config in configurations:
-            _config["name"] = _config["model_type"]
+            _config["name"] = _config["trained_model_name"]
         
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
@@ -125,6 +110,8 @@ class Model(ABC):
         :rtype: Model
         :raises FileNotFoundError: If the config file is not found
         :raises ValueError: If the model type is unknown or necessary parameters are missing
+
+        # TODO: decorators to check that certain needed resources exist
         """
         # Load config file by name
         config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_name}.yaml"
@@ -149,11 +136,7 @@ class Model(ABC):
         model_type = config.get("model_type")
         logger.info(f"Loading pre-trained model of type '{model_type}' with name '{model_name}'")
 
-        try:
-            model_class = cls.get_class(model_type)
-        except ValueError:
-            raise ValueError(f"Unknown model type '{model_type}' in config.")
-        
+        model_class = cls.get(model_type)        
         model = model_class.from_config(config)
         
         if hasattr(model, '_load_tokenizer'):

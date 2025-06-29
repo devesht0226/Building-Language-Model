@@ -39,7 +39,7 @@ def train(dataset, tokenizer, n, smoothing):
         tokenizer_type = tokenizer
         trained_tok_name = None
     
-    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    tokenizer_obj = Tokenizer.from_pretrained(trained_tok_name)
     trained_model = NgramModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, n=n, smoothing_method=smoothing)
     print(f"Model trained successfully: {trained_model.trained_model_name}")
 
@@ -91,7 +91,7 @@ def train(dataset, tokenizer, context_size, activation, checkpoint_interval, res
         tokenizer_type = tokenizer
         trained_tok_name = None
     
-    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    tokenizer_obj = Tokenizer.from_pretrained(trained_tok_name)
     trained_model = FFNNModel.train(
         dataset_name=dataset, 
         tokenizer=tokenizer_obj, 
@@ -153,7 +153,7 @@ def train(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epoc
         tokenizer_type = tokenizer
         trained_tok_name = None
     
-    tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
+    tokenizer_obj = Tokenizer.from_pretrained(trained_tok_name)
     trained_model = RNNModel.train(
         dataset_name=dataset, 
         tokenizer=tokenizer_obj, 

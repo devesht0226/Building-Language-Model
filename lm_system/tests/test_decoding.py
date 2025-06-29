@@ -22,7 +22,7 @@ if src_path not in sys.path:
 # Now import the modules with updated import paths
 from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
-from lm_system.pipeline import TextGenerationPipeline
+from lm_system.generate import TextGenerationPipeline
 from lm_system.decoding import (
     Decoder, GreedySampling, TemperatureSampling, TopKSampling, 
     TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive
@@ -695,7 +695,7 @@ def test_get_available_strategies_updated():
     # Test valid categories including hybrid
     test_cases = [
         ("sampling", ["greedy"]),
-        ("scoring", ["temperature", "top_k", "top_p"]),
+        ("scoring", ["temperature", "k", "p"]),
         ("beam_search", ["beam_search"]),
         ("contrastive", ["contrastive"]),
         ("hybrid", ["adaptive_greedy_contrastive"])  # New category

@@ -9,7 +9,7 @@ Check which pretrained tokenizers are available:
 
 When loading a pretrained tokenizer:
 >>> from lm_system.tokenizer import Tokenizer
->>> tokenizer = Tokenizer.get(<trained_tok_name>)
+>>> tokenizer = Tokenizer.from_pretrained(<trained_tok_name>)
 >>> tokenized_string = tokenizer(<string>)
 
 To train:
@@ -63,20 +63,24 @@ class Tokenizer(ABC):
 
     TOKENIZER_BASE_PATH defines a path to store pre-training data, if neccessary. 
     """
-
     @classmethod
-    def get(cls, tokenizer_name, **kwargs) -> 'Tokenizer':
-        """ Getter. Return a new instance of the `Tokenizer` subclass
-        with the matching `tokenizer_name`
+    def from_pretrained(cls, trained_tokenizer_name) -> 'Tokenizer':
+        """ Load the tokenizer with the provided name. 
         """
-        # Allow passing config params (e.g. dataset) through to tokenizer constructors
+        try:
+            config_file = TOKENIZER_PATH / "config" / f"{trained_tokenizer_name}.yaml"
+            config = yaml.load(open(config_file), yaml.Loader)
+        except FileNotFoundError as e:
+            logger.error(f"Config file for {trained_tokenizer_name} not found", e)
+            raise ValueError(f"No registered tokenizer with the name {trained_tokenizer_name}")
+        
         for tok in cls.__subclasses__():
-            if tokenizer_name == tok.tokenizer_name: 
-                return tok(**kwargs)
-        raise ValueError(f"No registered tokenizer with the name {tokenizer_name}")
+            if config["tokenizer_name"] == tok.tokenizer_name: 
+                return tok(**config)
+
     
     @classmethod
-    def get_class(cls, tokenizer_name) -> type:
+    def get(cls, tokenizer_name) -> type:
         """ Getter. Return the `Tokenizer` subclass with the matching `tokenizer_name`
         """
         for tok in cls.__subclasses__():
@@ -88,10 +92,10 @@ class Tokenizer(ABC):
     def get_configuration(cls, trained_tokenizer_name) -> type:
         """ Return the configuration of the specific tokenizer
         """
-        cfg_path = (TOKENIZER_PATH / "config" / f"{trained_tokenizer_name}.yaml")
-        if not cfg_path.exists():
+        config_file = (TOKENIZER_PATH / "config" / f"{trained_tokenizer_name}.yaml")
+        if not config_file.exists():
             raise ValueError(f"No configuration found for tokenizer {trained_tokenizer_name}")
-        return yaml.load(open(cfg_path), yaml.Loader)
+        return yaml.load(open(config_file), yaml.Loader)
 
     @classmethod
     def available(cls) -> List[dict]:
@@ -117,7 +121,7 @@ class Tokenizer(ABC):
 
         # normalize the "name" parameter across all `configurations()` methods
         for _config in configurations:
-            _config["name"] = _config["trained_tokenizer_name"]
+            _config["name"] = _config["trained_tok_name"]
         
         return configurations
 
@@ -127,7 +131,9 @@ class WhitespaceTokenizer(Tokenizer):
     tokenizer_name = "whitespace"
     re_whitespace = re.compile(r"\s+")
 
-    def __init__(self, trained_tok_name: str = None):
+    def __init__(self, 
+                 trained_tok_name: str = None,
+                 **kwargs):
         super().__init__()
         self.trained_tok_name = trained_tok_name
 
@@ -296,10 +302,16 @@ class WhitespaceTokenizer(Tokenizer):
 
 
 class RuleBasedTokenizer(Tokenizer):
-    """Rule-based Penn Treebank tokenizer."""
+    """A rule-based tokenizer. 
+    It uses a selection of regular expressions to tokenize text:
+
+    # TODO
+    """
     tokenizer_name = "rulebased"
 
-    def __init__(self, trained_tok_name: str = None):
+    def __init__(self, 
+                 trained_tok_name: str = None,
+                 **kwargs):
         super().__init__()
         self.trained_tok_name = trained_tok_name
 
@@ -319,7 +331,7 @@ class RuleBasedTokenizer(Tokenizer):
 
     def _tokenize(self, text: str) -> List[str]:
         """
-        A simple regex‐based approximation of PTB tokenization:
+        A simple regex-based approximation of PTB tokenization:
         splits words and punctuation into separate tokens.
         """
 
@@ -560,7 +572,9 @@ class BpeTokenizer(Tokenizer):
     """
     tokenizer_name = "bpe"
 
-    def __init__(self, trained_tok_name: str = None):
+    def __init__(self, 
+                 trained_tok_name: str = None,
+                 **kwargs):
         # TODO: if vocab does not exist -> raise error (like the others do)
         super().__init__() 
         self.trained_tok_name = trained_tok_name
@@ -859,7 +873,7 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
       python -m lm_system.tokenizer train whitespace --dataset harry-potter --max-size 200
     >>> tokenizer.py train [-- OPTIONS] name
     """
-    tokenizer_cls = Tokenizer.get_class(name)
+    tokenizer_cls = Tokenizer.get(name)
     # Pass through the pattern so we can save a dataset-specific config
     print(dataset, max_size, min_freq)
     if hasattr(tokenizer_cls, 'train'):
@@ -876,7 +890,7 @@ def build_vocab(name: str, dataset: str, max_size: int):
     Example:
       python -m lm_system.tokenizer build-vocab rulebased --dataset harry-potter --max-size 200
     """
-    tokenizer_cls = Tokenizer.get_class(name)
+    tokenizer_cls = Tokenizer.get(name)
     if not hasattr(tokenizer_cls, 'build_ptb_vocab'):
         raise click.UsageError(f"Tokenizer '{name}' does not support build-vocab")
     tokenizer_cls.build_ptb_vocab(dataset, max_size)
@@ -894,10 +908,7 @@ def decode(name: str, text: str):
     Example:
       python -m lm_system.tokenizer decode bpe-harry-potter-20000 "The quick brown fox"
     """
-    # figure out whether it's a rulebased, whitespace, or bpe tokenizer
-    # by splitting the name on '-' and taking the prefix
-    prefix = name.split("-", 1)[0]
-    tok = Tokenizer.get(prefix, trained_tok_name=name)
+    tok = Tokenizer.from_pretrained(trained_tok_name=name)
     enc = tok(text)
     print(tok.decode(enc))
 
