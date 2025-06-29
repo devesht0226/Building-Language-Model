@@ -343,8 +343,12 @@ class RNNModel(Model):
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
               chunk_size: int = 100,
               checkpoint_interval: int = 1,
-              resume_from_checkpoint: bool = False):
-        """Train the RNN model on a dataset.
+              resume_from_checkpoint: bool = False,
+              train_ratio: float = 0.8,
+              val_ratio: float = 0.1,
+              patience: int = 3,
+              seed: int = 42):
+        """Train the RNN model on a dataset with chunking support for large datasets.
         
         Args:
             dataset_name: Name of the dataset to train on
@@ -362,16 +366,26 @@ class RNNModel(Model):
             chunk_size: Number of documents to process per chunk (default: 100)
             checkpoint_interval: Save checkpoint every N epochs (default: 1, 0 to disable)
             resume_from_checkpoint: Whether to resume from latest checkpoint (default: False)
+            train_ratio: Proportion of data for training set (default: 0.8)
+            val_ratio: Proportion of data for validation set (default: 0.1)
+            patience: Number of epochs to wait for validation improvement before early stopping (default: 3)
+            seed: Random seed for reproducibility (default: 42)
             
         Returns:
             Trained RNN model
         """
+        import copy
         
         logger.info(f"Training RNN model on dataset: {dataset_name}")
         logger.info(f"Training parameters: embedding_dim={embedding_dim}, hidden_dim={hidden_dim}, "
-                   f"num_layers={num_layers}, rnn_type={rnn_type}, dropout={dropout}, "
-                   f"learning_rate={learning_rate}, batch_size={batch_size}, seq_length={seq_length}, "
+                   f"num_layers={num_layers}, rnn_type={rnn_type}, "
+                   f"dropout={dropout}, learning_rate={learning_rate}, "
+                   f"batch_size={batch_size}, seq_length={seq_length}, "
                    f"epochs={epochs}, max_vocab_size={max_vocab_size}")
+        logger.info(f"Using train/val/test split: {train_ratio:.1%}/{val_ratio:.1%}/{1-train_ratio-val_ratio:.1%}")
+        
+        if chunk_size:
+            logger.info(f"Using chunking: chunk_size={chunk_size}")
         
         # Create model instance
         model = cls(
@@ -390,19 +404,43 @@ class RNNModel(Model):
         model.tokenizer_type = tokenizer.tokenizer_name
         model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Prepare data with chunking support
-        train_loader, vocab_size = model._prepare_data(
+        # Prepare training data
+        train_loader, vocab_size, vocab = data_preparation(
             dataset_name=dataset_name,
             tokenizer=tokenizer, 
+            model_type="rnn",
             seq_length=seq_length,
             batch_size=batch_size,
             max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size
+            chunk_size=chunk_size,
+            split='train',
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed
         )
         
-        # Generate a trained model name following the pattern: model-hiddensize-dataset-tokenizer-rnntype
+        # Store vocabulary
+        model.vocab = vocab
+        
+        # Prepare validation data (using same vocabulary)
+        val_loader, _, _ = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer, 
+            model_type="rnn",
+            seq_length=seq_length,
+            batch_size=batch_size,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size,
+            split='val',
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed,
+            vocab=vocab  # Use same vocab as training
+        )
+        
+        # Generate a trained model name following the pattern: model-hidden-dataset-tokenizer-rnntype-vocabsize
         tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
-        model.trained_model_name = f"{model.model_name}-{hidden_dim}-{dataset_name}-{tokenizer_name}-{rnn_type}"
+        model.trained_model_name = f"{model.model_name}-{hidden_dim}-{dataset_name}-{tokenizer_name}-{rnn_type}-{vocab_size}"
         
         # Setup checkpoint directory and file
         checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_name / "checkpoints"
@@ -412,6 +450,9 @@ class RNNModel(Model):
         # Variables for training
         start_epoch = 0
         total_loss = 0
+        best_val_loss = float('inf')
+        best_model_state = None
+        epochs_without_improvement = 0
         
         # Check for existing checkpoint
         if resume_from_checkpoint and checkpoint_path.exists():
@@ -455,50 +496,33 @@ class RNNModel(Model):
             optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
         
         # Training loop
-        model.network.train()
-        num_batches = len(train_loader)
-        
-        # Define a reset interval for hidden states (standard practice to avoid 
-        # error accumulation over very long sequences)
-        reset_interval = 100  # Reset every 100 batches
-        
         for epoch in range(start_epoch, epochs):
+            # Training phase
+            model.network.train()
             epoch_loss = 0
+            num_batches = len(train_loader)
             
-            # Initialize hidden state at the beginning of each epoch
-            hidden = None
-            
-            for batch_idx, (inputs, targets) in enumerate(train_loader):
-                inputs = inputs.to(model.device)
-                targets = targets.to(model.device)
+            for batch_idx, (input_seq, target_seq) in enumerate(train_loader):
+                input_seq = input_seq.to(model.device)
+                target_seq = target_seq.to(model.device)
                 
                 optimizer.zero_grad()
                 
-                # Forward pass - using previous hidden state if available
-                logits, new_hidden = model.network(inputs, hidden=hidden)
+                # Forward pass
+                logits, _ = model.network(input_seq)
                 
-                # Detach hidden state to prevent backprop through entire history
-                if isinstance(new_hidden, tuple):  # LSTM returns (hidden, cell)
-                    hidden = tuple(h.detach() for h in new_hidden)
-                else:
-                    hidden = new_hidden.detach()
-                
-                # Periodically reset hidden state to prevent error accumulation
-                if (batch_idx + 1) % reset_interval == 0:
-                    hidden = None
-                
-                # Reshape for loss calculation
-                logits_flat = logits.view(-1, vocab_size)
-                targets_flat = targets.view(-1)
+                # Reshape for cross entropy
+                logits = logits.view(-1, vocab_size)
+                targets = target_seq.view(-1)
                 
                 # Calculate loss
-                loss = F.cross_entropy(logits_flat, targets_flat)
+                loss = F.cross_entropy(logits, targets)
                 
                 # Backward pass
                 loss.backward()
                 
-                # Gradient clipping to prevent explosion
-                torch.nn.utils.clip_grad_norm_(model.network.parameters(), max_norm=1.0)
+                # Clip gradients to prevent exploding gradients (common in RNNs)
+                torch.nn.utils.clip_grad_norm_(model.network.parameters(), max_norm=5.0)
                 
                 optimizer.step()
                 
@@ -510,7 +534,45 @@ class RNNModel(Model):
             
             avg_epoch_loss = epoch_loss / num_batches
             total_loss += avg_epoch_loss
-            logger.info(f"Epoch {epoch+1}/{epochs} completed. Average loss: {avg_epoch_loss:.4f}")
+            logger.info(f"Epoch {epoch+1}/{epochs} completed. Average train loss: {avg_epoch_loss:.4f}")
+            
+            # Validation phase
+            model.network.eval()
+            val_loss = 0
+            val_batches = len(val_loader)
+            
+            with torch.no_grad():
+                for input_seq, target_seq in val_loader:
+                    input_seq = input_seq.to(model.device)
+                    target_seq = target_seq.to(model.device)
+                    
+                    # Forward pass
+                    logits, _ = model.network(input_seq)
+                    
+                    # Reshape for cross entropy
+                    logits = logits.view(-1, vocab_size)
+                    targets = target_seq.view(-1)
+                    
+                    # Calculate loss
+                    loss = F.cross_entropy(logits, targets)
+                    val_loss += loss.item()
+            
+            avg_val_loss = val_loss / val_batches if val_batches > 0 else float('inf')
+            logger.info(f"Validation loss: {avg_val_loss:.4f}")
+            
+            # Early stopping check
+            if avg_val_loss < best_val_loss:
+                best_val_loss = avg_val_loss
+                best_model_state = copy.deepcopy(model.network.state_dict())
+                epochs_without_improvement = 0
+                logger.info(f"New best validation loss: {avg_val_loss:.4f}")
+            else:
+                epochs_without_improvement += 1
+                logger.info(f"No improvement for {epochs_without_improvement} epochs")
+                
+                if patience > 0 and epochs_without_improvement >= patience:
+                    logger.info(f"Early stopping triggered after {epoch+1}/{epochs} epochs")
+                    break
             
             # Save checkpoint if interval reached and checkpointing is enabled
             if checkpoint_interval > 0 and (epoch + 1) % checkpoint_interval == 0:
@@ -519,25 +581,32 @@ class RNNModel(Model):
                     'model_state_dict': model.network.state_dict(),
                     'optimizer_state_dict': optimizer.state_dict(),
                     'loss': avg_epoch_loss,
+                    'val_loss': avg_val_loss,
                     'total_loss': total_loss,
                     # Include configuration for reference
                     'embedding_dim': embedding_dim,
                     'hidden_dim': hidden_dim,
                     'num_layers': num_layers,
                     'rnn_type': rnn_type,
-                    'dropout': dropout
+                    'dropout': dropout,
+                    'seq_length': seq_length
                 }
                 
                 # Save checkpoint
                 torch.save(checkpoint, checkpoint_path)
                 logger.info(f"Checkpoint saved at epoch {epoch+1}")
         
-        avg_training_loss = total_loss / epochs
+        avg_training_loss = total_loss / (epoch + 1 - start_epoch)
         logger.info(f"Training completed. Average training loss: {avg_training_loss:.4f}")
+        
+        # Load the best model state before saving the final model
+        if best_model_state is not None:
+            logger.info(f"Loading best model state with validation loss: {best_val_loss:.4f}")
+            model.network.load_state_dict(best_model_state)
         
         # Save the trained model
         model.save()
-        logger.info(f"Model saved with name: {model.trained_model_name}")
+        logger.info(f"Best model saved with name: {model.trained_model_name}")
         
         return model
     

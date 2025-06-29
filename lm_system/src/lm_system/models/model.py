@@ -26,7 +26,7 @@ import numpy as np
 import torch
 import lm_system.settings as cfg
 from lm_system.settings import MODEL_PATH
-from lm_system.dataset import Dataset
+from lm_system.dataset import Dataset, get_document_split
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 
@@ -173,37 +173,66 @@ class Model(ABC):
         """
         pass
 
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Evaluate the model on a dataset and compute performance metrics.
+    def evaluate(self, dataset_name: str, tokenizer: Tokenizer, 
+               split: str = 'test', train_ratio: float = 0.8, 
+               val_ratio: float = 0.1, seed: int = 42) -> Dict[str, float]:
+        """Evaluate the model on a dataset split and compute performance metrics.
         Calls the model-specific get_token_probabilities_for_document for each document.
+        
+        Args:
+            dataset_name: Name of the dataset to evaluate on
+            tokenizer: Tokenizer for text processing
+            split: Dataset split to evaluate on ('train', 'val', or 'test')
+            train_ratio: Proportion of data for training set
+            val_ratio: Proportion of data for validation set
+            seed: Random seed for reproducibility
+        
+        Returns:
+            Dictionary of metrics including perplexity
         """
         dataset = Dataset.get(dataset_name)
         total_log_likelihood = 0.0
         total_tokens = 0
-        logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}'...")
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            if len(tokens) < 2:
-                continue
-            # Get a list of probabilities for each token position in the document
-            probs = self.get_token_probabilities_for_document(tokens)
-            for prob in probs:
-                if prob > 0:
-                    total_log_likelihood += np.log(prob + EPSILON)
-                    total_tokens += 1
+        doc_count = 0
+        split_doc_count = 0
+        
+        logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
+        
+        for doc_id, document in enumerate(dataset):
+            # Check if document belongs to requested split
+            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            
+            if doc_split == split:
+                split_doc_count += 1
+                encoding = tokenizer(document)
+                ids = encoding['input_ids'].tolist()
+                tokens = ids[0] if isinstance(ids[0], list) else ids
+                if len(tokens) < 2:
+                    continue
+                # Get a list of probabilities for each token position in the document
+                probs = self.get_token_probabilities_for_document(tokens)
+                for prob in probs:
+                    if prob > 0:
+                        total_log_likelihood += np.log(prob + EPSILON)
+                        total_tokens += 1
+            
+            doc_count += 1
+            if doc_count % 1000 == 0:
+                logger.info(f"Processed {doc_count} documents, found {split_doc_count} for '{split}' split")
+        
         if total_tokens == 0:
-            logger.warning("No valid tokens found for evaluation")
+            logger.warning(f"No valid tokens found for evaluation in '{split}' split")
             return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
+            
         avg_log_likelihood = total_log_likelihood / total_tokens
         perplexity = np.exp(-avg_log_likelihood)
         metrics = {
             'perplexity': perplexity,
             'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
+            'total_tokens': total_tokens,
+            'documents': split_doc_count
         }
-        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
+        logger.info(f"Evaluation on {dataset_name} ({split} split): Perplexity = {perplexity:.2f}, Documents = {split_doc_count}")
         return metrics
 
     @abstractmethod

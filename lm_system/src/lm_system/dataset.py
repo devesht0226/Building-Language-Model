@@ -14,9 +14,36 @@ import json
 import gzip
 import re
 import torch
+import hashlib
 
 
 logger = get_logger(__name__)
+
+
+def get_document_split(doc_id, train_ratio=0.98, val_ratio=0.01, seed=42):
+    """Determine which split a document belongs to using hash.
+    
+    Args:
+        doc_id: Document identifier (integer)
+        train_ratio: Proportion for training set
+        val_ratio: Proportion for validation set
+        seed: Random seed for reproducibility
+        
+    Returns:
+        String indicating the split: 'train', 'val', or 'test'
+    """
+    # Create a hash based on document ID and seed
+    hash_input = f"{seed}_{doc_id}".encode()
+    hash_value = int(hashlib.md5(hash_input).hexdigest(), 16)
+    normalized = hash_value / (2**128)
+    
+    # Assign to split based on normalized hash value
+    if normalized < train_ratio:
+        return 'train'
+    elif normalized < train_ratio + val_ratio:
+        return 'val'
+    else:
+        return 'test'
 
 
 class Dataset(ABC):
@@ -164,9 +191,14 @@ def data_preparation(
     max_vocab_size: int = None,
     chunk_size: int = 100,
     threshold: int = 1000,
-    streaming_mode: bool = False  # Use streaming approach for large datasets
+    streaming_mode: bool = False,  # Use streaming approach for large datasets
+    split: str = 'train',  # 'train', 'val', or 'test'
+    train_ratio: float = 0.98,
+    val_ratio: float = 0.01,
+    seed: int = 42,
+    vocab: set = None  # Pre-defined vocabulary (for val/test splits)
 ):
-    """Unified data preparation function for all model types.
+    """Unified data preparation function for all model types with split support.
     
     This function handles data preparation for all model types (FFNN, RNN, and NGram).
     It processes documents in memory-efficient chunks and handles both small and large datasets.
@@ -182,6 +214,12 @@ def data_preparation(
         max_vocab_size: Maximum vocabulary size
         chunk_size: Number of documents to process per chunk (default: 100)
         threshold: Document count threshold for large dataset classification (default: 1000)
+        streaming_mode: Force streaming approach for large datasets
+        split: Which split to use ('train', 'val', or 'test')
+        train_ratio: Proportion of data for training
+        val_ratio: Proportion of data for validation
+        seed: Random seed for reproducibility
+        vocab: Pre-defined vocabulary (for val/test splits)
         
     Returns:
         If model_type is "ngram":
@@ -189,23 +227,29 @@ def data_preparation(
         If model_type is "ffnn" or "rnn":
             Tuple of (data_loader, vocab_size, vocab)
     """
-    # Get vocabulary directly from tokenizer
-    vocab = set(tokenizer.token_to_id.values())
+    # Get vocabulary from tokenizer or use provided vocab
+    if vocab is None:
+     vocab = set(tokenizer.token_to_id.values())
     vocab_size = len(vocab)
-    logger.info(f"Using tokenizer vocabulary of size {vocab_size}")
+    logger.info(f"Using vocabulary of size {vocab_size}")
     
-    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size})")
+    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size}, split={split})")
     
-    # Helper function to get token IDs from dataset
+    # Helper function to get token IDs from dataset with split filtering
     def get_token_ids():
         all_token_ids = []
         current_chunk = []
         document_count = 0
+        split_doc_count = 0
         
         dataset = Dataset.get(dataset_name)
-        for document in dataset:
-            current_chunk.append(document)
-            document_count += 1
+        for doc_id, document in enumerate(dataset):
+            # Check if document belongs to requested split
+            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            
+            if doc_split == split:
+                current_chunk.append(document)
+                split_doc_count += 1
             
             # When chunk is full, process it
             if len(current_chunk) == chunk_size:
@@ -224,7 +268,11 @@ def data_preparation(
                 current_chunk = []
                 chunk_token_ids = []  # Clear this too
                 
-                logger.info(f"Processed chunk: {document_count} documents total, current tokens: {len(all_token_ids)}")
+                logger.info(f"Processed chunk: {document_count} documents total, {split_doc_count} in '{split}' split, current tokens: {len(all_token_ids)}")
+            
+            document_count += 1
+            if document_count % 1000 == 0:
+                logger.info(f"Processed {document_count} documents, found {split_doc_count} for '{split}' split")
         
         # Process remaining documents (last partial chunk)
         if current_chunk:
@@ -237,11 +285,10 @@ def data_preparation(
             
             all_token_ids.extend(chunk_token_ids)
             
-            logger.info(f"Processed final chunk: {document_count} documents total")
+            logger.info(f"Processed final chunk: {document_count} documents total, {split_doc_count} in '{split}' split")
         
-        logger.info(f"Total documents processed: {document_count}")
+        logger.info(f"Total documents processed: {document_count}, {split_doc_count} in '{split}' split")
         logger.info(f"Total tokens after chunked processing: {len(all_token_ids)}")
-        logger.info(f"Final vocabulary size: {vocab_size}")
         return all_token_ids
     
     # For NGram, we always need all token IDs
@@ -250,15 +297,15 @@ def data_preparation(
             # Return generator instead of loading all data
             def token_stream():
                 dataset = Dataset.get(dataset_name)
-                for document in dataset:
-                    encoding = tokenizer(document, add_special_tokens=False)
-                    ids = encoding['input_ids'].tolist()
-                    tokens = ids[0] if isinstance(ids[0], list) else ids
-                    yield tokens
-            
-            # Get vocabulary size from tokenizer
-            vocab = set(tokenizer.token_to_id.values())
-            vocab_size = len(vocab)
+                for doc_id, document in enumerate(dataset):
+                    # Check if document belongs to requested split
+                    doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+                    
+                    if doc_split == split:
+                        encoding = tokenizer(document, add_special_tokens=False)
+                        ids = encoding['input_ids'].tolist()
+                        tokens = ids[0] if isinstance(ids[0], list) else ids
+                        yield tokens
             
             return token_stream(), vocab_size, vocab
         else:
@@ -282,14 +329,69 @@ def data_preparation(
             if model_type == "ffnn":
                 if context_size is None:
                     raise ValueError("context_size must be provided for FFNN")
-                streaming_dataset = StreamingDataset(
-                    dataset_name, tokenizer, mode="ffnn", context_size=context_size, vocab=vocab
+                
+                class SplitStreamingDataset(torch.utils.data.IterableDataset):
+                    def __init__(self, dataset_name, tokenizer, context_size, split, train_ratio, val_ratio, seed):
+                        self.dataset_name = dataset_name
+                        self.tokenizer = tokenizer
+                        self.context_size = context_size
+                        self.split = split
+                        self.train_ratio = train_ratio
+                        self.val_ratio = val_ratio
+                        self.seed = seed
+                
+                    def __iter__(self):
+                        dataset = Dataset.get(self.dataset_name)
+                        for doc_id, document in enumerate(dataset):
+                            # Check if document belongs to requested split
+                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            
+                            if doc_split == self.split:
+                                encoding = self.tokenizer(document)
+                                ids = encoding['input_ids'].tolist()
+                                tokens = ids[0] if isinstance(ids[0], list) else ids
+                                
+                                for i in range(self.context_size, len(tokens)):
+                                    context = tokens[i - self.context_size:i]
+                                    target = tokens[i]
+                                    yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
+                
+                streaming_dataset = SplitStreamingDataset(
+                    dataset_name, tokenizer, context_size, split, train_ratio, val_ratio, seed
                 )
+                
             else:  # model_type == "rnn"
                 if seq_length is None:
                     raise ValueError("seq_length must be provided for RNN")
-                streaming_dataset = StreamingDataset(
-                    dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
+                
+                class SplitStreamingDataset(torch.utils.data.IterableDataset):
+                    def __init__(self, dataset_name, tokenizer, seq_length, split, train_ratio, val_ratio, seed):
+                        self.dataset_name = dataset_name
+                        self.tokenizer = tokenizer
+                        self.seq_length = seq_length
+                        self.split = split
+                        self.train_ratio = train_ratio
+                        self.val_ratio = val_ratio
+                        self.seed = seed
+                
+                    def __iter__(self):
+                        dataset = Dataset.get(self.dataset_name)
+                        for doc_id, document in enumerate(dataset):
+                            # Check if document belongs to requested split
+                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            
+                            if doc_split == self.split:
+                                encoding = self.tokenizer(document)
+                                ids = encoding['input_ids'].tolist()
+                                tokens = ids[0] if isinstance(ids[0], list) else ids
+                                
+                                for i in range(0, len(tokens) - self.seq_length):
+                                    input_seq = tokens[i:i + self.seq_length]
+                                    target_seq = tokens[i + 1:i + self.seq_length + 1]
+                                    yield torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
+                
+                streaming_dataset = SplitStreamingDataset(
+                    dataset_name, tokenizer, seq_length, split, train_ratio, val_ratio, seed
                 )
                 
             # For RNN, maintain sequential order (disable shuffling)
