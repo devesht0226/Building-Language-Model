@@ -337,7 +337,9 @@ class FFNNModel(Model):
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-              chunk_size: int = 100):
+              chunk_size: int = 100,
+              checkpoint_interval: int = 1,
+              resume_from_checkpoint: bool = False):
         """Train the FFNN model on a dataset with chunking support for large datasets.
         
         Args:
@@ -354,6 +356,8 @@ class FFNNModel(Model):
             epochs: Number of training epochs
             max_vocab_size: Maximum vocabulary size
             chunk_size: Number of documents to process per chunk (default: 100)
+            checkpoint_interval: Save checkpoint every N epochs (default: 1, 0 to disable)
+            resume_from_checkpoint: Whether to resume from latest checkpoint (default: False)
             
         Returns:
             Trained FFNN model
@@ -383,7 +387,7 @@ class FFNNModel(Model):
         
         # Store tokenizer information
         model.tokenizer_type = tokenizer.tokenizer_name
-        model.trained_tokenizer_name = tokenizer.trained_tok_name
+        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
         # Prepare data with chunking support
         train_loader, vocab_size = model._prepare_data(
@@ -399,26 +403,63 @@ class FFNNModel(Model):
         tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
         model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
         
-        # Initialize network with determined vocabulary size
-        model.network = FFNNNetwork(
-            vocab_size=vocab_size,
-            context_size=context_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_hidden_layers=num_hidden_layers,
-            activation=activation,
-            dropout=dropout
-        ).to(model.device)
+        # Setup checkpoint directory and file
+        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_name / "checkpoints"
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = checkpoint_dir / f"{model.trained_model_name}_latest.pt"
         
-        # Setup optimizer
-        optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
+        # Variables for training
+        start_epoch = 0
+        total_loss = 0
+        
+        # Check for existing checkpoint
+        if resume_from_checkpoint and checkpoint_path.exists():
+            logger.info(f"Loading checkpoint from {checkpoint_path}")
+            checkpoint = torch.load(checkpoint_path, map_location=model.device)
+            
+            # Initialize network with the right dimensions
+            model.network = FFNNNetwork(
+                vocab_size=vocab_size,
+                context_size=context_size,
+                embedding_dim=embedding_dim,
+                hidden_dim=hidden_dim,
+                num_hidden_layers=num_hidden_layers,
+                activation=activation,
+                dropout=dropout
+            ).to(model.device)
+            
+            # Load saved weights and optimizer state
+            model.network.load_state_dict(checkpoint['model_state_dict'])
+            optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            
+            # Resume from next epoch
+            start_epoch = checkpoint['epoch'] + 1
+            # If available, restore the accumulated loss
+            if 'total_loss' in checkpoint:
+                total_loss = checkpoint['total_loss']
+            
+            logger.info(f"Resuming training from epoch {start_epoch}/{epochs}")
+        else:
+            # Initialize network with determined vocabulary size
+            model.network = FFNNNetwork(
+                vocab_size=vocab_size,
+                context_size=context_size,
+                embedding_dim=embedding_dim,
+                hidden_dim=hidden_dim,
+                num_hidden_layers=num_hidden_layers,
+                activation=activation,
+                dropout=dropout
+            ).to(model.device)
+            
+            # Setup optimizer
+            optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
         
         # Training loop
         model.network.train()
-        total_loss = 0
         num_batches = len(train_loader)
         
-        for epoch in range(epochs):
+        for epoch in range(start_epoch, epochs):
             epoch_loss = 0
             for batch_idx, (contexts, targets) in enumerate(train_loader):
                 contexts = contexts.to(model.device)
@@ -443,6 +484,27 @@ class FFNNModel(Model):
             avg_epoch_loss = epoch_loss / num_batches
             total_loss += avg_epoch_loss
             logger.info(f"Epoch {epoch+1}/{epochs} completed. Average loss: {avg_epoch_loss:.4f}")
+            
+            # Save checkpoint if interval reached and checkpointing is enabled
+            if checkpoint_interval > 0 and (epoch + 1) % checkpoint_interval == 0:
+                checkpoint = {
+                    'epoch': epoch,
+                    'model_state_dict': model.network.state_dict(),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'loss': avg_epoch_loss,
+                    'total_loss': total_loss,
+                    # Include configuration for reference
+                    'context_size': context_size,
+                    'embedding_dim': embedding_dim,
+                    'hidden_dim': hidden_dim,
+                    'num_hidden_layers': num_hidden_layers,
+                    'activation': activation,
+                    'dropout': dropout
+                }
+                
+                # Save checkpoint
+                torch.save(checkpoint, checkpoint_path)
+                logger.info(f"Checkpoint saved at epoch {epoch+1}")
         
         avg_training_loss = total_loss / epochs
         logger.info(f"Training completed. Average training loss: {avg_training_loss:.4f}")

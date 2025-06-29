@@ -77,7 +77,9 @@ def ffnn():
 @click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
 @click.option('--context-size', type=int, required=True, help='Context window size (e.g., 3 for trigram-like)')
 @click.option('--activation', type=str, default='tanh', help='Activation function (tanh, relu, sigmoid)')
-def train(dataset, tokenizer, context_size, activation):
+@click.option('--checkpoint-interval', type=int, default=1, help='Save checkpoint every N epochs (0 to disable)')
+@click.option('--resume/--no-resume', is_flag=True, default=False, help='Resume training from latest checkpoint if available')
+def train(dataset, tokenizer, context_size, activation, checkpoint_interval, resume):
     """Train the FFNN model."""
     # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
     if '-' in tokenizer:
@@ -90,7 +92,14 @@ def train(dataset, tokenizer, context_size, activation):
         trained_tok_name = None
     
     tokenizer_obj = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
-    trained_model = FFNNModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, context_size=context_size, activation=activation)
+    trained_model = FFNNModel.train(
+        dataset_name=dataset, 
+        tokenizer=tokenizer_obj, 
+        context_size=context_size, 
+        activation=activation,
+        checkpoint_interval=checkpoint_interval,
+        resume_from_checkpoint=resume
+    )
     print(f"Model trained successfully: {trained_model.trained_model_name}")
 
 @ffnn.command()
@@ -130,7 +139,9 @@ def rnn():
 @click.option('--num-layers', type=int, default=1, help='Number of RNN layers (default: 1)')
 @click.option('--seq-length', type=int, default=20, help='Sequence length for training (default: 20)')
 @click.option('--epochs', type=int, default=5, help='Number of training epochs (default: 5)')
-def train(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epochs):
+@click.option('--checkpoint-interval', type=int, default=1, help='Save checkpoint every N epochs (0 to disable)')
+@click.option('--resume/--no-resume', is_flag=True, default=False, help='Resume training from latest checkpoint if available')
+def train(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epochs, checkpoint_interval, resume):
     """Train the RNN model."""
     # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
     if '-' in tokenizer:
@@ -150,7 +161,9 @@ def train(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epoc
         rnn_type=rnn_type,
         num_layers=num_layers,
         seq_length=seq_length,
-        epochs=epochs
+        epochs=epochs,
+        checkpoint_interval=checkpoint_interval,
+        resume_from_checkpoint=resume
     )
     print(f"Model trained successfully: {trained_model.trained_model_name}")
 
