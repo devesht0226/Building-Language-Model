@@ -685,7 +685,7 @@ class HarryPotterDataset(Dataset):
         self.documents = []
         # Path to the file in shared storage
         for text_file in (cfg.DATA_PATH / self.dataset_name).glob("*.txt"):
-            text = open(text_file, encoding='utf-8').read()
+            text = open(text_file, encoding='utf-8', errors='replace').read()
             self.documents.append(text)
             self.current_index = 0
 

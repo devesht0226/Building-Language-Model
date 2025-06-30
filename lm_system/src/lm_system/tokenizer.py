@@ -71,7 +71,7 @@ class Tokenizer(ABC):
             config_file = TOKENIZER_PATH / "config" / f"{trained_tokenizer_name}.yaml"
             config = yaml.load(open(config_file), yaml.Loader)
         except FileNotFoundError as e:
-            logger.error(f"Config file for {trained_tokenizer_name} not found", e)
+            logger.error(f"Config file for {trained_tokenizer_name} not found: {e}")
             raise ValueError(f"No registered tokenizer with the name {trained_tokenizer_name}")
         
         for tok in cls.__subclasses__():
@@ -409,6 +409,8 @@ class RuleBasedTokenizer(Tokenizer):
             '', 
             text
         )
+
+        text = re.sub(r"[=:;8][\-o\*']?[\)\]\(\[dDpP/\:\}\{@\|\\]", '-EMOJI-', text)
 
         # 9) Strip out any emoticon or kaomoji (2–3 char Western‐style emoticons like :) :D :-/ :'(
         #    plus a broad set of multi‐char “pixel‐art” faces from ygorg/Emoticon_Regex)
@@ -895,20 +897,16 @@ def build_vocab(name: str, dataset: str, max_size: int):
         raise click.UsageError(f"Tokenizer '{name}' does not support build-vocab")
     tokenizer_cls.build_ptb_vocab(dataset, max_size)
 
-# For testing decode function
-# Example:
-#      python -m lm_system.tokenizer decode bpe-shakespeare-20000 "The quick brown fox"
+# Decode a piece of text using a trained tokenizer.
 @cli.command()
 @click.argument("name", type=str, metavar="TOKENIZER")
 @click.argument("text", type=str, metavar="TEXT")
 def decode(name: str, text: str):
     """
-    Decode a piece of text using a trained tokenizer.
-
     Example:
-      python -m lm_system.tokenizer decode bpe-harry-potter-20000 "The quick brown fox"
+      python -m lm_system.tokenizer decode bpe-shakespeare-20000 "The quick brown fox"
     """
-    tok = Tokenizer.from_pretrained(trained_tok_name=name)
+    tok = Tokenizer.from_pretrained(name)
     enc = tok(text)
     print(tok.decode(enc))
 
