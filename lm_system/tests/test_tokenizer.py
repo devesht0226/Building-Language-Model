@@ -4,6 +4,11 @@ import pytest
 import torch
 import json
 
+
+from lm_system.settings import get_logger
+logger = get_logger(__name__)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def setup_tokenizers():
     """Train tokenizers before running tests using test-specific data"""
@@ -22,15 +27,12 @@ def setup_tokenizers():
     with open(rulebased_dir / "vocabulary.json", "w") as f:
         json.dump(vocab, f)
 
+
 def test_tokenizer_getter():
     """Test if tokenizers are created and exceptions are thrown"""
     with pytest.raises(ValueError):
         Tokenizer.get("not_a_tokenizer")
-
-    # TODO changed due to configuration, update test to reflect this. 
-    """for tokenizer_name in Tokenizer.available():
-        #Tokenizer.get(tokenizer_name)
-        Tokenizer.get(tokenizer_name, trained_tok_name=tokenizer_name)"""
+        
     # Test each available trained tokenizer configuration
     for item in Tokenizer.available():
         # If available() returns dicts, extract the name
@@ -48,6 +50,7 @@ def test_tokenizer_getter():
 def test_batch_encoding():
     """ TODO """
     assert True
+
 
 def test_whitespace():
     """Test if the whitespace tokenizer works as expected"""
@@ -67,12 +70,8 @@ def test_whitespace():
     assert isinstance(encoding["input_ids"], torch.Tensor)
     assert isinstance(encoding["attention_mask"], torch.Tensor)
 
-    # Print debug information
-    print("Input IDs:", encoding["input_ids"].tolist())
-
     # Decode back to text
-    decoded_text = tokenizer.decode(encoding)
-    print("Decoded text:", decoded_text)
+    decoded_text = tokenizer.decode(encoding["input_ids"])
     assert decoded_text == "the quick brown fox"
     # Use correct argument for Tokenizer.get
     # tokenizer = Tokenizer.get('whitespace', trained_tok_name='whitespace-dev-100')
@@ -99,9 +98,10 @@ def test_rulebasedbank():
     assert isinstance(enc["attention_mask"], torch.Tensor)
     
     # Test decoding
-    decoded = tok.decode(enc)
+    decoded = tok.decode(enc["input_ids"])
     expected_text = " ".join(expected_tokens)
     assert decoded == expected_text
+
 
 def test_bpetokenizer():
     """Test if the BPE tokenizer works as expected (default, no training)."""
@@ -121,7 +121,7 @@ def test_bpetokenizer():
     assert isinstance(encoding["attention_mask"], torch.Tensor)
     
     # Decode should reconstruct the original word "hi"
-    decoded = tok.decode(encoding)
+    decoded = tok.decode(encoding["input_ids"])
     assert decoded == "hi"
     
     # Multi-word input: "hi bye" 
@@ -130,7 +130,7 @@ def test_bpetokenizer():
     assert raw_tokens2 == ["hi", "</w>", "bye", "</w>"]
     
     enc2 = tok("hi bye")
-    decoded2 = tok.decode(enc2)
+    decoded2 = tok.decode(enc2["input_ids"])
     assert decoded2 == "hi bye"
 
 

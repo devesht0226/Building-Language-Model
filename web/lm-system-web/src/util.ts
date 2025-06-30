@@ -1,3 +1,5 @@
+import type { Parameter } from "./configurationTypes";
+
 export function available(
   container: string[], 
   selected: string,
@@ -10,4 +12,18 @@ export function available(
     return 'available';
   }
   return 'unavailable';
+}
+
+export function formatTooltip(source: string) {
+  // TODO: Good styling for tooltip
+  const text = source.replace(/\n/g, ' ');
+  return 'title: ' + text + ' pos: bottom-left; delay: 500'
+}
+
+export function getStepSize(parameter: Parameter): Number {
+  var step: Number = (parameter.max-parameter.min)/20
+  if (parameter.dtype == "INT"){
+    step = parseInt(`${step}`, 10)
+  }
+  return step
 }

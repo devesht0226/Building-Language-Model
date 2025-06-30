@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import ElementSelector from './ElementSelector.vue';
 import ConfigurationCards from './ConfigurationCards.vue';
-import ScoringSelector from './ScoringSelector.vue';
-import { ref, watch, computed, onBeforeMount, onMounted, defineEmits } from 'vue'
+import ParameterSelector from './ParameterSelector.vue';
+import ParameterizedElementSelector from './ParameterizedElementSelector.vue';
+import { ref, watch, computed, onMounted, defineEmits } from 'vue'
 import { available } from '../util'
+import { server } from '../settings'
 import type { Ref } from 'vue'
 import type { Element, ModelConfiguration, TokenizerConfiguration, Parameter, LLMElements } from '../configurationTypes';
 
-const props = defineProps<{
-  server: string,
-}>()
-
-const emit = defineEmits(['newParameters', 'newSelectedConfiguration'])
+const emit = defineEmits(['newParameters', 'newSelectedConfiguration', 'newSelectedStrategy'])
 
 const llmElements: Ref<LLMElements> = ref({
   models: [],
@@ -26,42 +24,64 @@ const parameters: Ref<Parameter[]> = ref([])
 
 async function updateConfiguration() {
   console.log("updateConfiguration");
-  if (!props.server) {
+  if (!server) {
     console.error("Server URL is not defined.");
     return;
   }
-  const url = new URL("/config", props.server);
+  const url = new URL("/config", server);
   console.debug("Fetching configuration from:", url.toString());
-  const response = await fetch(url, {
-    method: "GET",
-  });
-  const json = await response.json();
+  var json;
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "Content-Type": "application/json",
+      }
+    });
+    json = await response.json();
+  } catch (error) {
+    console.debug(Response.error());
+  }
 
-  llmElements.value.models = json.models.map((model: Element) => model) || [];
-  llmElements.value.tokenizers = json.tokenizers.map((tokenizer: Element) => tokenizer) || [];
-  llmElements.value.datasets = json.datasets.map((dataset: Element) => dataset) || [];
-  llmElements.value.strategies = json.generation_options?.strategies.map((strategy: Element) => strategy) || [];
-  llmElements.value.scoring = json.generation_options?.scoring.map((score: Element) => score) || [];
+  llmElements.value.models = json.models || [];
+  llmElements.value.tokenizers = json.tokenizers || [];
+  llmElements.value.datasets = json.datasets || [];
+  llmElements.value.strategies = json.generation_options?.strategies || [];
+  llmElements.value.strategies = llmElements.value.strategies.map((strategy: Element) => {
+    strategy.parameters = Array.isArray(strategy.parameters)?strategy.parameters.map((param: Parameter) => {
+      param.value = param.default
+      return param
+    }):[]
+    return strategy
+  })
+  llmElements.value.scoring = json.generation_options?.scoring || [];
+  llmElements.value.scoring = llmElements.value.scoring.map((scoring: Element) => {
+    scoring.parameters = Array.isArray(scoring.parameters)?scoring.parameters.map((param: Parameter) => {
+      param.value = param.default
+      return param
+    }):[]
+    return scoring
+  })
   llmElements.value.model_configuration = json.configurations?.models.map((config: ModelConfiguration) => config) || [];
   llmElements.value.tokenizer_configuration = json.configurations?.tokenizers.map((config: TokenizerConfiguration) => config) || [];
-  // TODO remove elements that are never used in a configuration -> on server ?
-  parameters.value = json.generation_options?.scoring.flatMap((score: Element) => score.parameters) || [];
-  parameters.value = parameters.value.map((param: Parameter) => {
-    param.value = param.default
-    return param
-  })
+  
+  parameters.value = llmElements.value.scoring
+    .flatMap((score: Element) => score.parameters)
+    .concat(llmElements.value.strategies.flatMap((strategy: Element) => strategy.parameters))
+    .filter((param): param is Parameter => param !== undefined);
+    
   emit("newParameters", parameters.value)
-  console.debug(
-    llmElements.value.models, 
-    llmElements.value.tokenizers, 
-    llmElements.value.datasets, 
-    llmElements.value.strategies, 
-    llmElements.value.scoring, 
-    llmElements.value.model_configuration, 
-    llmElements.value.tokenizer_configuration);
+  console.debug("Loaded configuration as:",
+    " \nModels: ", llmElements.value.models, 
+    " \nTokenizers: ", llmElements.value.tokenizers, 
+    " \nDatasets: ", llmElements.value.datasets, 
+    " \nStrategies: ", llmElements.value.strategies, 
+    " \nScoring: ", llmElements.value.scoring, 
+    " \nModelConfiguration: ", llmElements.value.model_configuration,
+  );
 };
 
-onBeforeMount(() => {
+onMounted(() => {
   updateConfiguration();
 });
 
@@ -126,15 +146,20 @@ function title(id: string, elementType: string = 'model'): string {
   return title
 }
 
-watch(parameters, async (newParameters, oldParameters) => {
+watch(parameters, async (newParameters, _) => {
   console.log("watch parameters: ", newParameters)
   emit("newParameters", newParameters)
 
 })
 
-watch(selectedConfiguration, async (newSelectedConfiguration, oldSelectedConfiguration) => {
+watch(selectedConfiguration, async (newSelectedConfiguration, _) => {
   emit("newSelectedConfiguration", newSelectedConfiguration)
 })
+
+watch(selectedStrategy, async (newSelectedStrategy, _) => {
+  emit("newSelectedStrategy", newSelectedStrategy)
+})
+
 
 </script>
 
@@ -178,19 +203,20 @@ watch(selectedConfiguration, async (newSelectedConfiguration, oldSelectedConfigu
     </div>
     <div class="uk-child-width-expand">
       <h3>Decoding Strategies</h3>
-      <ElementSelector
+      <ParameterizedElementSelector
         v-for="strategy in llmElements.strategies"
         :title="title(strategy.name, 'strategy')"
         :id="strategy.name"
         :description="strategy.description"
         :state="selectedStrategy === strategy.name ? 'selected' : 'available'"
+        :parameters="strategy.parameters"
+        @changed="(parameter_name: string, value: number) => updateParameters(parameter_name, value)"
         @selected="selectedStrategy = strategy.name;"
-        @deselect="selectedStrategy = 'none'"
       />
     </div>
     <div class="uk-child-width-expand">
-      <h3>TODO: Scoring</h3>
-      <ScoringSelector
+      <h3>Scoring</h3>
+      <ParameterSelector
         v-for="score in llmElements.scoring"
         :title="title(score.name, 'scoring')"
         :id="score.name"

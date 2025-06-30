@@ -229,6 +229,7 @@ class ExternalNgramStorage:
         """Ensure connection is closed when object is destroyed."""
         self.close()
 
+
 class NgramModel(Model):
     """An n-gram language model that predicts the next word based on the previous n-1 words.
     
@@ -411,11 +412,8 @@ class NgramModel(Model):
         """Calculate the probability of a token given its context.
         
         :param context: Tuple of previous token IDs (can be shorter than n-1)
-        :type context: Tuple[int, ...]
         :param next_token_id: The token ID to calculate probability for
-        :type next_token_id: int
         :return: Probability of the token given the context
-        :rtype: float
         """
         if self.smoothing_method == LAPLACE_SMOOTHING:
             return self._laplace_smoothing(context, next_token_id)
@@ -602,18 +600,10 @@ class NgramModel(Model):
         self._save_configuration()
         logger.info(f"Model saved to {model_path}")
 
-    @classmethod
-    def is_available(cls) -> bool:
-        """Check if this model class is available.
-        
-        
-        :return: True if the model class is available, False otherwise
-        :rtype: bool
-        """
-        return True
-
     def get_token_probabilities_for_document(self, tokens: list) -> list:
-        """Return a list of probabilities for each token position in the document (ngram logic)."""
+        """Return a list of probabilities for each token position in the document (ngram logic).
+        TODO: should take torch.Tensor
+        """
         probs = []
         for position in range(1, len(tokens)):
             context_start = max(0, position - (self.n - 1))
@@ -622,6 +612,24 @@ class NgramModel(Model):
             prob = self.get_probability(context, target)
             probs.append(prob)
         return probs
+    
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
+        """ Estimate the likelihood for the given input sequence """
+        input_ids = input_ids.tolist()
+        # split the input_ids into (n+1) grams
+        n_grams = [tuple(input_ids[i:i + (self.n)]) 
+                   for i in range(len(input_ids) - self.n+1)]
+        
+        logger.info(f"n_grams {n_grams}")
+        
+        # neg log likelihood for all ngrams, get p(n|...n-1)
+        n_gram_probs = np.asarray([
+            np.log(self.get_probability(
+                context=n_gram[:-1], 
+                next_token_id=n_gram[-1]))
+            for n_gram in n_grams
+        ])
+        return -np.sum(n_gram_probs)
 
     @classmethod
     def train(cls, 
@@ -913,11 +921,10 @@ class NgramModel(Model):
 
             self.unigram_counts = self.ngram_counts[0]
             self.storage_backend = None
-            logger.info("Loaded model with pickle format")
 
     @classmethod
     def from_config(cls, config):
-        logger.debug(f"Loading model with {config}")
+        logger.info(f"Loading model with {config}")
         return cls(**config)
     
     def get_storage_info(self) -> Dict[str, Any]:

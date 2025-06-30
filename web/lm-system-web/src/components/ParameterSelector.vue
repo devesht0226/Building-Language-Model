@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import type { Parameter } from '../configurationTypes';
+import { formatTooltip, getStepSize } from '../util'
 
 const emit = defineEmits(['changed'])
 const props = defineProps<{
@@ -10,12 +11,9 @@ const props = defineProps<{
   parameters: Parameter[]
 }>();
 
-const value = ref(0)
 
 const tooltip = computed(() => {
-    // TODO: Good styling for tooltip
-    const text = props.description.replace(/\n/g, ' ');
-    return 'title: ' + text + ' pos: bottom-left; delay: 500'
+  return formatTooltip(props.description)
 });
 
 function changed(parameter_name: string, value: number | undefined) {
@@ -36,7 +34,7 @@ function changed(parameter_name: string, value: number | undefined) {
             v-model="parameter.value" 
             :min="parameter.min" 
             :max="parameter.max"
-            :step="(parameter.max-parameter.min)/20"
+            :step="getStepSize(parameter)"
             @change="changed(parameter.name, parameter.value)"
         >
     </div>

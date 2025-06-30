@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import ConfigurationView from './ConfigurationView.vue'
-import { ref, computed, useTemplateRef } from 'vue'
+import { ref, computed } from 'vue'
 import type {Parameter } from '../configurationTypes';
+import { server } from '../settings'
 
 const props = defineProps<{
-  server?: string,
   parameters: Parameter[],
   selectedConfiguration: string,
+  selectedStrategy: string,
 }>()
 
 const inputText = ref("It was a bright cold day in April, and the clocks were striking thirteen.");
@@ -25,12 +25,13 @@ const outputTextareaHeight = computed(() => {
 })
 
 async function submit() {
-  if (!props.server) {
+  if (!server) {
     console.error("Server URL is not defined.");
     return;
   }
-  const url = new URL("\generate", props.server);
+  const url = new URL("\generate", server);
   const param = props.parameters.map((param) => [param.name, param.value] )
+  param.push(['strategy', props.selectedStrategy])
   const body = {
     "generate": {
       "trained_model_name": props.selectedConfiguration,
@@ -42,6 +43,9 @@ async function submit() {
   const payload = JSON.stringify(body)
   const response = await fetch(url, {
     method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
     body: payload
   })
   const json = await response.json();

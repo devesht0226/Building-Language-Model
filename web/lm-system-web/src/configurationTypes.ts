@@ -4,12 +4,13 @@ export interface Parameter {
   min: number;
   max: number;
   value?: number;
+  dtype?: string;
 }
 
 export interface Element {
   name: string;
   description: string;
-  parameters: Parameter[]
+  parameters?: Parameter[]
 }
 
 export interface ModelConfiguration {

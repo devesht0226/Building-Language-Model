@@ -24,8 +24,8 @@ from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.generate import TextGenerationPipeline
 from lm_system.decoding import (
-    Decoder, GreedySampling, TemperatureSampling, TopKSampling, 
-    TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive
+    Decoder, GreedySampling, TemperatureSampling, TopKSampling,  GenerationConfig,
+    TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive, AncestralSampling
 )
 
 
@@ -33,6 +33,12 @@ from lm_system.decoding import (
 def logits_tensor():
     """Create a test logits tensor for sampling methods."""
     return torch.tensor([0.1, 2.0, 5.0, 1.5, 3.0])
+
+
+@pytest.fixture
+def generation_config():
+    """Create a test logits tensor for sampling methods."""
+    return GenerationConfig()
 
 
 @pytest.fixture
@@ -132,66 +138,74 @@ def test_greedy_sampling(logits_tensor):
     assert token_id == 2, f"Expected token ID 2, got {token_id}"
 
 
-def test_temperature_sampling(logits_tensor):
+def test_ancestral_sampling(logits_tensor):
+    """Test that greedy sampling always selects the highest probability token."""
+    sampler = AncestralSampling()
+    token_id = sampler(logits_tensor)
+    
+    # Highest value in logits_tensor is at index 2
+    assert token_id == 2, f"Expected token ID 2, got {token_id}"
+
+
+def test_temperature_sampling(logits_tensor, generation_config):
     """Test that temperature sampling works with different temperatures."""
     # With temperature near zero, should be like greedy
-    cold_sampler = TemperatureSampling(temperature=0.01)
-    token_id = cold_sampler(logits_tensor)
-    assert token_id == 2, f"Expected token ID 2 with very low temperature, got {token_id}"
-    
-    # With high temperature, multiple runs should sometimes give different results
-    # Note: This is probabilistic, but we'll run it enough times to be reasonably sure
-    hot_sampler = TemperatureSampling(temperature=5.0)
-    results = set()
-    
-    for _ in range(10):
-        results.add(hot_sampler(logits_tensor))
-        
-    # With high temperature, we should get at least 2 different tokens after multiple runs
-    assert len(results) >= 2, f"Expected diverse tokens with high temperature, got only {results}"
+    generation_config.temperature = 1.0
+    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    assert torch.equal(scaled_logits, logits_tensor), f"Expected same logits, got {scaled_logits}"
 
+    generation_config.temperature = 0.5
+    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    assert torch.equal(scaled_logits, torch.Tensor([0.2, 4.0, 10.0, 3.0, 6.0])), f"Expected bigger logits, got {scaled_logits}"
 
-def test_top_k_sampling(logits_tensor):
+    generation_config.temperature = 2
+    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    assert torch.equal(scaled_logits, torch.Tensor([0.05, 1.0, 2.5, 0.75, 1.5])), f"Expected smaller logits, got {scaled_logits}"
+    
+    
+def test_top_k_sampling(logits_tensor, generation_config):
     """Test that top-k sampling only selects from the top k tokens."""
     # With k=1, should be like greedy
-    top1_sampler = TopKSampling(k=1)
-    token_id = top1_sampler(logits_tensor)
-    assert token_id == 2, f"Expected token ID 2 with k=1, got {token_id}"
-    
-    # With k=2, should only select from top 2 tokens (index 2 and 4)
-    top2_sampler = TopKSampling(k=2)
-    # Run multiple times to increase chance of seeing all possible outputs
-    results = set()
-    for _ in range(20):
-        results.add(top2_sampler(logits_tensor))
-    
-    assert results.issubset({2, 4}), f"Expected only tokens 2 or 4 with k=2, got {results}"
+    generation_config.k = 1
+    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    assert len(topk_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
+    assert torch.equal(topk_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected token ID 2 with k=1, got {topk_logits}"
+
+    generation_config.k = 3
+    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    assert torch.equal(topk_logits, torch.Tensor([0, 2.0, 5.0, 0, 3.0])), f"Expected token ID 2 with k=1, got {topk_logits}"
+
+    generation_config.k = 5
+    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    assert torch.equal(topk_logits, logits_tensor), f"Expected token ID 2 with k=1, got {topk_logits}"
+
+    generation_config.k = 6
+    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    assert torch.equal(topk_logits, logits_tensor), f"Expected token ID 2 with k=1, got {topk_logits}"
 
 
-def test_top_p_sampling(logits_tensor):
+def test_top_p_sampling(logits_tensor, generation_config):
     """Test that top-p sampling selects tokens based on cumulative probability."""
     # Convert logits to probabilities to calculate expected behavior
-    probs = torch.softmax(logits_tensor, dim=0)
-    sorted_probs, sorted_indices = torch.sort(probs, descending=True)
-    cum_probs = torch.cumsum(sorted_probs, dim=0)
-    
-    # With p=0.5, should select among tokens until cumulative prob exceeds 0.5
-    # Find indices where cumulative probability <= 0.5
-    p = 0.5
-    mask = cum_probs <= p
-    expected_tokens = sorted_indices[mask].tolist()
-    if not expected_tokens:  # ensure at least one token
-        expected_tokens = [sorted_indices[0].item()]
-    
-    top_p_sampler = TopPSampling(p=p)
-    
-    # Run multiple times
-    results = set()
-    for _ in range(30):
-        results.add(top_p_sampler(logits_tensor))
-    
-    assert results.issubset(set(expected_tokens)), \
-        f"Expected only tokens {expected_tokens} with p={p}, got {results}"
+    generation_config.p = 1
+    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
+    assert torch.equal(topp_logits, topp_logits), f"Expected same logits, got {topp_logits}"
+
+    generation_config.p = 0.9
+    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
+    assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 3.0])), f"Expected [0, 0, 5.0, 0, 3.0], got {topp_logits}"
+
+    generation_config.p = 0.5
+    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
+    assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected [0, 0, 5.0, 0, 0], got {topp_logits}"
+
+    generation_config.p = 0.1
+    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
+    assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected [0, 0, 5.0, 0, 0], got {topp_logits}"
 
 
 def test_beam_search():
