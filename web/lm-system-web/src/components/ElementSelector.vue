@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { formatTooltip } from '../util'
 
 const emit = defineEmits(['selected', 'deselect'])
 const props = defineProps<{
@@ -16,9 +17,7 @@ const buttonStyle = computed(() => ({
 }))
 
 const tooltip = computed(() => {
-    // TODO: Good styling for tooltip
-    const text = props.description.replace(/\n/g, ' ');
-    return 'title: ' + text + ' pos: bottom-left; delay: 500'
+  return formatTooltip(props.description)
 });
 
 function clicked() {

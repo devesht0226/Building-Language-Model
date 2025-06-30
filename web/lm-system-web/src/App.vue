@@ -7,12 +7,13 @@ import Icons from 'uikit/dist/js/uikit-icons';
 UIkit.use(Icons);
 
 import { ref } from 'vue'
+import { server } from './settings'
 import type { Ref } from 'vue'
 import type { Element, ModelConfiguration, TokenizerConfiguration, Parameter, LLMElements } from './configurationTypes';
 
-const server = ref("http://127.0.0.1:8000");
 
 const selectedConfiguration = ref("");
+const selectedStrategy = ref("");
 const parameters: Ref<Parameter[]> = ref([]);
 
 </script>
@@ -45,14 +46,14 @@ const parameters: Ref<Parameter[]> = ref([]);
     <main class="uk-section uk-section-default">
       <div class="uk-container extra-margin-top">
         <ConfigurationView 
-          :server="server"
           @newParameters="(newParameters) => parameters = newParameters"
           @newSelectedConfiguration="(newSelectedConfiguration) => selectedConfiguration = newSelectedConfiguration"
+          @newSelectedStrategy="(newSelectedStrategy) => selectedStrategy = newSelectedStrategy"
           />
         <TextIOView 
-          :server="server"
           :parameters="parameters"
           :selectedConfiguration="selectedConfiguration"
+          :selectedStrategy="selectedStrategy"
          />
       </div>
     </main>
