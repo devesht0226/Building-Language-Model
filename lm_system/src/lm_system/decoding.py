@@ -15,8 +15,53 @@ Usage examples:
 
 import torch
 import torch.nn.functional as F
+from numpy import inf
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
+from pydantic import BaseModel
+from lm_system.tokenizer import BatchEncoding
+from lm_system.models import Model
+
+from lm_system.settings import get_logger
+
+logger = get_logger(__name__)
+
+
+class GenerationConfig(BaseModel):
+    """Configuration model for text generation parameters.
+    # TODO at some point, all viable I/O parameters should be managed via the pydantic models (instead of class variables)
+    # TODO switch to using the sampling parameter from this class 
+    # TODO use repetition penalty as scoring parameters
+    :param max_length: Maximum number of new tokens to generate
+    :param temperature: Controls randomness (1.0 = normal, <1.0 = more deterministic)
+    :param k: Parameter for top-k sampling
+    :param p: Parameter for nucleus sampling (top-p)
+    :param sampling: Sampling strategy to use (Greedy, Ancestral, BeamSearch, AdaptiveGreedyContrastive?)
+    :param num_beams: Number of beams for beam search
+    :param repetition_penalty: Penalty for repeating tokens (1.0 = no penalty)
+    :param no_repeat_ngram_size: Size of n-grams that should not repeat
+    :param early_stopping: Whether to stop beam search early (for beam search only)
+    :param alpha: Weight for the degeneration penalty in contrastive search (0-1)
+    :param history_size: Number of previous tokens to consider for similarity in contrastive search
+    :param repetition_window: How far back to look for repetition in adaptive strategy (default: 8)
+    :param repetition_threshold: How many repeats trigger switch to contrastive in adaptive strategy (default: 2)
+    :param contrastive_duration: Minimum tokens to stay in contrastive mode in adaptive strategy (default: 5)
+    :param return_patience: Tokens without repetition before returning to greedy in adaptive strategy (default: 3)
+    """
+    max_length: int = 20
+    temperature: float = 1.0
+    k: int = 200
+    p: float = 1
+    sampling: str = "greedy"
+    num_beams: int = 1
+    repetition_penalty: float = 1.0
+    no_repeat_ngram_size: Optional[int] = 0
+    alpha: float = 0.6 
+    history_size: int = 20
+    repetition_window: int = 8
+    epetition_threshold: int = 2
+    contrastive_duration: int = 5 
+    return_patience: int = 3
 
 
 # BASE CLASSES
@@ -98,39 +143,29 @@ class ScoringMethod(Decoder):
             List of dictionaries with sampling method names and descriptions
         """
         return [
-            {"name": subclass.name, "description": subclass.__doc__, 'parameters': subclass.parameters}
-            for subclass in cls.__subclasses__()
+            {"name": subclass.name, 
+             "description": subclass.__doc__, 'parameters': subclass.parameters}
+                for subclass in cls.__subclasses__()
         ]
-
-
-# SAMPLING METHODS
-class GreedySampling(SamplingMethod):
-    """Greedy sampling strategy.
     
-    Always selects the token with highest probability.
-    """
-    name = "greedy"
-    parameters = {}
-    
-    def __init__(self):
-        """Initialize greedy sampling."""
-        pass
-    
-    def __call__(self, logits: torch.Tensor) -> int:
-        """Select the token with highest probability.
+    @classmethod
+    def score(cls, 
+              logits: torch.Tensor, 
+              generation_config: GenerationConfig) -> torch.Tensor:
+        """Move through all implemented subclasses and apply the re-scoring of the logits. 
         
-        Args:
-            logits: Tensor of shape (vocab_size,) containing token logits/scores
-            
-        Returns:
-            int: The token ID with highest probability
+        :param logits: output logits of a next-token prediction.
+        :param generationConfig: Generation config object, will be passed to each subclass. 
+        :return: The rescorred and re-sized logits
         """
-        # Handle empty logits tensor (no vocabulary)
         if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
-            
-        return torch.argmax(logits).item()
+            raise ValueError("Warning: Empty logits tensor, returning default token ID 0")
+        
+        # Note that we select the scoring manually here because the order matters for k and p. 
+        logits = TemperatureSampling.score(logits, generation_config)
+        logits = TopPSampling.score(logits, generation_config)
+        logits = TopKSampling.score(logits, generation_config)
+        return logits
 
 
 # SCORING METHODS
@@ -145,106 +180,49 @@ class TemperatureSampling(ScoringMethod):
     """
     name = "temperature"
     parameters = [
-        {"name": "max_length", "default": 20, "min": 10, "max": 200},  # TODO this is just hacked in for lack of a better place
-        {"name": "temperature", "default": 1, "min": 0, "max": 3},
+        {"name": "max_length", "default": 20, "min": 10, "max": 200, "dtype": "INT"},  # TODO this is just hacked in for lack of a better place
+        {"name": "temperature", "default": 1, "min": 0.01, "max": 3, "dtype": "FLOAT"},
         ]
-    
-    def __init__(self, temperature: float = 1.0):
-        """Initialize temperature sampling.
+
+    @classmethod
+    def score(cls, 
+              logits: torch.Tensor, 
+              generation_config: GenerationConfig) -> torch.Tensor:
+        """Score the logits by dividing them by temperature
         
-        Args:
-            temperature: Temperature parameter (default: 1.0)
+        :param logits: Tensor of shape (vocab_size,) containing token logits/scores
+        :param generationConfig: A GenerationConfig with the temperature parameter
         """
-        self.temperature = temperature
-    
-    def __call__(self, logits: torch.Tensor) -> int:
-        """Sample a token using temperature scaling.
+        temperature = generation_config.temperature
+        scaled_logits = logits / max(temperature, 1e-8)  # Avoid division by zero
         
-        Args:
-            logits: Tensor of shape (vocab_size,) containing token logits/scores
-            
-        Returns:
-            int: The sampled token ID
-        """
-        # Handle empty logits tensor (no vocabulary)
-        if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
-            
-        # Apply temperature
-        scaled_logits = logits / max(self.temperature, 1e-8)  # Avoid division by zero
-        
-        # Convert to probabilities
-        probs = F.softmax(scaled_logits, dim=-1)
-        
-        # Sample from the distribution
-        try:
-            next_token_id = torch.multinomial(probs, num_samples=1).item()
-        except RuntimeError:
-            # If probs are all zeros or NaNs, fall back to argmax
-            print("Warning: Sampling failed, falling back to argmax")
-            next_token_id = torch.argmax(logits).item()
-            
-        return next_token_id
+        return scaled_logits
 
 
 class TopKSampling(ScoringMethod):
-    """Top-K sampling strategy.
-    
-    Samples from the top K most likely tokens.
+    """Resize the vocabulary by removing all tokens except the top k.
     """
     name = "top_k"
     parameters = [
-        {"name": "k", "default": 200, "min": 0, "max": 200},
+        {"name": "k", "default": 200, "min": 1, "max": 200, "dtype": "INT"},
         ]
-    
-    def __init__(self, k: int = 50, temperature: float = 1.0):
-        """Initialize Top-K sampling.
-        
-        Args:
-            k: Number of top tokens to consider (default: 50)
-            temperature: Optional temperature parameter (default: 1.0)
+
+    @classmethod
+    def score(self, 
+              logits: torch.Tensor, 
+              generation_config: GenerationConfig) -> torch.Tensor:
         """
-        self.k = k
-        self.temperature = temperature
-    
-    def __call__(self, logits: torch.Tensor) -> int:
-        """Sample a token using Top-K sampling.
-        
-        Args:
-            logits: Tensor of shape (vocab_size,) containing token logits/scores
-            
-        Returns:
-            int: The sampled token ID
-        """
-        # Handle empty logits tensor (no vocabulary)
-        if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
-            
-        # Apply temperature
-        scaled_logits = logits / max(self.temperature, 1e-8)
-        
+        :param logits: Tensor of shape (vocab_size,) containing token logits/scores
+        :param generationConfig: A GenerationConfig with the temperature parameter
+        """                    
         # Get top-k logits and indices
-        k = min(self.k, len(scaled_logits))
-        if k == 0:
-            return 0  # No tokens to sample from
-            
-        top_k_logits, top_k_indices = torch.topk(scaled_logits, k)
-        
-        # Convert to probabilities
-        top_k_probs = F.softmax(top_k_logits, dim=-1)
-        
-        # Sample from the top-k distribution
-        try:
-            sampled_index = torch.multinomial(top_k_probs, num_samples=1).item()
-            next_token_id = top_k_indices[sampled_index].item()
-        except RuntimeError:
-            # If probs are all zeros or NaNs, fall back to argmax
-            print("Warning: Sampling failed, falling back to argmax")
-            next_token_id = torch.argmax(logits).item()
-            
-        return next_token_id
+        k = min(generation_config.k, len(logits))
+        _, top_k_indices = torch.topk(logits, k)
+        mask = torch.zeros_like(logits, dtype=torch.bool)
+        mask[top_k_indices] = True
+        logits = logits * mask.to(dtype=logits.dtype)
+        logits[~mask] = -inf
+        return logits
 
 
 class TopPSampling(ScoringMethod):
@@ -255,77 +233,140 @@ class TopPSampling(ScoringMethod):
     """
     name = "top_p"
     parameters = [
-        {"name": "p", "default": 1, "min": 0, "max": 1},
+        {"name": "p", "default": 1.0, "min": 0.01, "max": 1.0, "dtype": "FLOAT"},
         ]
-    
-    def __init__(self, p: float = 0.9, temperature: float = 1.0):
-        """Initialize Top-P sampling.
-        
-        Args:
-            p: Probability threshold (default: 0.9)
-            temperature: Optional temperature parameter (default: 1.0)
+
+    @classmethod
+    def score(self, 
+              logits: torch.Tensor, 
+              generation_config: GenerationConfig) -> torch.Tensor:
         """
-        self.p = p
-        self.temperature = temperature
+        :param logits: Tensor of shape (vocab_size,) containing token logits/scores
+        :param generationConfig: A GenerationConfig with the temperature parameter
+        """                    
+        probs = F.softmax(logits, dim=-1)
+
+        # Sort the probabilities and sum cumulatively -> we can find the index where the sum > p
+        sorted_probs, sorted_indices = torch.sort(probs, descending=True)
+        cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
+
+        # Create a mask to exclude items with sum > p
+        nucleus_indices = cumulative_probs <= generation_config.p
+        # Flip the first false index to truly get > p
+        last_included = torch.sum(
+            torch.ones(nucleus_indices.shape) * nucleus_indices,
+            dtype=torch.int32).item()
+        if last_included < len(nucleus_indices):
+            nucleus_indices[last_included] = True
+        
+        # Use the mask nucleus_indices mask to set all other probs to 0
+        top_p_indices = sorted_indices[nucleus_indices]
+        mask = torch.zeros_like(logits, dtype=torch.bool)
+        mask[top_p_indices] = True
+        logits = logits * mask.to(dtype=logits.dtype)
+        logits[~mask] = -inf
+        return logits
+
+
+# SAMPLING METHODS
+class GreedySampling(SamplingMethod):
+    """Greedy sampling strategy.
     
-    def __call__(self, logits: torch.Tensor) -> int:
-        """Sample a token using Top-P sampling.
+    Always selects the token with highest probability.
+    """
+    name = "greedy"
+    parameters = {}
+
+    def __init__(self, 
+                 model: Model,
+                 generation_config: GenerationConfig):
+        self.model = model
+        self.generation_config = generation_config
+
+    def __call__(self, 
+                 batch_encoding: BatchEncoding) -> torch.Tensor:
+        # Prepare input for model
+        self.history = batch_encoding['input_ids'][0]
+        for _ in range(self.generation_config.max_length):
+            # Get logits for next token
+            with torch.no_grad():
+                outputs = self.model(self.history)
+
+            # TODO There should be only one output format
+            if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
+                next_token_logits = outputs[0, -1, :]
+            else:  # [batch, vocab]
+                next_token_logits = outputs[0, :]
+
+            # TODO add contrastive penalty
+            scored_logits = ScoringMethod.score(next_token_logits, self.generation_config)
+            
+            # Apply repetition penalty if needed
+            # if (generation_config.repetition_penalty != 1.0 and 
+            #     len(generated_token_history) > 0):
+            #     for token_id in set(generated_token_history):
+            #         next_token_logits[token_id] /= generation_config.repetition_penalty
+            
+            # Apply n-gram repetition prevention if needed
+            # if generation_config.no_repeat_ngram_size > 0 and len(tokens) >= generation_config.no_repeat_ngram_size:
+            #     self._prevent_ngram_repetition(tokens, next_token_logits, generation_config.no_repeat_ngram_size)
+
+            # Sample next token
+            next_token_id = self._next(scored_logits)
+
+            # add to history
+            self.history = torch.cat((self.history, torch.tensor([next_token_id])), 0)
+                        
+            # Check for EOS token or other stopping criteria TODO check if tokenizers/models do this
+            if next_token_id == self.model.tokenizer.eos_token_id:
+                break
+
+        return self.history
+    
+    def _next(self, logits: torch.Tensor) -> int:
+        """Select the token with highest probability.
         
         Args:
             logits: Tensor of shape (vocab_size,) containing token logits/scores
             
         Returns:
-            int: The sampled token ID
+            int: The token ID with highest probability
         """
         # Handle empty logits tensor (no vocabulary)
         if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
-            
-        # Apply temperature
-        scaled_logits = logits / max(self.temperature, 1e-8)
+            raise ValueError("Warning: Empty logits tensor, returning default token ID 0")
         
-        # Convert to probabilities
-        probs = F.softmax(scaled_logits, dim=-1)
-        
-        # Sort probabilities in descending order
-        sorted_probs, sorted_indices = torch.sort(probs, descending=True)
-        
-        # Compute cumulative probabilities
-        cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
-        
-        # Find indices where cumulative probability exceeds p
-        nucleus_indices = cumulative_probs <= self.p
-        
-        # Include the first token that exceeds p if any tokens are selected
-        if torch.sum(nucleus_indices) > 0:
-            last_included = torch.nonzero(nucleus_indices)[-1].item()
-            if last_included + 1 < len(nucleus_indices):
-                nucleus_indices[last_included + 1] = True
-        
-        # Get the top-p tokens
-        top_p_indices = sorted_indices[nucleus_indices]
-        top_p_probs = sorted_probs[nucleus_indices]
-        
-        # Handle the case where no tokens are selected
-        if len(top_p_indices) == 0:
-            print("Warning: No tokens selected in top-p sampling, falling back to argmax")
-            return torch.argmax(logits).item()
-        
-        # Renormalize probabilities
-        top_p_probs = top_p_probs / top_p_probs.sum()
-        
-        # Sample from the top-p distribution
-        try:
-            sampled_index = torch.multinomial(top_p_probs, num_samples=1).item()
-            next_token_id = top_p_indices[sampled_index].item()
-        except RuntimeError:
-            # If probs are all zeros or NaNs, fall back to argmax
-            print("Warning: Sampling failed, falling back to argmax")
-            next_token_id = torch.argmax(logits).item()
-            
-        return next_token_id
+        logits[self.model.tokenizer.unk_token_id] = -inf
+        softmax = torch.softmax(logits, dim=0)
+        return torch.argmax(softmax).item()
 
+
+class AncestralSampling(GreedySampling):
+    """Ancestral sampling strategy.
+    
+    Randomly sample a token according to its probabilities
+    """
+    name = "ancestral"
+    parameters = {}
+    
+    def _next(self, logits: torch.Tensor) -> int:
+        """Select the token with highest probability.
+        
+        Args:
+            logits: Tensor of shape (vocab_size,) containing token logits/scores
+            
+        Returns:
+            int: The token ID with highest probability
+        """
+        # Handle empty logits tensor (no vocabulary)
+        if logits.numel() == 0:
+            raise ValueError("Warning: Empty logits tensor, returning default token ID 0")
+
+        # Note that multinomial internally turns the logits into a probability distribution, so we don't need to do it here.     
+        logits[self.model.tokenizer.unk_token_id] = -inf
+        softmax = torch.softmax(logits, dim=0)
+        return torch.multinomial(softmax, num_samples=1).item()
+    
 
 # STRATEGY: BEAM SEARCH
 class BeamSearch(SamplingMethod):
@@ -338,91 +379,81 @@ class BeamSearch(SamplingMethod):
     """
     name = "beam_search"
     parameters = [
-        {"name": "beam_width", "default": 2, "min": 2, "max": 10},
-        {"name": "max_length", "default": 1, "min": 1, "max": 100},
+        {"name": "beam_width", "default": 2, "min": 2, "max": 10, "dtype": "INT"},
         ]
     
-    
-    def __init__(self, beam_width: int = 3, max_length: int = 50):
-        """Initialize Beam Search.
-        
-        Args:
-            beam_width: Number of beams to maintain (default: 3)
-            max_length: Maximum sequence length (default: 50)
-        """
-        self.beam_width = beam_width
-        self.max_length = max_length
-        self.initialized = False
-        self.finished_beams = []
-        self.live_beams = []
-        self.current_beam_index = 0
-        self.current_token_index = 0
-        self.model = None
-        self.tokenizer = None
-        
-    def initialize(self, initial_ids: List[int], model=None, tokenizer=None):
-        """Initialize beam search with starting sequence.
-        
-        Args:
-            initial_ids: Initial token IDs (usually the prompt)
-            model: The language model to use
-            tokenizer: The tokenizer to use
-        """
-        self.initialized = True
+    def __init__(self, 
+                 model: Model,
+                 generation_config: GenerationConfig):
         self.model = model
-        self.tokenizer = tokenizer
-        self.finished_beams = []
-        self.live_beams = [(initial_ids, 0.0)]  # (sequence, score)
-        self.current_beam_index = 0
-        self.current_token_index = 0
-        
-    def reset(self):
-        """Reset the beam search state."""
-        self.initialized = False
+        self.generation_config = generation_config
         self.finished_beams = []
         self.live_beams = []
         self.current_beam_index = 0
         self.current_token_index = 0
-        self.model = None
-        self.tokenizer = None
-        
-    def is_finished(self):
-        """Check if beam search is finished."""
-        return len(self.live_beams) == 0
     
-    def get_best_sequence(self):
-        """Get the best finished sequence."""
-        if not self.finished_beams:
-            # If no finished beams, return the best live beam
-            if self.live_beams:
-                return self.live_beams[0][0]
-            return []
-            
-        # Sort finished beams by score (normalized by length)
-        sorted_beams = sorted(self.finished_beams, 
-                             key=lambda x: x[1] / max(len(x[0]), 1), 
-                             reverse=True)
-        return sorted_beams[0][0]
-    
-    def __call__(self, logits: torch.Tensor) -> int:
-        """Perform one step of beam search.
+    def _score_text(self, text: torch.Tensor):
+        return self.model.score_sentence(text)
+
+    def _search(self, beam):
+        with torch.no_grad():
+            outputs = self.model(beam[0])
+
+        # TODO There should be only one output format
+        if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
+            next_token_logits = outputs[0, -1, :]
+        else:  # [batch, vocab]
+            next_token_logits = outputs[0, :]
+
+        scored_logits = ScoringMethod.score(next_token_logits, self.generation_config)
+        scored_logits[self.model.tokenizer.unk_token_id] = -inf
+        softmax = torch.softmax(scored_logits, dim=0)
+        sorted_token_ids = torch.argsort(softmax, descending=True).tolist()
         
-        This is a simplified version for the Pipeline class.
-        In practice, beam search would be implemented at a higher level.
+        # create a new beam for the top tokens
+        for _ in sorted_token_ids[:self.generation_config.num_beams]:
+            # TODO check if this mutates
+            new_text = torch.cat((beam[0], torch.tensor([_])), 0)
+            new_beam = (new_text, self._score_text(new_text))
+
+            # If there is an eos token, add it to the finished beams
+            end_token_id = self.model.tokenizer.token_to_id.get("[END]", -1)
+            if ((hasattr(self.model, 'eos_token_id') and 
+                 _ == self.model.eos_token_id) or 
+                 (end_token_id != -1 and _ == end_token_id)):
+                self.finished_beams.append(new_beam)
+            else:
+                yield new_beam
+
+    def __call__(self, batch_encoding: BatchEncoding) -> torch.Tensor:
+        # Prepare input for model
+        self.history = batch_encoding['input_ids'][0]
+        self.live_beams = [(self.history, 0.0)]  # (sequence, score)
+
+        for _ in range(self.generation_config.max_length):
+            # if all beams have finished
+            if len(self.live_beams) == 0:
+                break
+            
+            # for each live beam, generate the next token and return
+            # the `generation_config.num_beams` best next tokens
+            new_beams = [b 
+                         for beam in self.live_beams 
+                         for b in self._search(beam)]
+            # score each continuation for all beams and keep the 
+            # `generation_config.num_beams` beams    
+            best_beams = sorted(new_beams, 
+                                key=lambda x: x[1], 
+                                reverse=True)[:self.generation_config.num_beams]
+            self.live_beams = best_beams
+
+        # sort all finished beams and return the overall best
+        self.finished_beams.extend(self.live_beams)   
+        best_beams = sorted(self.finished_beams, 
+                            key=lambda x: x[1], 
+                            reverse=True)
         
-        Args:
-            logits: Tensor of shape (vocab_size,) containing token logits/scores
-            
-        Returns:
-            int: The next token ID to add to the current sequence
-        """
-        # Handle empty logits tensor (no vocabulary)
-        if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
-            
-        # For simple interface compatibility, just do greedy decoding
-        return torch.argmax(logits).item()
+        return best_beams[0][0]
 
 
 # STRATEGY: CONTRASTIVE SEARCH
@@ -439,8 +470,8 @@ class ContrastiveSearch(SamplingMethod):
     """
     name = "contrastive"
     parameters = [
-        {"name": "alpha", "default": 0, "min": 0, "max": 1},
-        {"name": "history_size", "default": 20, "min": 0, "max": 100},
+        {"name": "alpha", "default": 0.0, "min": 0.0, "max": 1.0, "dtype": "FLOAT"},
+        {"name": "history_size", "default": 20, "min": 0, "max": 100, "dtype": "INT"},
         ]
     
     def __init__(self, alpha: float = 0.6, history_size: int = 20, embeddings: Optional[torch.Tensor] = None):
@@ -575,6 +606,7 @@ class ContrastiveSearch(SamplingMethod):
         """
         self.generated_token_embeddings = []
 
+
 # STRATEGY: ADAPTIVE GREEDY-CONTRASTIVE
 class AdaptiveGreedyContrastive(Decoder):
     """Adaptive Greedy-Contrastive strategy.
@@ -591,12 +623,12 @@ class AdaptiveGreedyContrastive(Decoder):
     """
     name = "adaptive_greedy_contrastive"
     parameters = [
-        {"name": "alpha", "default": 0, "min": 0, "max": 1},
-        {"name": "history_size", "default": 20, "min": 0, "max": 100},
-        {"name": 'repetition_window', "default": 8, "min": 1, "max": 10},
-        {"name": 'repetition_threshold', "default": 2, "min": 1, "max": 10},
-        {"name": 'contrastive_duration', "default": 5, "min": 1, "max": 10},
-        {"name": 'return_patience', "default": 3, "min": 1, "max": 10},
+        {"name": "alpha", "default": 0.0, "min": 0.0, "max": 1.0, "dtype": "FLOAT"},
+        {"name": "history_size", "default": 20, "min": 0, "max": 100, "dtype": "INT"},
+        {"name": 'repetition_window', "default": 8, "min": 1, "max": 10, "dtype": "INT"},
+        {"name": 'repetition_threshold', "default": 2, "min": 1, "max": 10, "dtype": "INT"},
+        {"name": 'contrastive_duration', "default": 5, "min": 1, "max": 10, "dtype": "INT"},
+        {"name": 'return_patience', "default": 3, "min": 1, "max": 10, "dtype": "INT"},
         ]
 
     def __init__(self, 

@@ -26,6 +26,7 @@ from collections import UserDict
 from typing import List, Optional, Dict, Any
 from lm_system.settings import TOKENIZER_PATH
 from abc import ABC
+from enum import Enum
 import click
 import re
 import os
@@ -35,6 +36,13 @@ import json
 # Use centralized logging from settings
 from lm_system.settings import get_logger
 logger = get_logger(__name__)
+
+
+UNK_TOKEN = "[UNK]"
+BOS_TOKEN = "[START]"
+EOS_TOKEN = "[END]"
+SEP_TOKEN = "[SEP]"
+PAD_TOKEN = "[PAD]"
 
 
 class BatchEncoding(UserDict):
@@ -78,7 +86,6 @@ class Tokenizer(ABC):
             if config["tokenizer_name"] == tok.tokenizer_name: 
                 return tok(**config)
 
-    
     @classmethod
     def get(cls, tokenizer_name) -> type:
         """ Getter. Return the `Tokenizer` subclass with the matching `tokenizer_name`
@@ -132,34 +139,36 @@ class WhitespaceTokenizer(Tokenizer):
     re_whitespace = re.compile(r"\s+")
 
     def __init__(self, 
-                 trained_tok_name: str = None,
+                 trained_tok_name: str,
                  **kwargs):
-        super().__init__()
+        logger.info(f"Loading tokenizer {trained_tok_name} with {kwargs}")
         self.trained_tok_name = trained_tok_name
 
         # If no trained_tok_name is provided, use a default configuration
-        if not trained_tok_name:
-            self.vocab = ["[UNK]"]
-            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
-            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
-            self.re_whitespace = WhitespaceTokenizer.re_whitespace
-            return
+        # Should never happen
+        # if not trained_tok_name:
+        #     self.vocab = [UNK_TOKEN]
+        #     self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+        #     self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        #     self.re_whitespace = WhitespaceTokenizer.re_whitespace
+        #     return
 
         # Paths for vocabulary and configuration
         self.vocab_filename = cfg.TOKENIZER_PATH / self.trained_tok_name / f"vocabulary.json"
         cfg_file = SettingX.config_path(self.trained_tok_name)
 
-        # Check if vocabulary file exists
-        if self.vocab_filename.exists():
-            with open(self.vocab_filename, 'r', encoding='utf-8') as f:
-                self.vocab = json.load(f)
-            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
-            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
-        else:
-            logger.warning(f"Vocabulary file not found for {self.trained_tok_name}, using default")
-            self.vocab = ["[UNK]"]
-            self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
-            self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        self.vocab = json.loads(open(self.vocab_filename, 'r', encoding='utf-8').read())
+        self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+        self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        # else:  # TODO should never happen. Let the error happen instead
+        #     logger.warning(f"Vocabulary file not found for {self.trained_tok_name}, using default")
+        #     self.vocab = [UNK_TOKEN]
+        #     self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
+        #     self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+
+        self.unk_token_id = self.token_to_id.get(UNK_TOKEN, None)
+        self.bos_token_id = self.token_to_id.get(BOS_TOKEN, None)
+        self.eos_token_id = self.token_to_id.get(EOS_TOKEN, None)
 
         # By default use the class-level regex
         self.re_whitespace = WhitespaceTokenizer.re_whitespace
@@ -264,19 +273,14 @@ class WhitespaceTokenizer(Tokenizer):
 
         logger.info(f"Whitespace config for dataset '{dataset}' saved to {cfg_file}")
     
-    def decode(self, encoding) -> str:
+    def decode(self, encoding: torch.Tensor) -> str:
         """Takes a BatchEncoding or a list of token IDs and returns a string."""
         # If input is a list of ints, decode directly
-        if isinstance(encoding, list):
-            tokens = [self.id_to_token.get(i, '[UNK]') for i in encoding]
-            # Filter out special tokens if they exist
-            filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
-            return " ".join(filtered_tokens)
-        # Otherwise, assume BatchEncoding
-        ids = encoding['input_ids'].tolist()
-        seq_ids = ids[0] if isinstance(ids[0], list) else ids
-        # Convert IDs to tokens but exclude special tokens [START] and [END]
-        tokens = [self.id_to_token.get(i, '[UNK]') for i in seq_ids]
+        if not isinstance(encoding, torch.Tensor):
+            raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
+        
+        tokens = [self.id_to_token.get(i, '[UNK]') 
+                  for i in encoding.tolist()]
         # Filter out special tokens if they exist
         filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
         return " ".join(filtered_tokens)
@@ -317,7 +321,7 @@ class RuleBasedTokenizer(Tokenizer):
 
         # If no pretrained name given, start with only [UNK]
         if not trained_tok_name:
-            self.vocab = ["[UNK]"]
+            self.vocab = [UNK_TOKEN.value]
         else:
             vocab_file = Path(TOKENIZER_PATH) / trained_tok_name / "vocabulary.json"
             if vocab_file.exists():
@@ -328,6 +332,9 @@ class RuleBasedTokenizer(Tokenizer):
 
         self.token_to_id = {tok: i for i, tok in enumerate(self.vocab)}
         self.id_to_token = {i: tok for i, tok in enumerate(self.vocab)}
+        self.unk_token_id = self.token_to_id.get(UNK_TOKEN, None)
+        self.bos_token_id = self.token_to_id.get(BOS_TOKEN, None)
+        self.eos_token_id = self.token_to_id.get(EOS_TOKEN, None)
 
     def _tokenize(self, text: str) -> List[str]:
         """
@@ -467,7 +474,7 @@ class RuleBasedTokenizer(Tokenizer):
                     self.token_to_id[special] = idx
                     self.id_to_token[idx] = special
                     self.vocab.append(special)
-            tokens = ["[START]"] + tokens + ["[END]"]
+            tokens = [BOS_TOKEN] + tokens + [EOS_TOKEN]
 
         # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
         # This maintains vocabulary stability which is critical for ML models
@@ -477,27 +484,23 @@ class RuleBasedTokenizer(Tokenizer):
                 ids.append(self.token_to_id[tok])
             else:
                 # Use [UNK] token for any unknown tokens
-                ids.append(self.token_to_id["[UNK]"])
+                ids.append(self.token_to_id[UNK_TOKEN])
 
         input_ids = torch.tensor([ids], dtype=torch.long)
         attention_mask = torch.ones_like(input_ids)
 
         return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
 
-    def decode(self, encoding) -> str:
+    def decode(self, encoding: torch.Tensor) -> str:
         """Takes a BatchEncoding or a list of token IDs and returns a string."""
         # Handle list of token IDs directly
-        if isinstance(encoding, list):
-            tokens = [self.id_to_token.get(i, "[UNK]") for i in encoding]
-            # Filter out special tokens
-            filtered_tokens = [t for t in tokens if t not in ("[START]", "[END]")]
-            return " ".join(filtered_tokens)
+        if not isinstance(encoding, torch.Tensor):
+            raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
         
-        # Handle BatchEncoding
-        seq = encoding["input_ids"].tolist()[0]
-        tokens = [ self.id_to_token.get(i, "[UNK]") for i in seq ]
-        # strip special tokens
-        filtered_tokens = [t for t in tokens if t not in ("[START]", "[END]")]
+        tokens = [self.id_to_token.get(i, 'UNK_TOKEN') 
+                  for i in encoding.tolist()]
+        # Filter out special tokens if they exist
+        filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
         return " ".join(filtered_tokens)
 
     @classmethod
@@ -537,7 +540,7 @@ class RuleBasedTokenizer(Tokenizer):
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)
         # leave room for [UNK]
         top = [t for t,_ in sorted_tokens[: max_size-1]]
-        vocab = ["[UNK]"] + top
+        vocab = [UNK_TOKEN] + top
 
         # 4) Write out into TOKENIZER_PATH/<trained_name>/
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -581,7 +584,7 @@ class BpeTokenizer(Tokenizer):
 
         # If no trained_tok_name provided, fall back to a minimal default
         if not trained_tok_name:
-            self.vocab = ["[UNK]"]
+            self.vocab = [UNK_TOKEN]
             self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
             self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
             self.bpe_merges = []
@@ -595,13 +598,15 @@ class BpeTokenizer(Tokenizer):
         if vocab_path.is_file():
             with open(vocab_path, 'r', encoding="utf-8") as f:
                 self.vocab = json.load(f)
-        else: # If vocab file missing, error out
+        else:  # If vocab file missing, error out
             logger.warning(f"BPE vocab not found for '{trained_tok_name}'")
-            #self.vocab = ["[UNK]"]
 
         # Build lookup maps
         self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
         self.id_to_token = {idx: tok for idx, tok in enumerate(self.vocab)}
+        self.unk_token_id = self.token_to_id.get(UNK_TOKEN, None)
+        self.bos_token_id = self.token_to_id.get(BOS_TOKEN, None)
+        self.eos_token_id = self.token_to_id.get(EOS_TOKEN, None)
 
         # Load merge rules (list of tuples, e.g. [["c", "a"], ["ca", "t"], ...])
         if merges_path.is_file():
@@ -676,12 +681,12 @@ class BpeTokenizer(Tokenizer):
         subword_list = sorted(list(subword_set))
 
         # Ensure [UNK] is first token
-        if "[UNK]" not in subword_list:
-            subword_list.insert(0, "[UNK]")
+        if UNK_TOKEN not in subword_list:
+            subword_list.insert(0, UNK_TOKEN)
         else:
             # Move existing "[UNK]" to front
-            subword_list.remove("[UNK]")
-            subword_list.insert(0, "[UNK]")
+            subword_list.remove(UNK_TOKEN)
+            subword_list.insert(0, UNK_TOKEN)
 
         # 4) Save vocab & merges to disk
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -796,7 +801,7 @@ class BpeTokenizer(Tokenizer):
 
         subword_tokens = self._tokenize(text)
         if add_special_tokens:
-            for special in ["[START]", "[END]"]:
+            for special in [BOS_TOKEN, EOS_TOKEN]:
                 if special not in self.token_to_id:
                     # Only add special tokens if they don't exist
                     # This is acceptable since special tokens are part of the standard interface
@@ -804,7 +809,7 @@ class BpeTokenizer(Tokenizer):
                     self.token_to_id[special] = idx
                     self.id_to_token[idx] = special
                     self.vocab.append(special)
-            subword_tokens = ["[START]"] + subword_tokens + ["[END]"]
+            subword_tokens = [BOS_TOKEN] + subword_tokens + [EOS_TOKEN]
 
         # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
         # This maintains vocabulary stability which is critical for ML models
@@ -814,7 +819,7 @@ class BpeTokenizer(Tokenizer):
                 ids.append(self.token_to_id[sw])
             else:
                 # Use [UNK] token for any unknown tokens
-                ids.append(self.token_to_id["[UNK]"])
+                ids.append(self.token_to_id[UNK_TOKEN])
 
         # Convert tokens → IDs
         input_ids = torch.tensor([ids], dtype=torch.long)
@@ -822,15 +827,18 @@ class BpeTokenizer(Tokenizer):
 
         return BatchEncoding({"input_ids": input_ids, "attention_mask": attention_mask})
 
-    def decode(self, encoding: BatchEncoding) -> str:
+    def decode(self, encoding: torch.Tensor) -> str:
         """
         Reconstruct a string from BPE IDs. 
         Joins subwords, removing the end-of-word token. 
         """
-        ids = encoding["input_ids"].tolist()[0]
-        subwords = [self.id_to_token.get(i, "[UNK]") for i in ids]
+        if not isinstance(encoding, torch.Tensor):
+            raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
+    
+        ids = encoding.tolist()
+        subwords = [self.id_to_token.get(i, UNK_TOKEN) for i in ids]
         # Remove [START]/[END] if present
-        subwords = [sw for sw in subwords if sw not in ("[START]", "[END]")]
+        subwords = [sw for sw in subwords if sw not in (BOS_TOKEN, EOS_TOKEN)]
         words = []
         current = ""
         for sw in subwords:

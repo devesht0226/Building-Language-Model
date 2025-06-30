@@ -225,6 +225,11 @@ class Model(ABC):
         """
         pass
 
+    @abstractmethod
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
+        """ Estimate the likelihood for the given input sequence """
+        pass
+
     # Abstract Methods
     @abstractmethod
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
