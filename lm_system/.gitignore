@@ -4,6 +4,8 @@ wandb/
 *.svg
 settings.yaml
 logs/
+*.bin
+*.bin.gz
 
 # Editors
 .vscode/

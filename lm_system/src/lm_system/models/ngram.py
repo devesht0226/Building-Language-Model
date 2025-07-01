@@ -620,8 +620,6 @@ class NgramModel(Model):
         n_grams = [tuple(input_ids[i:i + (self.n)]) 
                    for i in range(len(input_ids) - self.n+1)]
         
-        logger.info(f"n_grams {n_grams}")
-        
         # neg log likelihood for all ngrams, get p(n|...n-1)
         n_gram_probs = np.asarray([
             np.log(self.get_probability(
@@ -960,6 +958,3 @@ class NgramModel(Model):
         """Public method to load the model, as required by the Model base class."""
         # The path parameter is for future extensibility, currently we use the internal logic
         self._load()
-
-
-    

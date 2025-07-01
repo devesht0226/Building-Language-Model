@@ -24,8 +24,8 @@ from lm_system.models import NgramModel, Model
 from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.generate import TextGenerationPipeline
 from lm_system.decoding import (
-    Decoder, GreedySampling, TemperatureSampling, TopKSampling,  GenerationConfig,
-    TopPSampling, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive, AncestralSampling
+    Decoder, GreedySampling, TemperatureScoring, TopKScoring,  GenerationConfig,
+    TopPScoring, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive, AncestralSampling
 )
 
 
@@ -151,15 +151,15 @@ def test_temperature_sampling(logits_tensor, generation_config):
     """Test that temperature sampling works with different temperatures."""
     # With temperature near zero, should be like greedy
     generation_config.temperature = 1.0
-    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    scaled_logits = TemperatureScoring.score(logits_tensor, generation_config)
     assert torch.equal(scaled_logits, logits_tensor), f"Expected same logits, got {scaled_logits}"
 
     generation_config.temperature = 0.5
-    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    scaled_logits = TemperatureScoring.score(logits_tensor, generation_config)
     assert torch.equal(scaled_logits, torch.Tensor([0.2, 4.0, 10.0, 3.0, 6.0])), f"Expected bigger logits, got {scaled_logits}"
 
     generation_config.temperature = 2
-    scaled_logits = TemperatureSampling.score(logits_tensor, generation_config)
+    scaled_logits = TemperatureScoring.score(logits_tensor, generation_config)
     assert torch.equal(scaled_logits, torch.Tensor([0.05, 1.0, 2.5, 0.75, 1.5])), f"Expected smaller logits, got {scaled_logits}"
     
     
@@ -167,20 +167,20 @@ def test_top_k_sampling(logits_tensor, generation_config):
     """Test that top-k sampling only selects from the top k tokens."""
     # With k=1, should be like greedy
     generation_config.k = 1
-    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    topk_logits = TopKScoring.score(logits_tensor, generation_config)
     assert len(topk_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
     assert torch.equal(topk_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected token ID 2 with k=1, got {topk_logits}"
 
     generation_config.k = 3
-    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    topk_logits = TopKScoring.score(logits_tensor, generation_config)
     assert torch.equal(topk_logits, torch.Tensor([0, 2.0, 5.0, 0, 3.0])), f"Expected token ID 2 with k=1, got {topk_logits}"
 
     generation_config.k = 5
-    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    topk_logits = TopKScoring.score(logits_tensor, generation_config)
     assert torch.equal(topk_logits, logits_tensor), f"Expected token ID 2 with k=1, got {topk_logits}"
 
     generation_config.k = 6
-    topk_logits = TopKSampling.score(logits_tensor, generation_config)
+    topk_logits = TopKScoring.score(logits_tensor, generation_config)
     assert torch.equal(topk_logits, logits_tensor), f"Expected token ID 2 with k=1, got {topk_logits}"
 
 
@@ -188,22 +188,22 @@ def test_top_p_sampling(logits_tensor, generation_config):
     """Test that top-p sampling selects tokens based on cumulative probability."""
     # Convert logits to probabilities to calculate expected behavior
     generation_config.p = 1
-    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    topp_logits = TopPScoring.score(logits_tensor, generation_config)
     assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
     assert torch.equal(topp_logits, topp_logits), f"Expected same logits, got {topp_logits}"
 
     generation_config.p = 0.9
-    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    topp_logits = TopPScoring.score(logits_tensor, generation_config)
     assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
     assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 3.0])), f"Expected [0, 0, 5.0, 0, 3.0], got {topp_logits}"
 
     generation_config.p = 0.5
-    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    topp_logits = TopPScoring.score(logits_tensor, generation_config)
     assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
     assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected [0, 0, 5.0, 0, 0], got {topp_logits}"
 
     generation_config.p = 0.1
-    topp_logits = TopPSampling.score(logits_tensor, generation_config)
+    topp_logits = TopPScoring.score(logits_tensor, generation_config)
     assert len(topp_logits) == len(logits_tensor), f"logit dimension differs from sample dimension"
     assert torch.equal(topp_logits, torch.Tensor([0, 0, 5.0, 0, 0])), f"Expected [0, 0, 5.0, 0, 0], got {topp_logits}"
 
