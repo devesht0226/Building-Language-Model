@@ -20,8 +20,8 @@ export function formatTooltip(source: string) {
   return 'title: ' + text + ' pos: bottom-left; delay: 500'
 }
 
-export function getStepSize(parameter: Parameter): Number {
-  var step: Number = (parameter.max-parameter.min)/20
+export function getStepSize(parameter: Parameter): number {
+  var step: number = (parameter.max-parameter.min)/20
   if (parameter.dtype == "INT"){
     step = parseInt(`${step}`, 10)
   }

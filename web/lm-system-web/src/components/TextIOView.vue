@@ -9,6 +9,8 @@ const props = defineProps<{
   selectedStrategy: string,
 }>()
 
+const spinnerVisible = ref(false)
+
 const inputText = ref("It was a bright cold day in April, and the clocks were striking thirteen.");
 const outputText = ref("");
 
@@ -25,32 +27,38 @@ const outputTextareaHeight = computed(() => {
 })
 
 async function submit() {
+  spinnerVisible.value = true
   if (!server) {
     console.error("Server URL is not defined.");
     return;
   }
-  const url = new URL("\generate", server);
-  const param = props.parameters.map((param) => [param.name, param.value] )
-  param.push(['strategy', props.selectedStrategy])
-  const body = {
-    "generate": {
-      "trained_model_name": props.selectedConfiguration,
-      "prompt": inputText.value
+  try {
+    const url = new URL("\generate", server);
+    const param = props.parameters.map((param) => [param.name, param.value] )
+    param.push(['strategy', props.selectedStrategy])
+    const body = {
+      "generate": {
+        "trained_model_name": props.selectedConfiguration,
+        "prompt": inputText.value
+        },
+        "generation_config": Object.fromEntries(param)
+      }
+    console.log(body)
+    const payload = JSON.stringify(body)
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
-      "generation_config": Object.fromEntries(param)
-    }
-  console.log(body)
-  const payload = JSON.stringify(body)
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: payload
-  })
-  const json = await response.json();
-  console.log(json)
-  outputText.value = json.output
+      body: payload
+    })
+    const json = await response.json();
+    console.log(json)
+    outputText.value = json.output
+  } catch (error: any) {
+    outputText.value = error
+  }
+  spinnerVisible.value = false
 }
 
 </script>
@@ -70,6 +78,7 @@ async function submit() {
         uk-icon="play" 
         @click="submit"></a>
     </div>
+    <div><div v-if="spinnerVisible" uk-spinner></div></div>
   </div>
   <div class="uk-margin" uk-margin>
       <textarea class="uk-textarea"

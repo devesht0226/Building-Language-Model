@@ -209,7 +209,7 @@ watch(selectedStrategy, async (newSelectedStrategy, _) => {
         :id="strategy.name"
         :description="strategy.description"
         :state="selectedStrategy === strategy.name ? 'selected' : 'available'"
-        :parameters="strategy.parameters"
+        :parameters="strategy.parameters || []"
         @changed="(parameter_name: string, value: number) => updateParameters(parameter_name, value)"
         @selected="selectedStrategy = strategy.name;"
       />
@@ -221,7 +221,7 @@ watch(selectedStrategy, async (newSelectedStrategy, _) => {
         :title="title(score.name, 'scoring')"
         :id="score.name"
         :description="score.description"
-        :parameters="score.parameters"
+        :parameters="score.parameters || []"
         @changed="(parameter_name: string, value: number) => updateParameters(parameter_name, value)"
       />
     </div>
