@@ -500,6 +500,40 @@ class DevDataset(Dataset):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
 
+class WikiSampleCleanedDataset(Dataset):
+    dataset_name = "sample"
+
+    def __init__(self):
+        super().__init__()
+        file_path = cfg.DATA_PATH / self.dataset_name / "cleaned_sample_wiki.txt"
+        try:
+            with open(file_path, encoding='utf-8') as f:
+                self.text = f.read()
+            self.documents = [self.text]
+            self.current_index = 0
+            logger.info(f"Successfully loaded cleaned sample Wiki dataset from {file_path}")
+        except Exception as e:
+            logger.error(f"Failed to load cleaned sample Wiki dataset: {str(e)}")
+            self.text = ""
+            self.documents = []
+            self.current_index = 0
+
+    def __iter__(self):
+        self.current_index = 0
+        return self
+
+    def __next__(self):
+        if self.current_index < len(self.documents):
+            document = self.documents[self.current_index]
+            self.current_index += 1
+            return document
+        else:
+            raise StopIteration
+
+    @classmethod
+    def is_available(cls):
+        file_path = cfg.DATA_PATH / cls.dataset_name / "cleaned_sample_wiki.txt"
+        return file_path.exists()
 
 class GutenbergProjectDataset(Dataset):
     """ A collection of the works from Project Gutenberg.
