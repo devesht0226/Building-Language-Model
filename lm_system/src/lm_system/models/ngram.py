@@ -53,6 +53,9 @@ EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
 
+# Large models (vocab > 50K, N-grams > 10M)
+# Medium models (vocab 1K-50K, N-grams 100K-10M)
+# Small models (vocab < 1K, N-grams < 100K)
 
 class ExternalNgramStorage:
     """External N-gram Storage Implementation for Large N-gram Models.
