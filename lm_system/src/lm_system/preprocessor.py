@@ -92,14 +92,14 @@ class InputPreprocessor(Preprocessor):
         # 2. Normalize whitespace
         text = self._normalize_whitespace(text)
         
-        # 3. Convert to lowercase
-        text = text.lower()
+        # 3. Convert to lowercase. NOTE: should be model-dependent
+        # text = text.lower()
         
-        # 4. Handle punctuation (add spaces around punctuation)
-        text = self._handle_punctuation(text)
+        # 4. Handle punctuation (add spaces around punctuation) NOTE: Let tokenizer do this
+        # text = self._handle_punctuation(text)
         
-        # 5. Normalize numbers
-        text = self._normalize_numbers(text)
+        # 5. Normalize numbers. NOTE: Let tokenizer do this
+        # text = self._normalize_numbers(text)
         
         # Note: We don't add [START] and [END] tokens here because:
         # - They are not used in this system for next-word prediction tasks
@@ -118,7 +118,8 @@ class InputPreprocessor(Preprocessor):
             Text with normalized special characters
         """
         # Replace common currency symbols with [CURRENCY]
-        text = re.sub(r'[$€¥£]', ' [CURRENCY] ', text)
+        # text = re.sub(r'[$€¥£]', ' [CURRENCY] ', text)
+        text = re.sub(r'[$€¥£]', ' $ ', text)
         
         # Replace common emoji patterns with [EMOJI]
         emoji_pattern = re.compile(
@@ -135,13 +136,14 @@ class InputPreprocessor(Preprocessor):
             "\u2702-\u27B0"          # Dingbats
             "]+"
         )
-        text = emoji_pattern.sub(' [EMOJI] ', text)
+        # text = emoji_pattern.sub(' [EMOJI] ', text)
+        text = emoji_pattern.sub(' ', text)
         
-        # Replace HTML entities
+        # Remove HTML entities
         text = re.sub(r'&[a-z]+;', ' ', text)
         
         # Normalize different quote styles
-        text = re.sub(r'[""'']', '"', text)
+        text = re.sub(r'["\'`]', '"', text)
         
         return text
         

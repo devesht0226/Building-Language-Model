@@ -9,19 +9,41 @@ Usage:
 import lm_system.settings as cfg
 from abc import ABC
 from pathlib import Path
-#from gutenbergpy.gutenbergcache import GutenbergCache
-#from gutenbergpy.textget import get_text_by_id
-#from gutenbergpy.strip_headers import strip_headers_from_etext
 from lm_system.settings import get_logger
 import json
 import gzip
 import re
-import yaml
 import torch
-from lm_system.settings import SettingX
+import hashlib
 
 
 logger = get_logger(__name__)
+
+
+def get_document_split(doc_id, train_ratio=0.98, val_ratio=0.01, seed=42):
+    """Determine which split a document belongs to using hash.
+    
+    Args:
+        doc_id: Document identifier (integer)
+        train_ratio: Proportion for training set
+        val_ratio: Proportion for validation set
+        seed: Random seed for reproducibility
+        
+    Returns:
+        String indicating the split: 'train', 'val', or 'test'
+    """
+    # Create a hash based on document ID and seed
+    hash_input = f"{seed}_{doc_id}".encode()
+    hash_value = int(hashlib.md5(hash_input).hexdigest(), 16)
+    normalized = hash_value / (2**128)
+    
+    # Assign to split based on normalized hash value
+    if normalized < train_ratio:
+        return 'train'
+    elif normalized < train_ratio + val_ratio:
+        return 'val'
+    else:
+        return 'test'
 
 
 class Dataset(ABC):
@@ -41,13 +63,13 @@ class Dataset(ABC):
     
     @classmethod
     def available(cls):
-        return [data.dataset_name 
+        return [{"name": data.dataset_name, "description": data.__doc__}
                 for data in cls.__subclasses__()
                 if data.is_available()]
 
     def dataset_size(self, threshold=1000):
         """Determine if dataset is large based on document count.
-        
+        # TODO should be hard-coded for every dataset. Their size does not change.
         Args:
             threshold: Number of documents threshold for large dataset classification
             
@@ -169,9 +191,14 @@ def data_preparation(
     max_vocab_size: int = None,
     chunk_size: int = 100,
     threshold: int = 1000,
-    streaming_mode: bool = False  # Use streaming approach for large datasets
+    streaming_mode: bool = False,  # Use streaming approach for large datasets
+    split: str = 'train',  # 'train', 'val', or 'test'
+    train_ratio: float = 0.98,
+    val_ratio: float = 0.01,
+    seed: int = 42,
+    vocab: set = None  # Pre-defined vocabulary (for val/test splits)
 ):
-    """Unified data preparation function for all model types.
+    """Unified data preparation function for all model types with split support.
     
     This function handles data preparation for all model types (FFNN, RNN, and NGram).
     It processes documents in memory-efficient chunks and handles both small and large datasets.
@@ -187,6 +214,12 @@ def data_preparation(
         max_vocab_size: Maximum vocabulary size
         chunk_size: Number of documents to process per chunk (default: 100)
         threshold: Document count threshold for large dataset classification (default: 1000)
+        streaming_mode: Force streaming approach for large datasets
+        split: Which split to use ('train', 'val', or 'test')
+        train_ratio: Proportion of data for training
+        val_ratio: Proportion of data for validation
+        seed: Random seed for reproducibility
+        vocab: Pre-defined vocabulary (for val/test splits)
         
     Returns:
         If model_type is "ngram":
@@ -194,23 +227,29 @@ def data_preparation(
         If model_type is "ffnn" or "rnn":
             Tuple of (data_loader, vocab_size, vocab)
     """
-    # Get vocabulary directly from tokenizer
-    vocab = set(tokenizer.token_to_id.values())
+    # Get vocabulary from tokenizer or use provided vocab
+    if vocab is None:
+     vocab = set(tokenizer.token_to_id.values())
     vocab_size = len(vocab)
-    logger.info(f"Using tokenizer vocabulary of size {vocab_size}")
+    logger.info(f"Using vocabulary of size {vocab_size}")
     
-    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size})")
+    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size}, split={split})")
     
-    # Helper function to get token IDs from dataset
+    # Helper function to get token IDs from dataset with split filtering
     def get_token_ids():
         all_token_ids = []
         current_chunk = []
         document_count = 0
+        split_doc_count = 0
         
         dataset = Dataset.get(dataset_name)
-        for document in dataset:
-            current_chunk.append(document)
-            document_count += 1
+        for doc_id, document in enumerate(dataset):
+            # Check if document belongs to requested split
+            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            
+            if doc_split == split:
+                current_chunk.append(document)
+                split_doc_count += 1
             
             # When chunk is full, process it
             if len(current_chunk) == chunk_size:
@@ -229,7 +268,11 @@ def data_preparation(
                 current_chunk = []
                 chunk_token_ids = []  # Clear this too
                 
-                logger.info(f"Processed chunk: {document_count} documents total, current tokens: {len(all_token_ids)}")
+                logger.info(f"Processed chunk: {document_count} documents total, {split_doc_count} in '{split}' split, current tokens: {len(all_token_ids)}")
+            
+            document_count += 1
+            if document_count % 1000 == 0:
+                logger.info(f"Processed {document_count} documents, found {split_doc_count} for '{split}' split")
         
         # Process remaining documents (last partial chunk)
         if current_chunk:
@@ -242,11 +285,10 @@ def data_preparation(
             
             all_token_ids.extend(chunk_token_ids)
             
-            logger.info(f"Processed final chunk: {document_count} documents total")
+            logger.info(f"Processed final chunk: {document_count} documents total, {split_doc_count} in '{split}' split")
         
-        logger.info(f"Total documents processed: {document_count}")
+        logger.info(f"Total documents processed: {document_count}, {split_doc_count} in '{split}' split")
         logger.info(f"Total tokens after chunked processing: {len(all_token_ids)}")
-        logger.info(f"Final vocabulary size: {vocab_size}")
         return all_token_ids
     
     # For NGram, we always need all token IDs
@@ -255,15 +297,15 @@ def data_preparation(
             # Return generator instead of loading all data
             def token_stream():
                 dataset = Dataset.get(dataset_name)
-                for document in dataset:
-                    encoding = tokenizer(document, add_special_tokens=False)
-                    ids = encoding['input_ids'].tolist()
-                    tokens = ids[0] if isinstance(ids[0], list) else ids
-                    yield tokens
-            
-            # Get vocabulary size from tokenizer
-            vocab = set(tokenizer.token_to_id.values())
-            vocab_size = len(vocab)
+                for doc_id, document in enumerate(dataset):
+                    # Check if document belongs to requested split
+                    doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+                    
+                    if doc_split == split:
+                        encoding = tokenizer(document, add_special_tokens=False)
+                        ids = encoding['input_ids'].tolist()
+                        tokens = ids[0] if isinstance(ids[0], list) else ids
+                        yield tokens
             
             return token_stream(), vocab_size, vocab
         else:
@@ -287,14 +329,69 @@ def data_preparation(
             if model_type == "ffnn":
                 if context_size is None:
                     raise ValueError("context_size must be provided for FFNN")
-                streaming_dataset = StreamingDataset(
-                    dataset_name, tokenizer, mode="ffnn", context_size=context_size, vocab=vocab
+                
+                class SplitStreamingDataset(torch.utils.data.IterableDataset):
+                    def __init__(self, dataset_name, tokenizer, context_size, split, train_ratio, val_ratio, seed):
+                        self.dataset_name = dataset_name
+                        self.tokenizer = tokenizer
+                        self.context_size = context_size
+                        self.split = split
+                        self.train_ratio = train_ratio
+                        self.val_ratio = val_ratio
+                        self.seed = seed
+                
+                    def __iter__(self):
+                        dataset = Dataset.get(self.dataset_name)
+                        for doc_id, document in enumerate(dataset):
+                            # Check if document belongs to requested split
+                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            
+                            if doc_split == self.split:
+                                encoding = self.tokenizer(document)
+                                ids = encoding['input_ids'].tolist()
+                                tokens = ids[0] if isinstance(ids[0], list) else ids
+                                
+                                for i in range(self.context_size, len(tokens)):
+                                    context = tokens[i - self.context_size:i]
+                                    target = tokens[i]
+                                    yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
+                
+                streaming_dataset = SplitStreamingDataset(
+                    dataset_name, tokenizer, context_size, split, train_ratio, val_ratio, seed
                 )
+                
             else:  # model_type == "rnn"
                 if seq_length is None:
                     raise ValueError("seq_length must be provided for RNN")
-                streaming_dataset = StreamingDataset(
-                    dataset_name, tokenizer, mode="rnn", seq_length=seq_length, vocab=vocab
+                
+                class SplitStreamingDataset(torch.utils.data.IterableDataset):
+                    def __init__(self, dataset_name, tokenizer, seq_length, split, train_ratio, val_ratio, seed):
+                        self.dataset_name = dataset_name
+                        self.tokenizer = tokenizer
+                        self.seq_length = seq_length
+                        self.split = split
+                        self.train_ratio = train_ratio
+                        self.val_ratio = val_ratio
+                        self.seed = seed
+                
+                    def __iter__(self):
+                        dataset = Dataset.get(self.dataset_name)
+                        for doc_id, document in enumerate(dataset):
+                            # Check if document belongs to requested split
+                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            
+                            if doc_split == self.split:
+                                encoding = self.tokenizer(document)
+                                ids = encoding['input_ids'].tolist()
+                                tokens = ids[0] if isinstance(ids[0], list) else ids
+                                
+                                for i in range(0, len(tokens) - self.seq_length):
+                                    input_seq = tokens[i:i + self.seq_length]
+                                    target_seq = tokens[i + 1:i + self.seq_length + 1]
+                                    yield torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
+                
+                streaming_dataset = SplitStreamingDataset(
+                    dataset_name, tokenizer, seq_length, split, train_ratio, val_ratio, seed
                 )
                 
             # For RNN, maintain sequential order (disable shuffling)
@@ -328,10 +425,12 @@ def data_preparation(
         raise ValueError(f"Unsupported model_type: {model_type}")
 
 
-
-
-
 class ShakespeareDataset(Dataset):
+    """The Complete Works of William Shakespeare
+    Size: 4.2M
+    Genre: Plays
+    Source: https://www.gutenberg.org/ebooks/100
+    """
     dataset_name = "shakespeare"
 
     def __init__(self):
@@ -365,9 +464,12 @@ class ShakespeareDataset(Dataset):
         file_path = cfg.DATA_PATH / cls.dataset_name / "tiny_shakespeare.txt"
         return file_path.exists()
 
+
 class DevDataset(Dataset):
-    """The development dataset. 
-    The dataset consists of a small, single file of lorem ipsum
+    """A small test dataset of lorem ipsum text.
+    Size: 29K
+    Genre: Lorem Ipsum
+    Source: https://www.lipsum.com/
     """
     dataset_name = "dev"
 
@@ -398,10 +500,47 @@ class DevDataset(Dataset):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
 
-    
+class WikiSampleCleanedDataset(Dataset):
+    dataset_name = "sample"
+
+    def __init__(self):
+        super().__init__()
+        file_path = cfg.DATA_PATH / self.dataset_name / "cleaned_sample_wiki.txt"
+        try:
+            with open(file_path, encoding='utf-8') as f:
+                self.text = f.read()
+            self.documents = [self.text]
+            self.current_index = 0
+            logger.info(f"Successfully loaded cleaned sample Wiki dataset from {file_path}")
+        except Exception as e:
+            logger.error(f"Failed to load cleaned sample Wiki dataset: {str(e)}")
+            self.text = ""
+            self.documents = []
+            self.current_index = 0
+
+    def __iter__(self):
+        self.current_index = 0
+        return self
+
+    def __next__(self):
+        if self.current_index < len(self.documents):
+            document = self.documents[self.current_index]
+            self.current_index += 1
+            return document
+        else:
+            raise StopIteration
+
+    @classmethod
+    def is_available(cls):
+        file_path = cfg.DATA_PATH / cls.dataset_name / "cleaned_sample_wiki.txt"
+        return file_path.exists()
 
 class GutenbergProjectDataset(Dataset):
-
+    """ A collection of the works from Project Gutenberg.
+    Size: 21 GB
+    Genre: Fiction, Poetry
+    Source: A privat mirror of the Project Gutenberg dataset, created in September 2020. https://www.gutenberg.org/
+    """
     dataset_name = "gutenberg"
 
     def __init__(self):
@@ -420,8 +559,6 @@ class GutenbergProjectDataset(Dataset):
                 for line in f:
                     # if count >= 100:
                     #     break
-                    
-
                     line = line.strip()
                     if not line:
                         continue
@@ -529,9 +666,6 @@ class GutenbergProjectDataset(Dataset):
     def is_available(cls):
         return (cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz").exists()
     
-
-    # def save_to_json(self, filename="gutenberg_1_sample.json.gz"):
-    # def save_to_json(self, filename="gutenberg_2_sample.json.gz"):
     def save_to_json(self, filename="gutenberg_sample_all.json.gz"):
         path = cfg.DATA_PATH / self.dataset_name / filename
         (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
@@ -556,8 +690,6 @@ class GutenbergProjectDataset(Dataset):
         except Exception as e:
             logger.error(f"Saving failed: {e}")
 
-    # def save_to_text(self, filename="gutenberg_1_sample.txt"):
-    # def save_to_text(self, filename="gutenberg_2_sample.txt"):
     def save_to_text(self, filename="gutenberg_sample_all.txt"):
         """Save the cleaned texts as one big text file"""
         path = cfg.DATA_PATH / self.dataset_name / filename
@@ -574,24 +706,21 @@ class GutenbergProjectDataset(Dataset):
             logger.error(f"Saving plain text failed: {e}")
 
 
-
 class HarryPotterDataset(Dataset):
-    
+    """ The 7 Harry Potter books by J.K. Rowling.
+    Size: 7 MB
+    Genre: Fiction
+    Source: A privat backup.
+    """
     dataset_name = "harry-potter"
 
     def __init__(self):
         super().__init__()
+        self.documents = []
         # Path to the file in shared storage
-        file_path = cfg.DATA_PATH / self.dataset_name / "01-sorcers-stone.txt"
-        try:
-            self.text = open(file_path, encoding='utf-8').read()
-            self.documents = [self.text]
-            self.current_index = 0
-            logger.info(f"Successfully loaded Harry Potter dataset from {file_path}")
-        except Exception as e:
-            logger.error(f"Failed to load Harry Potter dataset: {str(e)}")
-            self.text = ""
-            self.documents = []
+        for text_file in (cfg.DATA_PATH / self.dataset_name).glob("*.txt"):
+            text = open(text_file, encoding='utf-8').read()
+            self.documents.append(text)
             self.current_index = 0
 
     def __iter__(self):
@@ -613,6 +742,7 @@ class HarryPotterDataset(Dataset):
         """Check if the dataset file exists in shared storage"""
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
+
 def count_gutenberg_docs():
     file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
     count = 0
@@ -623,6 +753,7 @@ def count_gutenberg_docs():
         print(f"Gutenberg corpus contains {count} documents.")
     except Exception as e:
         print(f"Filed to count documents: {e}")
+
 
 if __name__ == "__main__":
     print('Available Datasets: ')

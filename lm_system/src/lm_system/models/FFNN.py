@@ -247,11 +247,7 @@ class FFNNModel(Model):
             return
         
         # For new models, set up tokenizer first
-        if tokenizer is None:
-            if tokenizer_type is not None:
-                tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tokenizer_name)
-            else:
-                raise ValueError("A tokenizer or tokenizer_type must be provided!")
+        tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
         
         # Set all attributes for new model
         self.context_size = context_size
@@ -337,7 +333,13 @@ class FFNNModel(Model):
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-              chunk_size: int = 100):
+              chunk_size: int = 100,
+              checkpoint_interval: int = 1,
+              resume_from_checkpoint: bool = False,
+              train_ratio: float = 0.8,
+              val_ratio: float = 0.1,
+              patience: int = 3,
+              seed: int = 42):
         """Train the FFNN model on a dataset with chunking support for large datasets.
         
         Args:
@@ -354,16 +356,24 @@ class FFNNModel(Model):
             epochs: Number of training epochs
             max_vocab_size: Maximum vocabulary size
             chunk_size: Number of documents to process per chunk (default: 100)
+            checkpoint_interval: Save checkpoint every N epochs (default: 1, 0 to disable)
+            resume_from_checkpoint: Whether to resume from latest checkpoint (default: False)
+            train_ratio: Proportion of data for training set (default: 0.8)
+            val_ratio: Proportion of data for validation set (default: 0.1)
+            patience: Number of epochs to wait for validation improvement before early stopping (default: 3)
+            seed: Random seed for reproducibility (default: 42)
             
         Returns:
             Trained FFNN model
         """
+        import copy
         
         logger.info(f"Training FFNN model on dataset: {dataset_name}")
         logger.info(f"Training parameters: context_size={context_size}, embedding_dim={embedding_dim}, "
                    f"hidden_dim={hidden_dim}, num_hidden_layers={num_hidden_layers}, "
                    f"activation={activation}, dropout={dropout}, learning_rate={learning_rate}, "
                    f"batch_size={batch_size}, epochs={epochs}, max_vocab_size={max_vocab_size}")
+        logger.info(f"Using train/val/test split: {train_ratio:.1%}/{val_ratio:.1%}/{1-train_ratio-val_ratio:.1%}")
         
         if chunk_size:
             logger.info(f"Using chunking: chunk_size={chunk_size}")
@@ -383,43 +393,108 @@ class FFNNModel(Model):
         
         # Store tokenizer information
         model.tokenizer_type = tokenizer.tokenizer_name
-        model.trained_tokenizer_name = tokenizer.trained_tok_name
+        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Prepare data with chunking support
-        train_loader, vocab_size = model._prepare_data(
+        # Prepare training data
+        train_loader, vocab_size, vocab = data_preparation(
             dataset_name=dataset_name,
             tokenizer=tokenizer, 
+            model_type="ffnn",
             context_size=context_size,
             batch_size=batch_size,
             max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size
+            chunk_size=chunk_size,
+            split='train',
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed
+        )
+        
+        # Store vocabulary
+        model.vocab = vocab
+        
+        # Prepare validation data (using same vocabulary)
+        val_loader, _, _ = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer, 
+            model_type="ffnn",
+            context_size=context_size,
+            batch_size=batch_size,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size,
+            split='val',
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed,
+            vocab=vocab  # Use same vocab as training
         )
         
         # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
         tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
         model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
         
-        # Initialize network with determined vocabulary size
-        model.network = FFNNNetwork(
-            vocab_size=vocab_size,
-            context_size=context_size,
-            embedding_dim=embedding_dim,
-            hidden_dim=hidden_dim,
-            num_hidden_layers=num_hidden_layers,
-            activation=activation,
-            dropout=dropout
-        ).to(model.device)
+        # Setup checkpoint directory and file
+        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_name / "checkpoints"
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = checkpoint_dir / f"{model.trained_model_name}_latest.pt"
         
-        # Setup optimizer
-        optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
+        # Variables for training
+        start_epoch = 0
+        total_loss = 0
+        best_val_loss = float('inf')
+        best_model_state = None
+        epochs_without_improvement = 0
+        
+        # Check for existing checkpoint
+        if resume_from_checkpoint and checkpoint_path.exists():
+            logger.info(f"Loading checkpoint from {checkpoint_path}")
+            checkpoint = torch.load(checkpoint_path, map_location=model.device)
+            
+            # Initialize network with the right dimensions
+            model.network = FFNNNetwork(
+                vocab_size=vocab_size,
+                context_size=context_size,
+                embedding_dim=embedding_dim,
+                hidden_dim=hidden_dim,
+                num_hidden_layers=num_hidden_layers,
+                activation=activation,
+                dropout=dropout
+            ).to(model.device)
+            
+            # Load saved weights and optimizer state
+            model.network.load_state_dict(checkpoint['model_state_dict'])
+            optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            
+            # Resume from next epoch
+            start_epoch = checkpoint['epoch'] + 1
+            # If available, restore the accumulated loss
+            if 'total_loss' in checkpoint:
+                total_loss = checkpoint['total_loss']
+            
+            logger.info(f"Resuming training from epoch {start_epoch}/{epochs}")
+        else:
+            # Initialize network with determined vocabulary size
+            model.network = FFNNNetwork(
+                vocab_size=vocab_size,
+                context_size=context_size,
+                embedding_dim=embedding_dim,
+                hidden_dim=hidden_dim,
+                num_hidden_layers=num_hidden_layers,
+                activation=activation,
+                dropout=dropout
+            ).to(model.device)
+            
+            # Setup optimizer
+            optimizer = optim.Adam(model.network.parameters(), lr=learning_rate)
         
         # Training loop
-        model.network.train()
-        total_loss = 0
-        num_batches = len(train_loader)
-        
-        for epoch in range(epochs):
+        for epoch in range(start_epoch, epochs):
+            # Training phase
+            model.network.train()
             epoch_loss = 0
+            num_batches = len(train_loader)
+            
             for batch_idx, (contexts, targets) in enumerate(train_loader):
                 contexts = contexts.to(model.device)
                 targets = targets.to(model.device)
@@ -442,14 +517,73 @@ class FFNNModel(Model):
             
             avg_epoch_loss = epoch_loss / num_batches
             total_loss += avg_epoch_loss
-            logger.info(f"Epoch {epoch+1}/{epochs} completed. Average loss: {avg_epoch_loss:.4f}")
+            logger.info(f"Epoch {epoch+1}/{epochs} completed. Average train loss: {avg_epoch_loss:.4f}")
+            
+            # Validation phase
+            model.network.eval()
+            val_loss = 0
+            val_batches = len(val_loader)
+            
+            with torch.no_grad():
+                for contexts, targets in val_loader:
+                    contexts = contexts.to(model.device)
+                    targets = targets.to(model.device)
+                    
+                    # Forward pass
+                    logits = model.network(contexts)
+                    loss = F.cross_entropy(logits, targets)
+                    val_loss += loss.item()
+            
+            avg_val_loss = val_loss / val_batches if val_batches > 0 else float('inf')
+            logger.info(f"Validation loss: {avg_val_loss:.4f}")
+            
+            # Early stopping check
+            if avg_val_loss < best_val_loss:
+                best_val_loss = avg_val_loss
+                best_model_state = copy.deepcopy(model.network.state_dict())
+                epochs_without_improvement = 0
+                logger.info(f"New best validation loss: {avg_val_loss:.4f}")
+            else:
+                epochs_without_improvement += 1
+                logger.info(f"No improvement for {epochs_without_improvement} epochs")
+                
+                if patience > 0 and epochs_without_improvement >= patience:
+                    logger.info(f"Early stopping triggered after {epoch+1}/{epochs} epochs")
+                    break
+            
+            # Save checkpoint if interval reached and checkpointing is enabled
+            if checkpoint_interval > 0 and (epoch + 1) % checkpoint_interval == 0:
+                checkpoint = {
+                    'epoch': epoch,
+                    'model_state_dict': model.network.state_dict(),
+                    'optimizer_state_dict': optimizer.state_dict(),
+                    'loss': avg_epoch_loss,
+                    'val_loss': avg_val_loss,
+                    'total_loss': total_loss,
+                    # Include configuration for reference
+                    'context_size': context_size,
+                    'embedding_dim': embedding_dim,
+                    'hidden_dim': hidden_dim,
+                    'num_hidden_layers': num_hidden_layers,
+                    'activation': activation,
+                    'dropout': dropout
+                }
+                
+                # Save checkpoint
+                torch.save(checkpoint, checkpoint_path)
+                logger.info(f"Checkpoint saved at epoch {epoch+1}")
         
-        avg_training_loss = total_loss / epochs
+        avg_training_loss = total_loss / (epoch + 1 - start_epoch)
         logger.info(f"Training completed. Average training loss: {avg_training_loss:.4f}")
+        
+        # Load the best model state before saving the final model
+        if best_model_state is not None:
+            logger.info(f"Loading best model state with validation loss: {best_val_loss:.4f}")
+            model.network.load_state_dict(best_model_state)
         
         # Save the trained model
         model.save()
-        logger.info(f"Model saved with name: {model.trained_model_name}")
+        logger.info(f"Best model saved with name: {model.trained_model_name}")
         
         return model
     
@@ -627,10 +761,7 @@ class FFNNModel(Model):
         Attempts to load the specific trained tokenizer if available,
         otherwise falls back to the base tokenizer type.
         """
-        if self.trained_tokenizer_name:
-            self.tokenizer = Tokenizer.get(self.tokenizer_type, trained_tok_name=self.trained_tokenizer_name)
-        else:
-            self.tokenizer = Tokenizer.get(self.tokenizer_type)
+        self.tokenizer = Tokenizer.from_pretrained(self.trained_tokenizer_name)
     
     @classmethod
     def from_config(cls, config):

@@ -20,11 +20,14 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 from fastapi import FastAPI, Query, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from lm_system.pipeline import TextGenerationPipeline
+from lm_system.generate import TextGenerationPipeline, GenerationConfig
 from lm_system.models import Model
 from lm_system.tokenizer import Tokenizer
+from lm_system.dataset import Dataset
+from lm_system.decoding import Decoder
 import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
@@ -32,36 +35,37 @@ from lm_system.settings import get_logger
 logger = get_logger(__name__)
 
 app = FastAPI(title="Language Model System API", 
-             description="API for text generation using various language models")
+              description="API for text generation using various language models")
 
-class GenerationConfig(BaseModel):
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cfg.origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class GenerationRequest(BaseModel):
     """Configuration model for text generation parameters."""
-    max_length: int = 20
-    temperature: float = 1.0
-    top_k: Optional[int] = None
-    top_p: Optional[float] = None
-    sampling: str = "greedy"
-    num_beams: Optional[int] = None
-    repetition_penalty: float = 1.0
-    no_repeat_ngram_size: int = 0
-    early_stopping: bool = False
+    trained_model_name: str = ""
     prompt: str = ""
-    tokenizer_name: Optional[str] = None
 
-@app.get("/generate")
-async def generate(
-    trained_model_name: str = Query(..., description="Name of the pre-trained model to use"),
-    prompt: str = Query(..., description="Text prompt to continue from"),
-    tokenizer_name: Optional[str] = Query(None, description="Optional tokenizer to use (defaults to model's tokenizer)"),
-    max_length: int = Query(20, description="Maximum number of tokens to generate"),
-    temperature: float = Query(1.0, description="Sampling temperature (lower = more deterministic)"),
-    top_k: Optional[int] = Query(None, description="Top-k sampling parameter"),
-    top_p: Optional[float] = Query(None, description="Top-p (nucleus) sampling parameter"),
-    sampling: str = Query("greedy", description="Sampling method (greedy, top_k, top_p, beam)"),
-    num_beams: Optional[int] = Query(None, description="Number of beams for beam search"),
-    repetition_penalty: float = Query(1.0, description="Penalty for repeating tokens (1.0 = no penalty)"),
-    no_repeat_ngram_size: int = Query(0, description="Size of n-grams that should not repeat"),
-    early_stopping: bool = Query(False, description="Whether to stop beam search early")
+
+@app.post("/generate")
+async def generate(generate: GenerationRequest, generation_config: GenerationConfig
+    # trained_model_name: str = Query(..., description="Name of the pre-trained model to use"),
+    # prompt: str = Query(..., description="Text prompt to continue from"),
+    # tokenizer_name: Optional[str] = Query(None, description="Optional tokenizer to use (defaults to model's tokenizer)"),
+    # max_length: int = Query(20, description="Maximum number of tokens to generate"),
+    # temperature: float = Query(1.0, description="Sampling temperature (lower = more deterministic)"),
+    # top_k: Optional[int] = Query(None, description="Top-k sampling parameter"),
+    # top_p: Optional[float] = Query(None, description="Top-p (nucleus) sampling parameter"),
+    # sampling: str = Query("greedy", description="Sampling method (greedy, top_k, top_p, beam)"),
+    # num_beams: Optional[int] = Query(None, description="Number of beams for beam search"),
+    # repetition_penalty: float = Query(1.0, description="Penalty for repeating tokens (1.0 = no penalty)"),
+    # no_repeat_ngram_size: int = Query(0, description="Size of n-grams that should not repeat"),
+    # early_stopping: bool = Query(False, description="Whether to stop beam search early")
 ):
     """Generate text based on the provided configuration and prompt.
     
@@ -72,74 +76,29 @@ async def generate(
     :rtype: Dict[str, str]
     :raises HTTPException: If model config not found (400) or generation fails (500)
     """
+    trained_model_name = generate.trained_model_name
+    prompt = generate.prompt
     try:
-        logger.info(f"Generating text with model '{trained_model_name}' and tokenizer '{tokenizer_name or 'default'}'")
-        
-        # Load the model config YAML
-        import yaml
-        config_path = Path(cfg.MODEL_PATH) / "config" / f"{trained_model_name}.yaml"
-        if not config_path.exists():
-            error_msg = f"Model config not found: {config_path}"
-            logger.error(error_msg)
-            raise HTTPException(status_code=400, detail=error_msg)
-        with open(config_path, "r") as f:
-            model_config = yaml.safe_load(f)
-        
-        # Get tokenizer type and trained name
-        tokenizer_type = model_config["tokenizer_type"]
-        trained_tok_name = tokenizer_name or model_config.get("trained_tokenizer_name") or tokenizer_type
-        
-        # Load the tokenizer object
-        try:
-            tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tok_name)
-            logger.debug(f"Using tokenizer: {trained_tok_name}")
-        except Exception as e:
-            error_msg = f"Could not load tokenizer '{trained_tok_name}': {str(e)}"
-            logger.error(error_msg)
-            raise HTTPException(status_code=400, detail=error_msg)
-        
-        # Create the model with the tokenizer
-        model = Model.from_pretrained(trained_model_name)
-        
-        # Override tokenizer if a specific one was requested
-        if tokenizer_name and tokenizer_name != model.tokenizer.tokenizer_name:
-            logger.info(f"Overriding model tokenizer with: {tokenizer_name}")
-            model.tokenizer = tokenizer
-        
-        # Create generation config
-        generation_config = {
-            "max_length": max_length,
-            "temperature": temperature,
-            "top_k": top_k,
-            "top_p": top_p,
-            "sampling": sampling,
-            "num_beams": num_beams,
-            "repetition_penalty": repetition_penalty,
-            "no_repeat_ngram_size": no_repeat_ngram_size,
-            "early_stopping": early_stopping
-        }
+        logger.debug(f"Generating with '{trained_model_name}'")
         
         # Create pipeline (model contains its own tokenizer)
-        pipeline = TextGenerationPipeline(model)
+        pipeline = TextGenerationPipeline(trained_model_name)
         
         # Generate text
-        generated_text = pipeline(prompt, **generation_config)
-        logger.info(f"Successfully generated text with model '{trained_model_name}'")
+        generated_text = pipeline(prompt, generation_config)
         
         return {
-            "generated_text": generated_text,
-            "model_used": trained_model_name,
-            "tokenizer_used": trained_tok_name if trained_tok_name else "model default"
+            "output": generated_text,
         }
-    
+
     except ValueError as e:
-        error_msg = f"Value error: {str(e)}"
-        logger.error(error_msg)
-        raise HTTPException(status_code=400, detail=error_msg)
+        raise HTTPException(status_code=404, detail=e)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=e)
     except Exception as e:
-        error_msg = f"Generation failed: {str(e)}"
-        logger.error(error_msg)
-        raise HTTPException(status_code=500, detail=error_msg)
+        logger.error(e)
+        raise HTTPException(status_code=500, detail=e)
+    
 
 @app.get("/config")
 async def config():
@@ -148,37 +107,24 @@ async def config():
     This endpoint provides metadata about available models, tokenizers, and
     generation parameters that can be used with the /generate endpoint.
     
+
     :return: Dictionary containing available models, tokenizers, and generation options
     :rtype: Dict[str, Any]
-    """
-    # Get available models
-    available_models = Model.available()
-    
-    # Get available tokenizers
-    available_tokenizers = [
-        {"name": tokenizer_cls.tokenizer_name, "description": tokenizer_cls.__doc__.split("\n")[0] if tokenizer_cls.__doc__ else ""}
-        for tokenizer_cls in Tokenizer.__subclasses__()
-    ]
-    
-    # Define available generation parameters
-    generation_options = {
-        "max_length": "int (1-100): Maximum number of tokens to generate",
-        "temperature": "float (0.1-2.0): Controls randomness in sampling",
-        "sampling": ["greedy", "top_k", "top_p", "beam"],
-        "top_k": "int: Number of highest probability tokens to keep for top-k sampling",
-        "top_p": "float (0-1): Cumulative probability threshold for nucleus sampling",
-        "num_beams": "int: Number of beams for beam search decoding",
-        "repetition_penalty": "float (1.0+): Penalty for repeating tokens",
-        "no_repeat_ngram_size": "int: Size of n-grams that should not repeat",
-        "early_stopping": "bool: Whether to stop beam search early"
-    }
-    
-    logger.info("Serving configuration options for UI")
-    return {
-        "available_models": available_models,
-        "available_tokenizers": available_tokenizers,
-        "generation_options": generation_options
-    }
+    """    
+    logger.info("GET configuration options for UI")
+    options = {
+        "models": Model.available(),
+        "tokenizers": Tokenizer.available(),
+        "datasets": Dataset.available(),
+        "configurations": {
+            "models": Model.configurations(),
+            "tokenizers": Tokenizer.configurations(),
+        },
+        "generation_options": Decoder.available()
+    } 
+    print(options)
+    return options
+
 
 @app.get("/")
 async def root():
@@ -192,7 +138,7 @@ async def root():
     """
     return {
         "name": "Language Model System API",
-        "version": "1.0",
+        "version": "0.0.1",
         "description": "API for text generation using various language models",
         "endpoints": [
             {"path": "/", "method": "GET", "description": "This information"},

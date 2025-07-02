@@ -18,17 +18,15 @@ Usage examples:
     >>> logits = model(<input_ids>)
 """
 
-import json
-import pickle
 import yaml
 from abc import ABC, abstractmethod
-from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset
+from lm_system.settings import MODEL_PATH
+from lm_system.dataset import Dataset, get_document_split
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 
@@ -37,6 +35,7 @@ logger = get_logger(__name__)
 
 # Small value to avoid log(0) - same as used in ngram.py
 EPSILON = 1e-10
+
 
 class Model(ABC):
     """Abstract base class for all language models.
@@ -59,26 +58,18 @@ class Model(ABC):
         """
         for model_cls in cls.__subclasses__():
             if model_name == model_cls.model_name:
-                return model_cls()
-        raise ValueError(f"No registered model with the name {model_name}")
-    
-    @classmethod
-    def get_class(cls, model_name: str):
-        """Get the Model subclass with the matching model_name.
-        
-        :param model_name: The name identifier of the model class to get
-        :type model_name: str
-        :return: The requested model class (not an instance)
-        :rtype: type
-        :raises ValueError: If no model with the given name is found
-        """
-        for model_cls in cls.__subclasses__():
-            if model_name == model_cls.model_name:
                 return model_cls
         raise ValueError(f"No registered model with the name {model_name}")
 
     @classmethod
     def available(cls) -> List[Dict[str, Any]]:
+        """ Return all registered `Model` subclasses.
+        :return: List of Tokenizer subclasses as dict {name, description}
+        """
+        return [{"name": model.model_name, "description": model.__doc__} for model in cls.__subclasses__()]
+
+    @classmethod
+    def configurations(cls) -> List[Dict[str, Any]]:
         """Return configurations of available models.
         
         Look in the config directory for available model configurations,
@@ -94,22 +85,22 @@ class Model(ABC):
         """
         config_dir = Path(cfg.MODEL_PATH) / "config"
         if not config_dir.exists():
+            logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / "config"} not found.")
             return []
-            
-        configurations = []
-        for config_file in config_dir.glob("*.yaml"):
-            with open(config_file, "r") as f:
-                config = yaml.safe_load(f)
-                model_type = config.get("model_type")
-                
-                # Find the corresponding model class and check if it's available
-                for model_class in cls.__subclasses__():
-                    if model_class.model_name == model_type and model_class.is_available():
-                        # Add the config filename (without extension) as the trained_model_name
-                        config["trained_model_name"] = config_file.stem
-                        configurations.append(config)
-                        break
-                    
+        
+        configurations = [
+            yaml.load(open(settings_file), yaml.Loader)
+            for settings_file in (MODEL_PATH / "config").glob("*.yaml")
+        ]
+
+        # normalize the "name" parameter across all `configurations()` methods
+        for _config in configurations:
+            try:
+                _config["name"] = _config["trained_model_name"]
+            except KeyError as e:
+                logger.error(f" found invalid configuration like {_config}")
+                print(configurations)
+        
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
 
@@ -123,6 +114,8 @@ class Model(ABC):
         :rtype: Model
         :raises FileNotFoundError: If the config file is not found
         :raises ValueError: If the model type is unknown or necessary parameters are missing
+
+        # TODO: decorators to check that certain needed resources exist
         """
         # Load config file by name
         config_path = Path(cfg.MODEL_PATH) / "config" / f"{model_name}.yaml"
@@ -147,11 +140,7 @@ class Model(ABC):
         model_type = config.get("model_type")
         logger.info(f"Loading pre-trained model of type '{model_type}' with name '{model_name}'")
 
-        try:
-            model_class = cls.get_class(model_type)
-        except ValueError:
-            raise ValueError(f"Unknown model type '{model_type}' in config.")
-        
+        model_class = cls.get(model_type)        
         model = model_class.from_config(config)
         
         if hasattr(model, '_load_tokenizer'):
@@ -171,37 +160,66 @@ class Model(ABC):
         """
         pass
 
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer) -> Dict[str, float]:
-        """Evaluate the model on a dataset and compute performance metrics.
+    def evaluate(self, dataset_name: str, tokenizer: Tokenizer, 
+               split: str = 'test', train_ratio: float = 0.8, 
+               val_ratio: float = 0.1, seed: int = 42) -> Dict[str, float]:
+        """Evaluate the model on a dataset split and compute performance metrics.
         Calls the model-specific get_token_probabilities_for_document for each document.
+        
+        Args:
+            dataset_name: Name of the dataset to evaluate on
+            tokenizer: Tokenizer for text processing
+            split: Dataset split to evaluate on ('train', 'val', or 'test')
+            train_ratio: Proportion of data for training set
+            val_ratio: Proportion of data for validation set
+            seed: Random seed for reproducibility
+        
+        Returns:
+            Dictionary of metrics including perplexity
         """
         dataset = Dataset.get(dataset_name)
         total_log_likelihood = 0.0
         total_tokens = 0
-        logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}'...")
-        for document in dataset:
-            encoding = tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            if len(tokens) < 2:
-                continue
-            # Get a list of probabilities for each token position in the document
-            probs = self.get_token_probabilities_for_document(tokens)
-            for prob in probs:
-                if prob > 0:
-                    total_log_likelihood += np.log(prob + EPSILON)
-                    total_tokens += 1
+        doc_count = 0
+        split_doc_count = 0
+        
+        logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
+        
+        for doc_id, document in enumerate(dataset):
+            # Check if document belongs to requested split
+            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            
+            if doc_split == split:
+                split_doc_count += 1
+                encoding = tokenizer(document)
+                ids = encoding['input_ids'].tolist()
+                tokens = ids[0] if isinstance(ids[0], list) else ids
+                if len(tokens) < 2:
+                    continue
+                # Get a list of probabilities for each token position in the document
+                probs = self.get_token_probabilities_for_document(tokens)
+                for prob in probs:
+                    if prob > 0:
+                        total_log_likelihood += np.log(prob + EPSILON)
+                        total_tokens += 1
+            
+            doc_count += 1
+            if doc_count % 1000 == 0:
+                logger.info(f"Processed {doc_count} documents, found {split_doc_count} for '{split}' split")
+        
         if total_tokens == 0:
-            logger.warning("No valid tokens found for evaluation")
+            logger.warning(f"No valid tokens found for evaluation in '{split}' split")
             return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
+            
         avg_log_likelihood = total_log_likelihood / total_tokens
         perplexity = np.exp(-avg_log_likelihood)
         metrics = {
             'perplexity': perplexity,
             'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens
+            'total_tokens': total_tokens,
+            'documents': split_doc_count
         }
-        logger.info(f"Evaluation on {dataset_name}: Perplexity = {perplexity:.2f}")
+        logger.info(f"Evaluation on {dataset_name} ({split} split): Perplexity = {perplexity:.2f}, Documents = {split_doc_count}")
         return metrics
 
     @abstractmethod
@@ -209,6 +227,11 @@ class Model(ABC):
         """Return a list of probabilities for each token position in the document.
         Each model implements this efficiently for its architecture.
         """
+        pass
+
+    @abstractmethod
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
+        """ Estimate the likelihood for the given input sequence """
         pass
 
     # Abstract Methods
@@ -264,5 +287,3 @@ class Model(ABC):
         :type path: str, optional
         """
         pass
-
-   

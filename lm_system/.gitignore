@@ -2,8 +2,10 @@ data/
 generated/
 wandb/
 *.svg
-src/lm_system/setting.yaml
+settings.yaml
 logs/
+*.bin
+*.bin.gz
 
 # Editors
 .vscode/

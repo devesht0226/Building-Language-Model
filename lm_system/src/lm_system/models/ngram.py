@@ -52,7 +52,6 @@ DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
-
 # Large models (vocab > 50K, N-grams > 10M)
 # Medium models (vocab 1K-50K, N-grams 100K-10M)
 # Small models (vocab < 1K, N-grams < 100K)
@@ -233,6 +232,7 @@ class ExternalNgramStorage:
         """Ensure connection is closed when object is destroyed."""
         self.close()
 
+
 class NgramModel(Model):
     """An n-gram language model that predicts the next word based on the previous n-1 words.
     
@@ -259,34 +259,28 @@ class NgramModel(Model):
     
     def __init__(
         self,
-        n: int = 2,
-        tokenizer: Optional[Tokenizer] = None,
-        tokenizer_type: Optional[str] = None,
-        trained_tokenizer_name: Optional[str] = None,
-        smoothing_method: str = "laplace",
-        trained_model_name: Optional[str] = None,
+        trained_model_name: str,
+        model_type: str, 
+        n: int,
+        smoothing_method: str,
+        trained_tokenizer_name: str,
         storage_type: str = "memory",  # "memory", "sqlite", "mmap"
         cache_size: int = 10000,
-        max_ngram_entries: int = 10_000_000  # For memory-mapped storage
+        max_ngram_entries: int = 10_000_000,  # For memory-mapped storage
+        **kwargs
     ):
         """Enhanced initialization with multiple storage backends."""
         
-        # Handle tokenizer initialization
-        if tokenizer is None:
-            if tokenizer_type is not None:
-                tokenizer = Tokenizer.get(tokenizer_type, trained_tok_name=trained_tokenizer_name)
-            else:
-                raise ValueError("A tokenizer or tokenizer_type must be provided!")
-        
-        # Set basic attributes
+        self.tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+        self.model_type = model_type
         self.n = n
-        self.tokenizer = tokenizer
-        self.tokenizer_type = tokenizer.tokenizer_name
+        self.trained_tokenizer_name = trained_tokenizer_name
         self.smoothing_method = smoothing_method
         self.trained_model_name = trained_model_name
         self.storage_type = storage_type
         self.cache_size = cache_size
         self.max_ngram_entries = max_ngram_entries
+        self.vocab = set()
         
         # Set fixed smoothing parameters
         if smoothing_method == LAPLACE_SMOOTHING:
@@ -298,8 +292,6 @@ class NgramModel(Model):
                         f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
         
         # Initialize vocabulary and tokenizer info
-        self.vocab = set()
-        self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
         # Initialize storage backend
         if storage_type == "memory":
@@ -343,7 +335,6 @@ class NgramModel(Model):
         if self.trained_model_name is not None:
             self._load()
 
-    
     def __call__(self, inputs) -> torch.Tensor:
         """Forward pass of the model.
         
@@ -424,11 +415,8 @@ class NgramModel(Model):
         """Calculate the probability of a token given its context.
         
         :param context: Tuple of previous token IDs (can be shorter than n-1)
-        :type context: Tuple[int, ...]
         :param next_token_id: The token ID to calculate probability for
-        :type next_token_id: int
         :return: Probability of the token given the context
-        :rtype: float
         """
         if self.smoothing_method == LAPLACE_SMOOTHING:
             return self._laplace_smoothing(context, next_token_id)
@@ -566,6 +554,31 @@ class NgramModel(Model):
             new_count = current_count + count
             self.storage_backend.store_ngram_count(ngram, new_count)
     
+    def _save_configuration(self):
+        """Save the model configuration to disk."""
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        config_path = config_dir / f"{self.trained_model_name}.yaml"
+
+        config = {
+            'model_type': self.model_name,
+            'dataset_name': self.dataset_name,
+            'trained_model_name': self.trained_model_name,
+            'n': self.n,
+            'smoothing_method': self.smoothing_method,  
+            'tokenizer_type': self.tokenizer_type,
+            'trained_tokenizer_name': self.trained_tokenizer_name,
+            'vocab_size': len(self.vocab),
+            'storage_type': self.storage_type,
+            'cache_size': self.cache_size if self.storage_type != "memory" else None,
+            'max_ngram_entries': self.max_ngram_entries if self.storage_type == "mmap" else None
+        }
+
+        with open(config_path, 'w', encoding='utf-8') as f:
+            yaml.dump(config, f, default_flow_style=False)
+
+        logger.info(f"Config saved to {config_path}")
+    
     def _save(self):
         """Save the model to disk."""
         if not self.trained_model_name:
@@ -587,58 +600,13 @@ class NgramModel(Model):
             }, f)
 
         # Save configuration
-        config_dir = Path(cfg.MODEL_PATH) / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / f"{self.trained_model_name}.yaml"
-        
-        config = {
-            'model_type': self.model_name,  # Changed from model_name to model_type for consistency
-            'trained_model_name': self.trained_model_name,
-            'n': self.n,
-            'smoothing_method': self.smoothing_method,
-            'tokenizer_type': self.tokenizer_type,
-            'trained_tokenizer_name': self.trained_tokenizer_name,
-            'vocab_size': len(self.vocab)
-        }
-        
-        with open(config_path, 'w', encoding='utf-8') as f:
-            yaml.dump(config, f, default_flow_style=False)
-
+        self._save_configuration()
         logger.info(f"Model saved to {model_path}")
-        logger.info(f"Config saved to {config_path}")
-
-    def _load(self):
-        """Load the model from disk."""
-        if not self.trained_model_name:
-            raise ValueError("Cannot load model without a trained_model_name")
-
-        model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
-        if not model_path.exists():
-            raise FileNotFoundError(f"No model file found at {model_path}")
-
-        with open(model_path, 'rb') as f:
-            state = pickle.load(f)
-            self.ngram_counts = state['ngram_counts']
-            self.vocab = state['vocab']
-            self.n = state['n']
-            self.smoothing_method = state['smoothing_method']
-            self.smoothing_params = state['smoothing_params']
-            self.trained_tokenizer_name = state['trained_tokenizer_name']
-
-        logger.info(f"Model loaded from {model_path}")
-
-    @classmethod
-    def is_available(cls) -> bool:
-        """Check if this model class is available.
-        
-        
-        :return: True if the model class is available, False otherwise
-        :rtype: bool
-        """
-        return True
 
     def get_token_probabilities_for_document(self, tokens: list) -> list:
-        """Return a list of probabilities for each token position in the document (ngram logic)."""
+        """Return a list of probabilities for each token position in the document (ngram logic).
+        TODO: should take torch.Tensor
+        """
         probs = []
         for position in range(1, len(tokens)):
             context_start = max(0, position - (self.n - 1))
@@ -647,12 +615,33 @@ class NgramModel(Model):
             prob = self.get_probability(context, target)
             probs.append(prob)
         return probs
+    
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
+        """ Estimate the likelihood for the given input sequence """
+        input_ids = input_ids.tolist()
+        # split the input_ids into (n+1) grams
+        n_grams = [tuple(input_ids[i:i + (self.n)]) 
+                   for i in range(len(input_ids) - self.n+1)]
+        
+        # neg log likelihood for all ngrams, get p(n|...n-1)
+        n_gram_probs = np.asarray([
+            np.log(self.get_probability(
+                context=n_gram[:-1], 
+                next_token_id=n_gram[-1]))
+            for n_gram in n_grams
+        ])
+        return -np.sum(n_gram_probs)
 
     @classmethod
-    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, 
-          smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-          storage_type: str = "memory", cache_size: int = 10000, 
-          max_ngram_entries: int = 10_000_000):
+    def train(cls, 
+              dataset_name: str, 
+              tokenizer: Tokenizer, 
+              n: int, 
+              smoothing_method: str = "laplace", 
+              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
+              storage_type: str = "memory", 
+              cache_size: int = 10000,
+              max_ngram_entries: int = 10_000_000):
         """Train the model on the provided dataset.
         
         :param dataset_name: The identifier of the dataset to train on 
@@ -668,7 +657,7 @@ class NgramModel(Model):
         :return: Trained model instance
         :rtype: NgramModel
         """
-        
+        self.dataset_name = dataset_name
         # Create model instance with external storage option
         if storage_type == "auto":
             # Quick vocabulary estimation
@@ -793,7 +782,6 @@ class NgramModel(Model):
         
         return model
     
-    
     def _count_ngrams_in_document(self, tokens: List[int]):
         """Enhanced document processing with batch operations for efficiency."""
         if len(tokens) < 1:
@@ -892,56 +880,15 @@ class NgramModel(Model):
             else:
                 logger.info(f"Saved model with {self.storage_type} storage")
 
-        # Save configuration for model discovery
-        config_dir = Path(cfg.MODEL_PATH) / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / f"{self.trained_model_name}.yaml"
-        
-        config = {
-            'model_type': self.model_name,
-            'trained_model_name': self.trained_model_name,
-            'n': self.n,
-            'smoothing_method': self.smoothing_method,
-            'tokenizer_type': self.tokenizer_type,
-            'trained_tokenizer_name': self.trained_tokenizer_name,
-            'vocab_size': len(self.vocab),
-            'storage_type': self.storage_type,
-            'cache_size': self.cache_size if self.storage_type != "memory" else None,
-            'max_ngram_entries': self.max_ngram_entries if self.storage_type == "mmap" else None
-        }
-        
-        with open(config_path, 'w', encoding='utf-8') as f:
-            yaml.dump(config, f, default_flow_style=False)
-
-        logger.info(f"Model saved to {model_dir}")
-        logger.info(f"Config saved to {config_path}")
-
-    
+        self._save_configuration()
 
     def _load(self):
-        """Enhanced load method supporting multiple storage formats."""
-        if not self.trained_model_name:
-            raise ValueError("Cannot load model without a trained_model_name")
-
+        """Load method supporting multiple storage formats."""
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
         
         # Check for metadata file (external storage)
         metadata_path = model_dir / "model_metadata.pkl"
         if metadata_path.exists():
-            # Load with external storage
-            with open(metadata_path, 'rb') as f:
-                metadata = pickle.load(f)
-            
-            # Restore attributes
-            self.vocab = metadata['vocab']
-            self.n = metadata['n']
-            self.smoothing_method = metadata['smoothing_method']
-            self.smoothing_params = metadata['smoothing_params']
-            self.trained_tokenizer_name = metadata['trained_tokenizer_name']
-            self.storage_type = metadata.get('storage_type', 'sqlite')  # Backward compatibility
-            self.cache_size = metadata.get('cache_size', 10000)
-            self.max_ngram_entries = metadata.get('max_ngram_entries', 10_000_000)
-            
             # Initialize appropriate storage backend
             if self.storage_type == "sqlite":
                 storage_path = model_dir / "ngram_storage.db"
@@ -975,25 +922,11 @@ class NgramModel(Model):
 
             self.unigram_counts = self.ngram_counts[0]
             self.storage_backend = None
-            logger.info("Loaded model with pickle format")
-
-    def _load_tokenizer(self):
-        """Load the tokenizer using tokenizer_type and trained_tokenizer_name if not already set."""
-        if self.tokenizer is None:
-            self.tokenizer = Tokenizer.get(self.tokenizer_type, trained_tok_name=self.trained_tokenizer_name)
 
     @classmethod
     def from_config(cls, config):
-        return cls(
-        n=config["n"],
-        tokenizer_type=config["tokenizer_type"],
-        trained_tokenizer_name=config.get("trained_tokenizer_name"),
-        smoothing_method=config["smoothing_method"],
-        trained_model_name=config.get("trained_model_name"),
-        storage_type=config.get("storage_type", "memory"),
-        cache_size=config.get("cache_size", 10000),
-        max_ngram_entries=config.get("max_ngram_entries", 10_000_000)
-        )
+        logger.info(f"Loading model with {config}")
+        return cls(**config)
     
     def get_storage_info(self) -> Dict[str, Any]:
         """Get comprehensive information about the model's storage."""
@@ -1008,7 +941,6 @@ class NgramModel(Model):
             info.update(self.storage_backend.get_statistics())
         
         return info
-
 
     def optimize_storage(self):
         """Optimize storage performance (cache, defragmentation, etc.)."""
@@ -1029,6 +961,3 @@ class NgramModel(Model):
         """Public method to load the model, as required by the Model base class."""
         # The path parameter is for future extensibility, currently we use the internal logic
         self._load()
-
-
-    

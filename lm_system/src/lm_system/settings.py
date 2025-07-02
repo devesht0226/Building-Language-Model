@@ -9,6 +9,9 @@ BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[2]))
 # This directory should containt one directory for every dataset, and nothing else
 DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[2] / "datasets"))
 DATA_PATH.mkdir(exist_ok=True, parents=True)
+RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[2])) / "resources"
+RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
+FASTTEXT_MODEL = 'cc.en.300.bin'  # TODO move to settings.yaml
 
 MODEL_PATH = BASE_PATH / 'generated' / 'models'
 MODEL_PATH.mkdir(exist_ok=True, parents=True)
@@ -20,6 +23,12 @@ TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
 LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)
 
+
+### Networking
+origins = settings.get('origins', ['*'])  # Allow all origins by default, can be overridden in production
+
+
+### Logging
 def setup_logging():
     """Set up centralized logging configuration for the entire lm_system package."""
     # Configure root logger with basic settings
@@ -46,6 +55,8 @@ def setup_logging():
     logger = logging.getLogger(__name__)
     logger.info(f"Centralized logging system initialized. All logs saved to: {main_log_file}")
 
+setup_logging()
+
 def get_logger(name):
     """Get a configured logger for any module.
     
@@ -57,11 +68,9 @@ def get_logger(name):
     """
     return logging.getLogger(name)
 
-# Initialize logging when settings module is imported
-setup_logging()
+
 
 # TODO code that loads all of the configurations in variables
-
 class SettingX:
     """Helper for tokenizer file paths and directories."""
 

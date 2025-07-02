@@ -16,6 +16,7 @@ def dummy_dataset(tmp_path_factory):
     Dataset.register("model_test_set", str(path))
     return "model_test_set"
 
+
 @pytest.fixture(scope="module")
 def whitespace_tokenizer():
     return Tokenizer.get("whitespace-dev-100")
@@ -23,8 +24,8 @@ def whitespace_tokenizer():
 
 def test_model_get_class_and_get(whitespace_tokenizer):
     # Registered class
-    klass = Model.get_class("ngram")
-    assert issubclass(klass, Model)
+    _class = Model.get("ngram")
+    assert issubclass(_class, Model)
 
     # Instantiation through get()
     instance = Model.get("ngram")
@@ -46,7 +47,7 @@ def test_model_available(tmp_path):
         yaml.dump(config_content, f)
 
     available = Model.available()
-    assert any(m["model_type"] == "ngram" for m in available)
+    assert any(m["name"] == "ngram" for m in available)
 
 
 def test_model_from_pretrained(dummy_dataset, whitespace_tokenizer):
