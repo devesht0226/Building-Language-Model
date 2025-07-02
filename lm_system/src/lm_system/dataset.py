@@ -559,6 +559,7 @@ class GutenbergProjectDataset(Dataset):
                 for line in f:
                     # if count >= 100:
                     #     break
+
                     line = line.strip()
                     if not line:
                         continue
@@ -601,56 +602,6 @@ class GutenbergProjectDataset(Dataset):
         except Exception as e:
             logger.error(f"Loading failed: {e}")
 
-    @staticmethod
-    def _clean_text(text):
-        if not text:
-            return ""
-
-        start_markers = [
-            "*** START OF THIS PROJECT GUTENBERG",
-            "***START OF THIS PROJECT GUTENBERG",
-            "*END*THE SMALL PRINT",
-            "*** START OF THE PROJECT GUTENBERG",
-            "***START OF THE PROJECT GUTENBERG",
-        ]
-        end_markers = [
-            "*** END OF THIS PROJECT GUTENBERG",
-            "***END OF THIS PROJECT GUTENBERG",
-            "*** END OF THE PROJECT GUTENBERG",
-            "***END OF THE PROJECT GUTENBERG",
-            "End of the Project Gutenberg",
-            "End of Project Gutenberg",
-        ]
-
-        start = len(text)
-        for marker in start_markers:
-            pos = text.find(marker)
-            if pos != -1:
-                end_line = text.find('\n', pos)
-                if end_line != -1:
-                    start = min(start, end_line + 1)
-
-        end = 0
-        for marker in end_markers:
-            pos = text.rfind(marker)
-            if pos != -1:
-                end = max(end, pos)
-
-        content = text[start:end] if start < end else text
-        content = re.sub(r'\s+', ' ', content).strip()
-        return content
-
-    @staticmethod
-    def split_into_sentences(text):
-        if not text:
-            return []
-
-        abbr = r'Mr\.|Mrs\.|Dr\.|Prof\.|Sr\.|Jr\.|etc\.|vs\.|e\.g\.|i\.e\.|U\.S\.|U\.K\.|St\.|Vol\.|pp\.|Ch\.|p\.'
-        text = re.sub(f'({abbr})', lambda m: m.group().replace('.', '@'), text)
-        sentences = re.split(r'(?<=[.!?])\s+(?=[A-Z])', text)
-        sentences = [s.replace('@', '.') for s in sentences]
-        return [re.sub(r'\s+', ' ', s.strip()) for s in sentences if s.strip() and len(s.split()) > 3]
-
     def __iter__(self):
         self.current_index = 0
         return self
@@ -666,39 +617,189 @@ class GutenbergProjectDataset(Dataset):
     def is_available(cls):
         return (cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz").exists()
     
-    def save_to_json(self, filename="gutenberg_sample_all.json.gz"):
-        path = cfg.DATA_PATH / self.dataset_name / filename
-        (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
-        try:
-            data = {
-                "dataset_info": {
-                    "name": "Gutenberg Project Dataset",
-                    "num_documents": len(self.documents),
-                    "description": "Processed Gutenberg texts with sentence splitting"
-                },
-                "documents": self.documents
-            }
-            with gzip.open(path, 'wt', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+    # def save_to_json(self, filename="gutenberg_sample_all.json.gz"):
+    #     path = cfg.DATA_PATH / self.dataset_name / filename
+    #     (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
+    #     try:
+    #         data = {
+    #             "dataset_info": {
+    #                 "name": "Gutenberg Project Dataset",
+    #                 "num_documents": len(self.documents),
+    #                 "description": "Processed Gutenberg texts with sentence splitting"
+    #             },
+    #             "documents": self.documents
+    #         }
+    #         with gzip.open(path, 'wt', encoding='utf-8') as f:
+    #             json.dump(data, f, ensure_ascii=False, indent=2)
+    @staticmethod
+    def _clean_text(text):
+        if not text:
+            return ""
+        
+        # Normalize line endings
+        text = text.replace('\r\n', '\n').replace('\r', '\n')
 
-            total = sum(len(doc["sentences"]) for doc in self.documents)
-            avg = total / len(self.documents) if self.documents else 0
+        # Remove headers
+        start_markers = ["*** START OF", "***START OF", "*END*THE SMALL PRINT"]
+        for marker in start_markers:
+            if marker in text:
+                text = text[text.find(marker) + len(marker):]
+                break
 
-            logger.info(f"Saved {len(self.documents)} documents to: {path}")
-            logger.info(f"Total sentences: {total}, Average per document: {avg:.2f}")
+        # Remove footers
+        end_markers = ["*** END OF", "***END OF", "End of the Project Gutenberg", "***", "End of Project Gutenberg"]
+        end_pos = -1
+        for marker in end_markers:
+            pos = text.rfind(marker)
+            if pos > end_pos:
+                end_pos = pos
 
-        except Exception as e:
-            logger.error(f"Saving failed: {e}")
+        if end_pos != -1:
+            text = text[:end_pos]
+
+        text = re.sub(r'This file should be named.*', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'Produced by .*', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'Project Gutenberg is a registered trademark.*', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'Updated editions will replace.*', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'The Project Gutenberg EBook of .*', '', text, flags=re.IGNORECASE)
 
     def save_to_text(self, filename="gutenberg_sample_all.txt"):
         """Save the cleaned texts as one big text file"""
+        # Lines filtering
+        text = "\n".join(line.strip() for line in text.splitlines() if "project gutenberg" not in line.lower())
+        paragraphs = re.split(r'\n\s*\n', text)
+        text = "\n\n".join(paragraph.strip() for paragraph in paragraphs if len(paragraph.split()) > 3)
+
+        lines = text.splitlines()
+
+        paragraphs = []
+        current_paragraph = []
+        for line in lines:
+            if re.match(r'^[_\-\*=]{3,}$', line):
+                continue
+            if len(line) > 12 and line == line.upper() and not re.search(r'\b[A-Z]{2,}\.', line):
+                continue
+            if len(line.split()) < 4:
+                continue
+            if line == "":
+                if current_paragraph:
+                    paragraphs.append(" ".join(current_paragraph))
+                    current_paragraph = []
+            else:
+                current_paragraph.append(line)
+
+        if current_paragraph:
+            paragraphs.append(" ".join(current_paragraph))
+
+        text = "\n\n".join(paragraphs)
+
+        # Remove chapter headings, contents
+        text = re.sub(r'^(CONTENTS|PREFACE|ILLUSTRATIONS|FOREWORD)$', '', text, flags=re.IGNORECASE | re.MULTILINE)
+        text = re.sub(r'^CHAPTER\s+[IVXLCDM0-9]+.*$', '', text, flags=re.IGNORECASE | re.MULTILINE)
+
+        # Remove footnotes, illustrations, figure captions
+        text = re.sub(r'\[Footnote.*?\]', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'Footnote\s*\d+:.*?(?:\n|$)', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'\[Illustration.*?\]', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'^FIGURE\s+\d+.*$', '', text, flags=re.IGNORECASE | re.MULTILINE)
+        text = re.sub(r'Transcribed from.*', '', text, flags=re.IGNORECASE)
+
+        # Remove page numbers and digits
+        text = re.sub(r'\n\s*\d{1,4}\s*\n', '\n', text)
+
+        # Fix line breaks (e.g. inter-\nnational)
+        text = re.sub(r'(\w+)-\n(\w+)', r'\1\2', text)
+
+        text = re.sub(r'&[a-z]+;', '', text)
+        text = re.sub(r'\b&c\.*', 'etc.', text, flags=re.IGNORECASE)
+
+        # Remove repeated punctuation
+        text = re.sub(r'[,;:]\s*[,;:]+', '.', text)
+            
+
+        # Remove clause numbers
+        text = re.sub(r'^\s*(\(?\d+\)?\.?|\(\d+\))\s*', '', text, flags=re.MULTILINE)
+        # text = re.sub(r'\[\d+\]', '', text)
+        text = re.sub(r'\[.*?\]', '', text)
+
+        text = text.replace("--", " ")  # replace double hyphens
+        quote_map = str.maketrans({
+            "‘": "'", "’": "'", "`": "'",
+            "“": '"', "”": '"',
+            "|": "…",  # or " ", if you prefer
+            "…": ".",  # ellipsis normalization
+        })
+        text = text.translate(quote_map)
+        text = text.replace("``", '"').replace("''", '"')  # ASCII quotes
+        # text = text.replace("“", '"').replace("”", '"')
+        # text = text.replace("…", ".")
+        # text = text.replace('|', ' ')
+
+        text = re.sub(r'\s*\*\s*', ' ', text)
+        text = re.sub(r'\.{3,}', '.', text)
+        # text = re.sub(r'\s{2,}', ' ', text) # Collapse multiple spaces
+        text = re.sub(r'[ \t]+', ' ', text)
+        text = re.sub(r'\n{2,}', '\n\n', text)
+
+        text = re.sub(r'(?:^|\s)(?:Ed\.|Footnote|NOTE)\b.*?(?:\.|\n)', '', text, flags=re.IGNORECASE)
+
+        # text = text.replace("‘", "'").replace("’", "'").replace("`", "'")
+        # text = text.replace("“", '"').replace("”", '"')
+
+        text = re.sub(r'(\s*\.\s*){3,}', '. ', text)
+        # text = re.sub(r'&c\.+', '', text)
+        text = re.sub(r'_+([^_]+)_+', r'\1', text)
+
+        text = re.sub(r'^\s*\|\s*\w+\s*=\s*.*$', '', text, flags=re.MULTILINE)
+        text = re.sub(r'\(\s*\)', '', text)
+
+        # text = re.sub(r'\s*[_*]+\s*', ' ', text)
+        text = re.sub(r'[ \t]+', ' ', text)
+        # text = re.sub(r'\n{3,}', '\n\n', text)
+        text = re.sub(r'(\d{4})([A-Z])', r'\1 \2', text)
+        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        text = re.sub(r',\s*,+', ",", text)
+        text = re.sub(r"'(\w+)'", r"\1", text)
+
+        text = re.sub(r'\s*-{2,}\s*', ' ', text)
+        text = re.sub(r'(?:\s*-+\s*){2,}', ' ', text)
+        text = re.sub(r'^\s*[-–—=~]{3,}\s*$', '', text, flags=re.MULTILINE)
+        text = re.sub(r'&c\.*', '', text, flags=re.IGNORECASE)
+
+        text = re.sub(r'(?:^|\s)\(?\d{1,3}\)?\.?\s+', ' ', text)
+        text = re.sub(r'(?<=\n)[ \t]+|[ \t]+(?=\n)', '', text)
+        text = re.sub(r'^\s+|\s+$', '', text, flags=re.MULTILINE)
+        
+        return text.strip()
+    
+
+
+    @staticmethod
+    def split_into_sentences(text):
+        if not text:
+            return []
+
+        abbr = r'Mr\.|Mrs\.|Dr\.|Prof\.|Sr\.|Jr\.|etc\.|vs\.|e\.g\.|i\.e\.|U\.S\.|U\.K\.|St\.|Vol\.|pp\.|Ch\.|p\.'
+        text = re.sub(f'({abbr})', lambda m: m.group().replace('.', '@'), text)
+        sentences = re.split(r'(?<=[.!?])\s+(?=[A-Z])', text)
+        sentences = [s.replace('@', '.') for s in sentences]
+        return [re.sub(r'^\d+\.\s*', '', s.strip()) for s in sentences if len(s.split()) > 3]
+
+
+    def save_to_text(self, filename="gutenberg_cleaned_final.txt"):
+    # def save_to_text(self, filename="gutenberg_sample_all.txt"):
         path = cfg.DATA_PATH / self.dataset_name / filename
         (cfg.DATA_PATH / self.dataset_name).mkdir(exist_ok=True, parents=True)
         try:
             with open(path, 'w', encoding='utf-8') as f:
+                seen = set()
                 for doc in self.documents:
-                    f.write(doc["text"].strip())
-                    f.write('\n\n')  # Separate documents
+                    clean = doc["text"].strip()
+                    if clean not in seen:
+                        f.write(clean)
+                        f.write("\n\n")
+                        seen.add(clean)
+
 
             logger.info(f"Saved {len(self.documents)} documents as text to: {path}")
 
@@ -743,23 +844,23 @@ class HarryPotterDataset(Dataset):
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
 
-def count_gutenberg_docs():
-    file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
-    count = 0
-    try:
-        with gzip.open(file_path, 'rt', encoding='utf-8', errors='ignore') as f:
-            for _ in f:
-                count += 1
-        print(f"Gutenberg corpus contains {count} documents.")
-    except Exception as e:
-        print(f"Filed to count documents: {e}")
+# def count_gutenberg_docs():
+#     file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
+#     count = 0
+#     try:
+#         with gzip.open(file_path, 'rt', encoding='utf-8', errors='ignore') as f:
+#             for _ in f:
+#                 count += 1
+#         print(f"Gutenberg corpus contains {count} documents.")
+#     except Exception as e:
+#         print(f"Filed to count documents: {e}")
 
 
 if __name__ == "__main__":
     print('Available Datasets: ')
     print(Dataset.available())
 
-    count_gutenberg_docs()
+    # count_gutenberg_docs()
 
     logger.info("Starting Gutenberg dataset processing")
 
