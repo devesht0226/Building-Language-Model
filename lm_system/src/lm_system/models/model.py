@@ -95,7 +95,11 @@ class Model(ABC):
 
         # normalize the "name" parameter across all `configurations()` methods
         for _config in configurations:
-            _config["name"] = _config["trained_model_name"]
+            try:
+                _config["name"] = _config["trained_model_name"]
+            except KeyError as e:
+                logger.error(f" found invalid configuration like {_config}")
+                print(configurations)
         
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations

@@ -52,6 +52,9 @@ DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
 
+# Large models (vocab > 50K, N-grams > 10M)
+# Medium models (vocab 1K-50K, N-grams 100K-10M)
+# Small models (vocab < 1K, N-grams < 100K)
 
 class ExternalNgramStorage:
     """External N-gram Storage Implementation for Large N-gram Models.
@@ -620,8 +623,6 @@ class NgramModel(Model):
         n_grams = [tuple(input_ids[i:i + (self.n)]) 
                    for i in range(len(input_ids) - self.n+1)]
         
-        logger.info(f"n_grams {n_grams}")
-        
         # neg log likelihood for all ngrams, get p(n|...n-1)
         n_gram_probs = np.asarray([
             np.log(self.get_probability(
@@ -960,6 +961,3 @@ class NgramModel(Model):
         """Public method to load the model, as required by the Model base class."""
         # The path parameter is for future extensibility, currently we use the internal logic
         self._load()
-
-
-    

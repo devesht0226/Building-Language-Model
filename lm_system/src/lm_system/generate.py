@@ -25,23 +25,18 @@ Discovery methods:
 
 from typing import List, Dict, Any, Optional, Union
 import torch
-import json
-from pathlib import Path
 
 from lm_system.models.model import Model
-from lm_system.tokenizer import Tokenizer
 from lm_system.preprocessor import Preprocessor
 from lm_system.decoding import (
-    Decoder, 
     GenerationConfig,
-    ScoringMethod,
+    DecodingHistory,
     GreedySampling, 
     AncestralSampling, 
     BeamSearch, 
     ContrastiveSearch, 
     AdaptiveGreedyContrastive
     ) 
-import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
 
@@ -69,8 +64,6 @@ class TextGenerationPipeline():
                  prompt: str, 
                  generation_config: GenerationConfig,
                  embeddings: Optional[torch.Tensor] = None,
-                 category: str = "sampling", 
-                 strategy: str = "greedy", 
                  **kwargs) -> str:
         """Generate text based on the provided prompt.
         
@@ -85,31 +78,29 @@ class TextGenerationPipeline():
         :param embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
         :return: The generated text including the original prompt
         """ 
-        # # Validate category and strategy combination
-        # self._validate_category_strategy(category, strategy)
-        
-        # # Fallback implementation for models without built-in generation
-        # logger.info(f"Using fallback text generation with {generation_config.max_length} tokens, category='{category}', strategy='{strategy}'")
         prompt = self.preprocessor(prompt)
 
         # Tokenize the prompt without special tokens (consistent with training)
+        logger.info(prompt)
         tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
-        logger.info(tokenized_text)
+        history = DecodingHistory(encodings=tokenized_text)
+
         # TODO Textbook says we alwyas start and end with one of these special tokens. 
         # No special tokens added - use the prompt tokens directly
         # This ensures training-inference consistency since models were trained without [START]/[END]
-        prompt_length = len(tokenized_text['input_ids'][0])
+        # prompt_length = len(tokenized_text['input_ids'][0])
 
-        if generation_config.sampling == 'beam_search':
+        if generation_config.strategy == 'beam_search':
             sampler = BeamSearch(
                 model=self.model, 
                 generation_config=generation_config)
-        elif generation_config.sampling == 'contrastive':
+        elif generation_config.strategy == 'contrastive':
+            history.init_embeddings(self.model.tokenizer)
             sampler = ContrastiveSearch(
-                alpha=generation_config.alpha, 
-                history_size=generation_config.history_size, 
-                embeddings=embeddings)
-        elif generation_config.sampling == 'hybrid':
+                model=self.model, 
+                generation_config=generation_config)
+        elif generation_config.strategy == 'hybrid':
+            # TODO
             sampler = AdaptiveGreedyContrastive(
                 repetition_window=generation_config.repetition_window,
                 repetition_threshold=generation_config.repetition_threshold,
@@ -119,7 +110,8 @@ class TextGenerationPipeline():
                 history_size=generation_config.history_size,
                 embeddings=embeddings
             )
-        elif generation_config.sampling == 'ancestral':
+        elif generation_config.strategy == 'ancestral':
+            logger.info("greedy sampling")
             sampler = AncestralSampling(
                 model=self.model, 
                 generation_config=generation_config)
@@ -128,46 +120,18 @@ class TextGenerationPipeline():
                 model=self.model, 
                 generation_config=generation_config)
         
-        output = sampler(tokenized_text)
-        logger.info(f"OUTPUT: {output}")
-        return self.model.tokenizer.decode(output)
-
-    # TODO: check if this has a positive effect -> move to decoding
-    def _prevent_ngram_repetition(self, tokens: List[int], logits: torch.Tensor, n: int):
-        """Prevent repeating n-grams by setting their probabilities to -inf.
-        
-        :param tokens: List of current tokens
-        :type tokens: List[int]
-        :param logits: Logits tensor to modify
-        :type logits: torch.Tensor
-        :param n: Size of n-grams to prevent
-        :type n: int
-        """
-        if len(tokens) < n:
-            return
-            
-        # Get all n-grams from the token sequence
-        current_ngrams = {}
-        for i in range(len(tokens) - n + 1):
-            ngram = tuple(tokens[i:i+n-1])
-            if ngram in current_ngrams:
-                current_ngrams[ngram].append(tokens[i+n-1])
-            else:
-                current_ngrams[ngram] = [tokens[i+n-1]]
-                
-        # Check if generating any token would create a repeating n-gram
-        if len(tokens) >= n - 1:
-            last_ngram = tuple(tokens[-(n-1):])
-            if last_ngram in current_ngrams:
-                for token_id in current_ngrams[last_ngram]:
-                    logits[token_id] = float('-inf')
+        output: DecodingHistory = sampler(history)
+        out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])
+        # logger.info(f"OUTPUT: {output}")
+        return " ".join(out_tokens)
     
 
 if __name__ == "__main__":
     pass
     # pipeline = TextGenerationPipeline("ngram-2-harry-potter-whitespace-stupid_backoff-11844")
     # text = pipeline("The cat was", GenerationConfig(
-    #     max_length=10,
-    #     num_beams=2,
-    #     sampling='beam_search'))
+    #     strategy='greedy'))
+    # print(text)
+    # text = pipeline("The cat was", 
+    #                 GenerationConfig(alpha=0.1, strategy='contrastive'))
     # print(text)

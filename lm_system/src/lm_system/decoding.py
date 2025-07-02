@@ -16,13 +16,18 @@ Usage examples:
 import torch
 import torch.nn.functional as F
 from numpy import inf
+import numpy as np
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 from lm_system.tokenizer import BatchEncoding
 from lm_system.models import Model
+from lm_system.tokenizer import Tokenizer
+from dataclasses import dataclass
+import fasttext
+import fasttext.util
 
-from lm_system.settings import get_logger
+from lm_system.settings import get_logger, RESOURCE_PATH, FASTTEXT_MODEL
 
 logger = get_logger(__name__)
 
@@ -52,7 +57,7 @@ class GenerationConfig(BaseModel):
     temperature: float = 1.0
     k: int = 200
     p: float = 1
-    sampling: str = "greedy"
+    strategy: str = "greedy"
     num_beams: int = 1
     repetition_penalty: float = 1.0
     no_repeat_ngram_size: Optional[int] = 0
@@ -63,6 +68,53 @@ class GenerationConfig(BaseModel):
     contrastive_duration: int = 5 
     return_patience: int = 3
 
+
+@dataclass
+class DecodingHistory():
+    encodings: BatchEncoding = None
+    embeddings: torch.Tensor = None
+    uses_embedding: bool = False
+    tokenizer: Tokenizer = None
+    vocabulary_emb: torch.Tensor = None
+    ft = None  # A fasttext model
+
+    def add_token_id(self, token_id: torch.Tensor) -> None:
+        """ Pass a 2D tensor to add it to the `encodings` """
+        if token_id.size()[0] == 1:  # rescale tensor if needed
+            token_id = token_id.expand(1, -1)
+        self.encodings['input_ids'] = torch.cat(
+            (self.encodings['input_ids'], token_id), 1)
+        if self.uses_embedding:
+            emb = self.get_embedding(token_id=token_id)
+            self.embeddings = torch.cat((self.embeddings, emb), 0)
+
+    def init_embeddings(self, tokenizer: Tokenizer) -> None:
+        """ get embeddings for the history and for the complete vocabulary """
+        self.tokenizer = tokenizer
+        self.uses_embedding = True
+        fasttext.util.download_model('en', if_exists='ignore')
+        self.ft = fasttext.load_model(FASTTEXT_MODEL)
+        
+        self.embeddings = torch.cat([
+            self.get_embedding(token=token)
+            for token in tokenizer.decode(self.encodings["input_ids"][0])
+            ], 0)
+
+        # Embed vocabulary 
+        self.vocabulary_emb = torch.tensor(np.asarray(
+            [self.ft.get_word_vector(_token)
+             for _token in tokenizer.vocab]))
+    
+    def get_embedding(self, token_id: torch.Tensor | None = None, token: str | None = None):
+        if token:
+            embedding = torch.reshape(
+                torch.tensor(self.ft.get_word_vector(token)), (1, -1))
+        elif token_id:
+            _ = self.tokenizer.decode(token_id[0])[0]
+            embedding = torch.reshape(
+                torch.tensor(self.ft.get_word_vector(_)), (1, -1))
+        return embedding
+            
 
 # BASE CLASSES
 class Decoder(ABC):
@@ -86,7 +138,6 @@ class Decoder(ABC):
         all_decoder_classes = []
         all_decoder_classes.extend(SamplingMethod.__subclasses__())
         all_decoder_classes.extend(ScoringMethod.__subclasses__())
-        all_decoder_classes.extend([BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive])
 
         for decoder_class in all_decoder_classes:
             if hasattr(decoder_class, 'name') and method_name == decoder_class.name:
@@ -162,14 +213,14 @@ class ScoringMethod(Decoder):
             raise ValueError("Warning: Empty logits tensor, returning default token ID 0")
         
         # Note that we select the scoring manually here because the order matters for k and p. 
-        logits = TemperatureSampling.score(logits, generation_config)
-        logits = TopPSampling.score(logits, generation_config)
-        logits = TopKSampling.score(logits, generation_config)
+        logits = TemperatureScoring.score(logits, generation_config)
+        logits = TopPScoring.score(logits, generation_config)
+        logits = TopKScoring.score(logits, generation_config)
         return logits
 
 
 # SCORING METHODS
-class TemperatureSampling(ScoringMethod):
+class TemperatureScoring(ScoringMethod):
     """Temperature-based sampling strategy.
     
     Adjusts the probability distribution using a temperature parameter,
@@ -187,7 +238,8 @@ class TemperatureSampling(ScoringMethod):
     @classmethod
     def score(cls, 
               logits: torch.Tensor, 
-              generation_config: GenerationConfig) -> torch.Tensor:
+              generation_config: GenerationConfig,
+              **kwargs) -> torch.Tensor:
         """Score the logits by dividing them by temperature
         
         :param logits: Tensor of shape (vocab_size,) containing token logits/scores
@@ -199,7 +251,7 @@ class TemperatureSampling(ScoringMethod):
         return scaled_logits
 
 
-class TopKSampling(ScoringMethod):
+class TopKScoring(ScoringMethod):
     """Resize the vocabulary by removing all tokens except the top k.
     """
     name = "top_k"
@@ -210,7 +262,8 @@ class TopKSampling(ScoringMethod):
     @classmethod
     def score(self, 
               logits: torch.Tensor, 
-              generation_config: GenerationConfig) -> torch.Tensor:
+              generation_config: GenerationConfig,
+              **kwargs) -> torch.Tensor:
         """
         :param logits: Tensor of shape (vocab_size,) containing token logits/scores
         :param generationConfig: A GenerationConfig with the temperature parameter
@@ -225,7 +278,7 @@ class TopKSampling(ScoringMethod):
         return logits
 
 
-class TopPSampling(ScoringMethod):
+class TopPScoring(ScoringMethod):
     """Top-P (Nucleus) sampling strategy.
     
     Samples from the smallest set of tokens whose cumulative probability
@@ -239,7 +292,8 @@ class TopPSampling(ScoringMethod):
     @classmethod
     def score(self, 
               logits: torch.Tensor, 
-              generation_config: GenerationConfig) -> torch.Tensor:
+              generation_config: GenerationConfig,
+              **kwargs) -> torch.Tensor:
         """
         :param logits: Tensor of shape (vocab_size,) containing token logits/scores
         :param generationConfig: A GenerationConfig with the temperature parameter
@@ -284,22 +338,21 @@ class GreedySampling(SamplingMethod):
         self.generation_config = generation_config
 
     def __call__(self, 
-                 batch_encoding: BatchEncoding) -> torch.Tensor:
-        # Prepare input for model
-        self.history = batch_encoding['input_ids'][0]
+                 decoding_history: DecodingHistory) -> torch.Tensor:
         for _ in range(self.generation_config.max_length):
             # Get logits for next token
             with torch.no_grad():
-                outputs = self.model(self.history)
-
+                outputs = self.model(decoding_history.encodings['input_ids'])
+            
             # TODO There should be only one output format
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
                 next_token_logits = outputs[0, -1, :]
             else:  # [batch, vocab]
                 next_token_logits = outputs[0, :]
 
-            # TODO add contrastive penalty
-            scored_logits = ScoringMethod.score(next_token_logits, self.generation_config)
+            scored_logits = ScoringMethod.score(
+                next_token_logits, 
+                generation_config=self.generation_config)
             
             # Apply repetition penalty if needed
             # if (generation_config.repetition_penalty != 1.0 and 
@@ -313,15 +366,13 @@ class GreedySampling(SamplingMethod):
 
             # Sample next token
             next_token_id = self._next(scored_logits)
-
-            # add to history
-            self.history = torch.cat((self.history, torch.tensor([next_token_id])), 0)
+            decoding_history.add_token_id(next_token_id)
                         
             # Check for EOS token or other stopping criteria TODO check if tokenizers/models do this
             if next_token_id == self.model.tokenizer.eos_token_id:
                 break
 
-        return self.history
+        return decoding_history
     
     def _next(self, logits: torch.Tensor) -> int:
         """Select the token with highest probability.
@@ -334,14 +385,14 @@ class GreedySampling(SamplingMethod):
         """
         # Handle empty logits tensor (no vocabulary)
         if logits.numel() == 0:
-            raise ValueError("Warning: Empty logits tensor, returning default token ID 0")
+            raise ValueError("Warning: Empty logits tensor")
         
         logits[self.model.tokenizer.unk_token_id] = -inf
         softmax = torch.softmax(logits, dim=0)
-        return torch.argmax(softmax).item()
+        return torch.argmax(softmax, keepdim=True)
 
 
-class AncestralSampling(GreedySampling):
+class AncestralSampling(GreedySampling, SamplingMethod):
     """Ancestral sampling strategy.
     
     Randomly sample a token according to its probabilities
@@ -365,7 +416,8 @@ class AncestralSampling(GreedySampling):
         # Note that multinomial internally turns the logits into a probability distribution, so we don't need to do it here.     
         logits[self.model.tokenizer.unk_token_id] = -inf
         softmax = torch.softmax(logits, dim=0)
-        return torch.multinomial(softmax, num_samples=1).item()
+        sample = torch.multinomial(softmax, num_samples=1)
+        return sample.reshape(-1, 1)
     
 
 # STRATEGY: BEAM SEARCH
@@ -389,8 +441,6 @@ class BeamSearch(SamplingMethod):
         self.generation_config = generation_config
         self.finished_beams = []
         self.live_beams = []
-        self.current_beam_index = 0
-        self.current_token_index = 0
     
     def _score_text(self, text: torch.Tensor):
         return self.model.score_sentence(text)
@@ -412,7 +462,6 @@ class BeamSearch(SamplingMethod):
         
         # create a new beam for the top tokens
         for _ in sorted_token_ids[:self.generation_config.num_beams]:
-            # TODO check if this mutates
             new_text = torch.cat((beam[0], torch.tensor([_])), 0)
             new_beam = (new_text, self._score_text(new_text))
 
@@ -425,10 +474,10 @@ class BeamSearch(SamplingMethod):
             else:
                 yield new_beam
 
-    def __call__(self, batch_encoding: BatchEncoding) -> torch.Tensor:
+    def __call__(self, decoding_history: DecodingHistory) -> torch.Tensor:
         # Prepare input for model
-        self.history = batch_encoding['input_ids'][0]
-        self.live_beams = [(self.history, 0.0)]  # (sequence, score)
+        history = decoding_history.encodings['input_ids'][0]
+        self.live_beams = [(history, 0.0)]  # (sequence, score)
 
         for _ in range(self.generation_config.max_length):
             # if all beams have finished
@@ -452,8 +501,8 @@ class BeamSearch(SamplingMethod):
         best_beams = sorted(self.finished_beams, 
                             key=lambda x: x[1], 
                             reverse=True)
-        
-        return best_beams[0][0]
+        decoding_history.encodings = best_beams[0][0]
+        return decoding_history
 
 
 # STRATEGY: CONTRASTIVE SEARCH
@@ -471,26 +520,16 @@ class ContrastiveSearch(SamplingMethod):
     name = "contrastive"
     parameters = [
         {"name": "alpha", "default": 0.0, "min": 0.0, "max": 1.0, "dtype": "FLOAT"},
-        {"name": "history_size", "default": 20, "min": 0, "max": 100, "dtype": "INT"},
         ]
     
-    def __init__(self, alpha: float = 0.6, history_size: int = 20, embeddings: Optional[torch.Tensor] = None):
-        """Initialize contrastive search.
-        
-        Args:
-            alpha: Weight for the degeneration penalty (0-1)
-                  Higher values encourage more diversity, lower values prioritize model confidence
-            history_size: Number of previous tokens to consider for similarity calculation
-            embeddings: Optional pre-computed token embeddings matrix of shape (vocab_size, embed_dim)
-                       If None, will use one-hot encodings for tokens (less effective but works)
-        """
-        self.alpha = alpha
-        self.history_size = history_size
-        self.embeddings = embeddings
-        # Keep track of previously generated tokens (their embeddings)
-        self.generated_token_embeddings = []
+    def __init__(self, 
+                 model: Model,
+                 generation_config: GenerationConfig):
+        """Initialize contrastive search. """
+        self.model = model
+        self.generation_config = generation_config
     
-    def __call__(self, logits: torch.Tensor) -> int:
+    def __call__(self, decoding_history: DecodingHistory) -> int:
         """Sample a token using contrastive search.
         
         Args:
@@ -499,112 +538,89 @@ class ContrastiveSearch(SamplingMethod):
         Returns:
             int: The selected token ID
         """
-        # Handle edge cases
+        # decoding_history.encodings['input_ids'][0]
+        self.decoding_history = decoding_history
+
+        # get element-wise max cosine similarity for each token in the history
+        cos = torch.nn.CosineSimilarity(dim=1)
+        cos_sim = torch.stack([
+            cos(token.expand(self.decoding_history.vocabulary_emb.shape), 
+                self.decoding_history.vocabulary_emb)
+            for token in self.decoding_history.embeddings
+        ], dim=1)   
+        logger.info(f"initial cos_sim {cos_sim.shape}")
+        self.cos_max = torch.max(cos_sim, dim=1)
+        logger.info(f"initial cos_max {self.cos_max.values.shape}")
+
+        for _ in range(self.generation_config.max_length):
+
+            # Get logits for next token
+            with torch.no_grad():
+                outputs = self.model(self.decoding_history.encodings['input_ids'])
+            
+            # TODO There should be only one output format
+            if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
+                next_token_logits = outputs[0, -1, :]
+            else:  # [batch, vocab]
+                next_token_logits = outputs[0, :]
+
+            scored_logits = ScoringMethod.score(
+                next_token_logits, 
+                generation_config=self.generation_config)
+            
+            # Sample next token
+            next_token_id = self._next(scored_logits)
+                        
+            # Check for EOS token or other stopping criteria TODO check if tokenizers/models do this
+            if next_token_id == self.model.tokenizer.eos_token_id:
+                break
+
+        return self.decoding_history
+
+    def _next(self, logits: torch.Tensor) -> int:
+        """Select the token with highest probability.
+        
+        Args:
+            logits: Tensor of shape (vocab_size,) containing token logits/scores
+            
+        Returns:
+            int: The token ID with highest probability
+        """
+        # Handle empty logits tensor (no vocabulary)
         if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
-            return 0
+            raise ValueError("Warning: Empty logits tensor")
         
-        # Get vocabulary size
-        vocab_size = logits.size(0)
+        # softmax the logits
+        logits[self.model.tokenizer.unk_token_id] = -inf
+        softmax = torch.softmax(logits, dim=0)
         
-        # Convert logits to probabilities (log_probs for numerical stability)
-        log_probs = F.log_softmax(logits, dim=-1)
-        
-        # If we don't have any history yet, just do greedy sampling
-        if len(self.generated_token_embeddings) == 0:
-            next_token_id = torch.argmax(log_probs).item()
-            self._update_history(next_token_id, vocab_size)
-            return next_token_id
-        
-        # Get token scores based on log probabilities
-        token_scores = log_probs.clone()
-        
-        # Apply a stronger diversity penalty
-        diversity_scale = 2.0  # Amplify the diversity penalty
-        
-        # Calculate similarity penalty for each token
-        for token_id in range(vocab_size):
-            # Get token embedding
-            token_embedding = self._get_token_embedding(token_id, vocab_size)
-            
-            # Calculate maximum similarity with previous tokens
-            max_similarity = self._max_similarity(token_embedding)
-            
-            # Apply contrastive formula with stronger diversity penalty:
-            # (1-alpha)*log_prob - alpha*diversity_scale*max_similarity
-            token_scores[token_id] = (1 - self.alpha) * token_scores[token_id] - self.alpha * diversity_scale * max_similarity
-        
-        # Select the token with highest score
-        next_token_id = torch.argmax(token_scores).item()
-        
-        # Update history with the new token
-        self._update_history(next_token_id, vocab_size)
-        
+        # apply penalty
+        scaled_softmax = torch.mul(softmax, torch.tensor((1 - self.generation_config.alpha)))
+        scaled_softmax = softmax - torch.mul(self.generation_config.alpha, self.cos_max.values)
+
+        # sample and store the new token 
+        next_token_id = torch.argmax(scaled_softmax, keepdim=True)
+        self.decoding_history.add_token_id(next_token_id)
+
+        # update the cos_max for the next iteration
+        cos = torch.nn.CosineSimilarity(dim=1)
+        # get the embedding of the new token
+        emb = self.decoding_history.embeddings[-1]  
+        # expand to vocabulary dim
+        emb = emb.expand(self.decoding_history.vocabulary_emb.shape)  
+        logger.info(f"embedding {emb.shape}")
+        # get the cosine of the new token with every vocab token
+        new_sim = cos(emb,  
+                      self.decoding_history.vocabulary_emb)
+        # check if the new token has a higher similarity as the previous most similar
+        self.cos_max = torch.max(  
+            torch.cat((
+                torch.reshape(self.cos_max.values, (-1, 1)), 
+                torch.reshape(new_sim, (-1, 1))
+                ), 1), 
+            dim=1
+        )
         return next_token_id
-    
-    def _max_similarity(self, token_embedding: torch.Tensor) -> float:
-        """Calculate maximum similarity between a token and previously generated tokens.
-        
-        Args:
-            token_embedding: Embedding of the token to compare
-            
-        Returns:
-            float: Maximum similarity score
-        """
-        if not self.generated_token_embeddings:
-            return 0.0
-        
-        # Stack all history embeddings
-        history_embeddings = torch.stack(self.generated_token_embeddings)
-        
-        # Calculate cosine similarity
-        similarities = F.cosine_similarity(token_embedding.unsqueeze(0), history_embeddings, dim=1)
-        
-        # Return maximum similarity
-        return torch.max(similarities).item()
-    
-    def _get_token_embedding(self, token_id: int, vocab_size: int) -> torch.Tensor:
-        """Get embedding for a token.
-        
-        Args:
-            token_id: ID of the token
-            vocab_size: Size of the vocabulary
-            
-        Returns:
-            torch.Tensor: Token embedding
-        """
-        if self.embeddings is not None:
-            # Use provided embeddings if available
-            return self.embeddings[token_id]
-        else:
-            # Fall back to one-hot encoding
-            one_hot = torch.zeros(vocab_size)
-            one_hot[token_id] = 1.0
-            return one_hot
-    
-    def _update_history(self, token_id: int, vocab_size: int):
-        """Update history with a new token.
-        
-        Args:
-            token_id: ID of the token to add to history
-            vocab_size: Size of the vocabulary
-        """
-        # Get token embedding
-        token_embedding = self._get_token_embedding(token_id, vocab_size)
-        
-        # Add to history
-        self.generated_token_embeddings.append(token_embedding)
-        
-        # Limit history size
-        if len(self.generated_token_embeddings) > self.history_size:
-            self.generated_token_embeddings.pop(0)
-    
-    def reset(self):
-        """Reset the history of generated tokens.
-        
-        This should be called between different generation sessions.
-        """
-        self.generated_token_embeddings = []
 
 
 # STRATEGY: ADAPTIVE GREEDY-CONTRASTIVE
