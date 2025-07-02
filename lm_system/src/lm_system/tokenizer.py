@@ -862,7 +862,7 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
     """ Train the tokenizer identified by `name`, 
     using the given dataset and the provided parameters 
     Example:
-      python -m lm_system.tokenizer train whitespace --dataset harry-potter --max-size 200
+      C
     >>> tokenizer.py train [-- OPTIONS] name
     """
     tokenizer_cls = Tokenizer.get(name)

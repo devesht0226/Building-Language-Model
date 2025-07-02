@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { Parameter } from '../configurationTypes';
+import { computed } from 'vue'
+import type { Parameter } from '../configurationTypes'
 import { formatTooltip, getStepSize } from '../util'
 
 const emit = defineEmits(['changed'])
@@ -9,38 +9,35 @@ const props = defineProps<{
   id: string
   description: string
   parameters: Parameter[]
-}>();
-
+}>()
 
 const tooltip = computed(() => {
   return formatTooltip(props.description)
-});
+})
 
 function changed(parameter_name: string, value: number | undefined) {
-    emit('changed', parameter_name, value);
+  emit('changed', parameter_name, value)
 }
-
 </script>
 
 <template>
-<div class="uk-margin-small">
-    <div :uk-tooltip="tooltip"
-        v-for="parameter in props.parameters">
-        <label class="uk-form-label" :for="parameter.name">{{ parameter.name }}: {{ parameter.value }}</label>
-        <input 
-            :id="parameter.name"
-            class="uk-range" 
-            type="range"
-            v-model="parameter.value" 
-            :min="parameter.min" 
-            :max="parameter.max"
-            :step="getStepSize(parameter)"
-            @change="changed(parameter.name, parameter.value)"
-        >
+  <div class="uk-margin-small">
+    <div :uk-tooltip="tooltip" v-for="parameter in props.parameters">
+      <label class="uk-form-label" :for="parameter.name"
+        >{{ parameter.name }}: {{ parameter.value }}</label
+      >
+      <input
+        :id="parameter.name"
+        class="uk-range"
+        type="range"
+        v-model="parameter.value"
+        :min="parameter.min"
+        :max="parameter.max"
+        :step="getStepSize(parameter)"
+        @change="changed(parameter.name, parameter.value)"
+      />
     </div>
-
-</div>
+  </div>
 </template>
 
-<style lang="css" scoped>
-</style>
+<style lang="css" scoped></style>

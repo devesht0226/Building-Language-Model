@@ -197,3 +197,20 @@ libraries to look at for rule tokenization:
 - Good-Turing: initial research (how it works, how to implement for n-gram LMs)
 - FFNN, RNN - training on slurm
 - ngram models - train some models of different sizes, time and memory tests
+
+
+# Week 27
+
+### NOTES
+
+- Absent: Apoova
+
+
+### TODOs
+
+- prioritize demo for summaery
+- get website to run without help
+- make sure all stuff that can be selecte on the website runs w/o errors
+- check generation speed - use numpy/torch when possible
+- start and end tokens
+- train more configurations so we have variance to show

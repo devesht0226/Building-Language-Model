@@ -18,7 +18,7 @@ Dependencies are managed via poetry, see the documentation for installation note
 
 - Run the api:
 
-    `fastapi dev src/lm_system/main.py`
+    `fastapi dev src/lm_system/main.py --port 8080`
 
 ### Settings
 

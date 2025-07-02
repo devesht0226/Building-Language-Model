@@ -281,7 +281,7 @@ class NgramModel(Model):
         self.cache_size = cache_size
         self.max_ngram_entries = max_ngram_entries
         self.vocab = set()
-        
+        # TODO https://docs.scipy.org/doc/scipy/reference/sparse.html
         # Set fixed smoothing parameters
         if smoothing_method == LAPLACE_SMOOTHING:
             self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
