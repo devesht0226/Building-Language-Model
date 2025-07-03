@@ -232,7 +232,7 @@ class WhitespaceTokenizer(Tokenizer):
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True) # Sort tokens by frequency
         # Prune the vocabulary to the max size
         top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
-        vocabulary = [UNK_TOKEN] + top_tokens # Start with [UNK] token
+        vocabulary = [BOS_TOKEN, UNK_TOKEN] + top_tokens + [EOS_TOKEN] # Start with [UNK] token
         (TOKENIZER_PATH / trained_tok_name).mkdir(parents=True, exist_ok=True)
         (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
         
@@ -303,7 +303,7 @@ class RuleBasedTokenizer(Tokenizer):
 
         # If no pretrained name given, start with only [UNK]
         if not trained_tok_name:
-            self.vocab = [UNK_TOKEN.value]
+            self.vocab = [UNK_TOKEN]
         else:
             vocab_file = Path(TOKENIZER_PATH) / trained_tok_name / "vocabulary.json"
             if vocab_file.exists():
@@ -524,7 +524,7 @@ class RuleBasedTokenizer(Tokenizer):
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)
         # leave room for [UNK]
         top = [t for t,_ in sorted_tokens[: max_size-1]]
-        vocab = [UNK_TOKEN] + top
+        vocab = [BOS_TOKEN, UNK_TOKEN] + top + [EOS_TOKEN]
 
         # 4) Write out into TOKENIZER_PATH/<trained_name>/
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -671,6 +671,9 @@ class BpeTokenizer(Tokenizer):
             # Move existing "[UNK]" to front
             subword_list.remove(UNK_TOKEN)
             subword_list.insert(0, UNK_TOKEN)
+
+        subword_list.insert(0, BOS_TOKEN)
+        subword_list.append(EOS_TOKEN)
 
         # 4) Save vocab & merges to disk
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
