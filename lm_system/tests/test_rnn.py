@@ -229,4 +229,88 @@ def test_from_config(whitespace_tokenizer):
 
 def test_is_available():
     """Test that the model reports as available."""
-    assert RNNModel.is_available() == True 
+    assert RNNModel.is_available() == True
+
+
+def test_enhanced_data_split_functionality(small_dataset, whitespace_tokenizer):
+    """Test that the model correctly uses train/validation/test splits with different ratios."""
+    # Train with explicit split ratios (significantly different from defaults)
+    train_ratio = 0.5
+    val_ratio = 0.3
+    
+    model = RNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        embedding_dim=32,
+        hidden_dim=64,
+        num_layers=1,
+        rnn_type="gru", 
+        seq_length=10,
+        epochs=2,
+        batch_size=4,
+        train_ratio=train_ratio,
+        val_ratio=val_ratio
+    )
+    
+    # Evaluate on different splits
+    train_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, 
+                                  split='train', train_ratio=train_ratio, val_ratio=val_ratio)
+    val_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, 
+                                split='val', train_ratio=train_ratio, val_ratio=val_ratio)
+    test_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, 
+                                 split='test', train_ratio=train_ratio, val_ratio=val_ratio)
+    
+    # Check that metrics were computed for all splits
+    assert train_metrics["total_tokens"] > 0, "Training split should contain tokens"
+    assert val_metrics["total_tokens"] > 0, "Validation split should contain tokens"
+    assert test_metrics["total_tokens"] > 0, "Test split should contain tokens"
+    
+    # Verify that perplexity is reasonable for all splits
+    assert train_metrics["perplexity"] > 0
+    assert val_metrics["perplexity"] > 0
+    assert test_metrics["perplexity"] > 0
+    
+    # Now evaluate with default splits
+    default_split_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer)
+    assert default_split_metrics["total_tokens"] > 0, "Default split evaluation should work"
+
+
+def test_early_stopping_with_patience(small_dataset, whitespace_tokenizer):
+    """Test early stopping based on validation performance with different patience values."""
+    # Train with early stopping using patience=1 (should stop quickly)
+    model = RNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        embedding_dim=32,
+        hidden_dim=64,
+        num_layers=1,
+        rnn_type="gru",
+        seq_length=10,
+        epochs=10,  # Set high number, but should stop early
+        batch_size=4,
+        patience=1  # Stop after 1 epoch without improvement
+    )
+    
+    # Model should be trained (we can't easily check exact number of epochs,
+    # but we can verify the model trained successfully)
+    assert model.network is not None
+    assert model.vocab is not None
+    assert len(model.vocab) > 0
+    
+    # Train another model with higher patience (should potentially train longer)
+    model_higher_patience = RNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        embedding_dim=32,
+        hidden_dim=64,
+        num_layers=1,
+        rnn_type="gru",
+        seq_length=10,
+        epochs=10,
+        batch_size=4,
+        patience=3  # Allow more epochs without improvement
+    )
+    
+    # Both models should be properly trained
+    assert model_higher_patience.network is not None
+    assert model_higher_patience.vocab is not None 

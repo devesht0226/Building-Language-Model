@@ -136,4 +136,83 @@ def test_insufficient_context_handling(small_dataset, whitespace_tokenizer):
     short_text = "the"  # Only 1 token, need 3 - will be padded with [PAD] tokens (or 0)
     output = model(short_text)
     assert isinstance(output, torch.Tensor)
-    assert output.shape == (1, len(model.vocab))  # (batch_size=1, vocab_size) 
+    assert output.shape == (1, len(model.vocab))  # (batch_size=1, vocab_size)
+
+
+def test_evaluation_method(small_dataset, whitespace_tokenizer):
+    """Test that the evaluation method works correctly."""
+    model = FFNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        context_size=2,
+        embedding_dim=32,
+        hidden_dim=64,
+        epochs=1
+    )
+    
+    # Test evaluation
+    metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer)
+    
+    # Check that all expected metrics are present
+    assert "perplexity" in metrics
+    assert "avg_log_likelihood" in metrics
+    assert "total_tokens" in metrics
+    
+    # Check that metrics are reasonable
+    assert metrics["perplexity"] > 0
+    assert metrics["total_tokens"] > 0
+
+
+def test_data_split_functionality(small_dataset, whitespace_tokenizer):
+    """Test that the model correctly uses train/validation/test splits."""
+    # Train with explicit split ratios
+    train_ratio = 0.6
+    val_ratio = 0.2
+    
+    model = FFNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        context_size=2,
+        embedding_dim=32,
+        hidden_dim=64,
+        epochs=2,
+        batch_size=4,
+        train_ratio=train_ratio,
+        val_ratio=val_ratio
+    )
+    
+    # Evaluate on different splits
+    train_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='train')
+    val_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='val')
+    test_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='test')
+    
+    # Check that metrics were computed for all splits
+    assert train_metrics["total_tokens"] > 0
+    assert val_metrics["total_tokens"] > 0
+    assert test_metrics["total_tokens"] > 0
+    
+    # Verify that perplexity is reasonable for all splits
+    assert train_metrics["perplexity"] > 0
+    assert val_metrics["perplexity"] > 0
+    assert test_metrics["perplexity"] > 0
+
+
+def test_early_stopping(small_dataset, whitespace_tokenizer):
+    """Test early stopping based on validation performance."""
+    # Train with early stopping using patience=1 (should stop quickly)
+    model = FFNNModel.train(
+        dataset_name=small_dataset,
+        tokenizer=whitespace_tokenizer,
+        context_size=2,
+        embedding_dim=32,
+        hidden_dim=64,
+        epochs=10,  # Set high number, but should stop early
+        batch_size=4,
+        patience=1  # Stop after 1 epoch without improvement
+    )
+    
+    # Model should be trained (we can't easily check exact number of epochs,
+    # but we can verify the model trained successfully)
+    assert model.network is not None
+    assert model.vocab is not None
+    assert len(model.vocab) > 0 
