@@ -411,8 +411,7 @@ class FFNNModel(Model):
         )
         
         # Store vocabulary
-        model.vocab = vocab
-        
+        model.vocab = vocab        
         # Prepare validation data (using same vocabulary)
         val_loader, _, _ = data_preparation(
             dataset_name=dataset_name,
@@ -521,21 +520,9 @@ class FFNNModel(Model):
             
             # Validation phase
             model.network.eval()
-            val_loss = 0
-            val_batches = len(val_loader)
-            
-            with torch.no_grad():
-                for contexts, targets in val_loader:
-                    contexts = contexts.to(model.device)
-                    targets = targets.to(model.device)
-                    
-                    # Forward pass
-                    logits = model.network(contexts)
-                    loss = F.cross_entropy(logits, targets)
-                    val_loss += loss.item()
-            
-            avg_val_loss = val_loss / val_batches if val_batches > 0 else float('inf')
-            logger.info(f"Validation loss: {avg_val_loss:.4f}")
+            val_metrics = self.validate(val_loader, model_type='ffnn')
+            avg_val_loss = val_metrics["val_loss"]
+            logger.info(f"Validation loss: {avg_val_loss:.4f}, Perplexity: {val_metrics['val_perplexity']:.4f}")
             
             # Early stopping check
             if avg_val_loss < best_val_loss:

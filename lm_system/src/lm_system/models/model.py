@@ -29,6 +29,7 @@ from lm_system.settings import MODEL_PATH
 from lm_system.dataset import Dataset, get_document_split
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
+import torch.nn.functional as F
 
 # Use centralized logging
 logger = get_logger(__name__)
@@ -287,3 +288,53 @@ class Model(ABC):
         :type path: str, optional
         """
         pass
+
+    def validate(self, val_loader, model_type):
+        """Centralized validation method for all models.
+        
+        Args:
+            val_loader: DataLoader with validation data
+            model_type: Type of the model ('ffnn', 'rnn', 'ngram')
+        
+        Returns:
+            Dictionary with validation metrics
+        """
+        self.network.eval()
+        val_loss = 0
+        total_tokens = 0
+        
+        with torch.no_grad():
+            for inputs, targets in val_loader:
+                inputs = inputs.to(self.device)
+                targets = targets.to(self.device)
+                
+                if model_type in ['ffnn', 'rnn']:
+                    # Forward pass
+                    if model_type == 'ffnn':
+                        logits = self.network(inputs)
+                    elif model_type == 'rnn':
+                        logits, _ = self.network(inputs)
+                        logits = logits.view(-1, logits.size(-1))
+                        targets = targets.view(-1)
+                    
+                    # Calculate loss
+                    loss = F.cross_entropy(logits, targets)
+                    val_loss += loss.item() * inputs.size(0)
+                    total_tokens += inputs.size(0)
+                
+                elif model_type == 'ngram':
+                    # NGram-specific validation logic
+                    probs = self.get_token_probabilities_for_document(inputs)
+                    for prob in probs:
+                        if prob > 0:
+                            val_loss += -np.log(prob + 1e-10)
+                            total_tokens += 1
+        
+        avg_val_loss = val_loss / total_tokens if total_tokens > 0 else float('inf')
+        perplexity = np.exp(avg_val_loss) if total_tokens > 0 else float('inf')
+        
+        return {
+            "val_loss": avg_val_loss,
+            "val_perplexity": perplexity,
+            "total_tokens": total_tokens
+        }

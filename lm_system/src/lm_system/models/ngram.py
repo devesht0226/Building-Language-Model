@@ -780,6 +780,11 @@ class NgramModel(Model):
         logger.info(f"Training completed. Vocabulary size: {len(model.vocab)}")
         model._save()
         
+        # Validation phase
+        val_metrics = model.validate(val_loader, model_type='ngram')
+        avg_val_loss = val_metrics["val_loss"]
+        logger.info(f"Validation loss: {avg_val_loss:.4f}, Perplexity: {val_metrics['val_perplexity']:.4f}")
+        
         return model
     
     def _count_ngrams_in_document(self, tokens: List[int]):

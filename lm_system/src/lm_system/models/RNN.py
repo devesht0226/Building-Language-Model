@@ -538,27 +538,9 @@ class RNNModel(Model):
             
             # Validation phase
             model.network.eval()
-            val_loss = 0
-            val_batches = len(val_loader)
-            
-            with torch.no_grad():
-                for input_seq, target_seq in val_loader:
-                    input_seq = input_seq.to(model.device)
-                    target_seq = target_seq.to(model.device)
-                    
-                    # Forward pass
-                    logits, _ = model.network(input_seq)
-                    
-                    # Reshape for cross entropy
-                    logits = logits.view(-1, vocab_size)
-                    targets = target_seq.view(-1)
-                    
-                    # Calculate loss
-                    loss = F.cross_entropy(logits, targets)
-                    val_loss += loss.item()
-            
-            avg_val_loss = val_loss / val_batches if val_batches > 0 else float('inf')
-            logger.info(f"Validation loss: {avg_val_loss:.4f}")
+            val_metrics = model.validate(val_loader, model_type='rnn')
+            avg_val_loss = val_metrics["val_loss"]
+            logger.info(f"Validation loss: {avg_val_loss:.4f}, Perplexity: {val_metrics['val_perplexity']:.4f}")
             
             # Early stopping check
             if avg_val_loss < best_val_loss:
