@@ -782,3 +782,18 @@ class FFNNModel(Model):
             True if the model class is available, False otherwise
         """
         return True
+
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
+        """ Estimate the likelihood for the given input sequence """
+        if isinstance(input_ids, torch.Tensor):
+            input_ids = input_ids.tolist()
+        
+        if len(input_ids) <= self.context_size:
+            return float('inf')  # Not enough tokens to score
+        
+        # Get probabilities for each position
+        probs = self.get_token_probabilities_for_document(input_ids)
+        
+        # Calculate log probabilities and sum them (matching NGram style)
+        log_probs = np.asarray([np.log(prob) if prob > 0 else -float('inf') for prob in probs])
+        return -np.sum(log_probs)
