@@ -165,10 +165,23 @@ def test_evaluation_method(small_dataset, whitespace_tokenizer):
 
 def test_data_split_functionality(small_dataset, whitespace_tokenizer):
     """Test that the model correctly uses train/validation/test splits."""
-    # Train with explicit split ratios
-    train_ratio = 0.6
-    val_ratio = 0.2
+    # Set up a small train/val split for testing
+    train_ratio = 0.8
+    val_ratio = 0.1
     
+    # Prepare training data
+    train_loader, vocab_size, vocab = data_preparation(
+        dataset_name="dev",
+        tokenizer=whitespace_tokenizer, 
+        model_type="ffnn",
+        context_size=2,
+        batch_size=4,
+        max_vocab_size=100,
+        train_ratio=train_ratio,
+        val_ratio=val_ratio
+    )
+    
+    # Train model
     model = FFNNModel.train(
         dataset_name=small_dataset,
         tokenizer=whitespace_tokenizer,

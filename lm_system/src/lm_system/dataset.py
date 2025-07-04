@@ -14,13 +14,14 @@ import json
 import gzip
 import re
 import torch
+from torch.utils.data import DataLoader
 import hashlib
 
 
 logger = get_logger(__name__)
 
 
-def get_document_split(doc_id, train_ratio=0.98, val_ratio=0.01, seed=42):
+def get_document_split(doc_id, train_ratio=0.8, val_ratio=0.1, seed=42):
     """Determine which split a document belongs to using hash.
     
     Args:
@@ -193,8 +194,8 @@ def data_preparation(
     threshold: int = 1000,
     streaming_mode: bool = False,  # Use streaming approach for large datasets
     split: str = 'train',  # 'train', 'val', or 'test'
-    train_ratio: float = 0.98,
-    val_ratio: float = 0.01,
+    train_ratio: float = 0.8,
+    val_ratio: float = 0.1,
     seed: int = 42,
     vocab: set = None  # Pre-defined vocabulary (for val/test splits)
 ):
@@ -731,7 +732,7 @@ class GutenbergProjectDataset(Dataset):
         })
         text = text.translate(quote_map)
         text = text.replace("``", '"').replace("''", '"')  # ASCII quotes
-        # text = text.replace("“", '"').replace("”", '"')
+        # text = text.replace(""", '"').replace(""", '"')
         # text = text.replace("…", ".")
         # text = text.replace('|', ' ')
 
@@ -743,8 +744,8 @@ class GutenbergProjectDataset(Dataset):
 
         text = re.sub(r'(?:^|\s)(?:Ed\.|Footnote|NOTE)\b.*?(?:\.|\n)', '', text, flags=re.IGNORECASE)
 
-        # text = text.replace("‘", "'").replace("’", "'").replace("`", "'")
-        # text = text.replace("“", '"').replace("”", '"')
+        # text = text.replace("'", "'").replace("'", "'").replace("`", "'")
+        # text = text.replace(""", '"').replace(""", '"')
 
         text = re.sub(r'(\s*\.\s*){3,}', '. ', text)
         # text = re.sub(r'&c\.+', '', text)

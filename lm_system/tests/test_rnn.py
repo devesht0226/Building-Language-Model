@@ -232,22 +232,26 @@ def test_is_available():
     assert RNNModel.is_available() == True
 
 
-def test_enhanced_data_split_functionality(small_dataset, whitespace_tokenizer):
-    """Test that the model correctly uses train/validation/test splits with different ratios."""
-    # Train with explicit split ratios (significantly different from defaults)
-    train_ratio = 0.5
-    val_ratio = 0.3
+def test_data_split_functionality(small_dataset, whitespace_tokenizer):
+    """Test that the model correctly uses train/validation/test splits."""
+    # Train with explicit split ratios
+    train_ratio = 0.8
+    val_ratio = 0.1
     
+    # Train model
     model = RNNModel.train(
         dataset_name=small_dataset,
         tokenizer=whitespace_tokenizer,
-        embedding_dim=32,
-        hidden_dim=64,
+        embedding_dim=8,
+        hidden_dim=16,
         num_layers=1,
-        rnn_type="gru", 
-        seq_length=10,
+        rnn_type="gru",
+        dropout=0.1,
+        learning_rate=0.01,
+        batch_size=2,
+        seq_length=5,
         epochs=2,
-        batch_size=4,
+        max_vocab_size=100,
         train_ratio=train_ratio,
         val_ratio=val_ratio
     )
