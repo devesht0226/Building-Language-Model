@@ -534,7 +534,6 @@ class WikiSampleDataset(Dataset):
     def is_available(cls):
         file_path = cfg.DATA_PATH / cls.dataset_name / "wikipedia_sample.txt"
         return file_path.exists()
-    
 class WikiSampleCleanedDataset(Dataset):
     dataset_name = "sample"
 
@@ -571,26 +570,62 @@ class WikiSampleCleanedDataset(Dataset):
         return file_path.exists()
 
 class GutenbergSampleDataset(Dataset):
+    """
+    The Gutenberg dataset (cleaned final version).
+    Can operate in both streaming and preloaded modes depending on system capacity.
+    Size: ~18 GB
+    """
     dataset_name = "gutenberg"
 
-    def __init__(self):
+    def __init__(self, streaming=True):
         super().__init__()
-        file_path = cfg.DATA_PATH / self.dataset_name / "gutenberg_final_doc.txt"
-        try:
-            with open(file_path, encoding='utf-8') as f:
-                self.text = f.read()
-            self.documents = self.text.split("\n\n")
-            self.current_index = 0
-            logger.info(f"Successfully loaded Gutenberg dataset from {file_path}")
-        except Exception as e:
-            logger.error(f"Failed to load Gutenberg dataset: {str(e)}")
+        self.streaming = streaming
+        self.file_path = cfg.DATA_PATH / self.dataset_name / "gutenberg_sample_1gb.txt"
+        self.current_index = 0
+
+        if not self.file_path.exists():
+            logger.error(f"Gutenberg file not found at {self.file_path}")
             self.text = ""
             self.documents = []
-            self.current_index = 0
+            return
+
+        if not streaming:
+            try:
+                logger.info("Loading Gutenberg dataset in CHUNKED mode (full file read)")
+                self.text = ""
+                self.documents = []
+
+                with open(self.file_path, encoding='utf-8', errors='replace') as f:
+                    buffer = []
+                    for line in f:
+                        if line.strip() == "":
+                            if buffer:
+                                self.documents.append("\n".join(buffer))
+                                buffer = []
+                        else:
+                            buffer.append(line.strip())
+
+                    if buffer:
+                        self.documents.append("\n".join(buffer))
+
+                self.text = "\n\n".join(self.documents)
+                logger.info(f"Loaded {len(self.documents)} documents from {self.file_path}")
+
+            except Exception as e:
+                logger.error(f"Failed to load Gutenberg dataset: {str(e)}")
+                self.text = ""
+                self.documents = []
+        else:
+            logger.info("Initialized Gutenberg dataset in STREAMING mode (lazy file access)")
+            self.text = None
+            self.documents = None
 
     def __iter__(self):
-        self.current_index = 0
-        return self
+        if self.streaming:
+            return self._stream_documents()
+        else:
+            self.current_index = 0
+            return self
 
     def __next__(self):
         if self.current_index < len(self.documents):
@@ -600,9 +635,26 @@ class GutenbergSampleDataset(Dataset):
         else:
             raise StopIteration
 
+    def _stream_documents(self):
+        try:
+            with open(self.file_path, encoding='utf-8', errors='replace') as f:
+                buffer = []
+                for line in f:
+                    if line.strip() == "":
+                        if buffer:
+                            yield "\n".join(buffer)
+                            buffer = []
+                    else:
+                        buffer.append(line.strip())
+                if buffer:
+                    yield "\n".join(buffer)
+        except Exception as e:
+            logger.error(f"Streaming failed for Gutenberg dataset: {str(e)}")
+            return
+
     @classmethod
     def is_available(cls):
-        file_path = cfg.DATA_PATH / cls.dataset_name / "gutenberg_final_doc.txt"
+        file_path = cfg.DATA_PATH / cls.dataset_name / "gutenberg_sample_1gb.txt"
         return file_path.exists()
 
 
