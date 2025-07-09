@@ -501,7 +501,8 @@ class BeamSearch(SamplingMethod):
         best_beams = sorted(self.finished_beams, 
                             key=lambda x: x[1], 
                             reverse=True)
-        decoding_history.encodings = best_beams[0][0]
+        # Fix: Wrap the best beam in a dictionary with "input_ids" key and add a batch dimension
+        decoding_history.encodings = {"input_ids": best_beams[0][0].unsqueeze(0)}
         return decoding_history
 
 
