@@ -86,7 +86,7 @@ class Model(ABC):
         """
         config_dir = Path(cfg.MODEL_PATH) / "config"
         if not config_dir.exists():
-            logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / "config"} not found.")
+            logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / 'config'} not found.")
             return []
         
         configurations = [

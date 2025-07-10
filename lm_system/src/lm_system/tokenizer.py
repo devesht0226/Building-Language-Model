@@ -59,7 +59,7 @@ class BatchEncoding(UserDict):
             raise ValueError('Malformed encoding. BatchEncoding data should contain' \
             '`input_ids` and `attention_mask` as torch.Tensor')
         if len(data['input_ids'].shape) != 2:
-            raise ValueError(f'Malformed encoding. `input_ids` should be a 2D torch.Tensor, found {len(data['input_ids'].shape)}')
+            raise ValueError(f"Malformed encoding. `input_ids` should be a 2D torch.Tensor, found {len(data['input_ids'].shape)}")
         super().__init__(data)
 
 
@@ -325,8 +325,8 @@ class RuleBasedTokenizer(Tokenizer):
         """
 
         # 0) normalize curly apostrophes
-        text = text.replace("’", "'").replace("‘", "'")
-        text = text.replace("“", '"').replace("”", '"')
+        text = text.replace("'", "'").replace("'", "'")
+        text = text.replace('"', '"').replace('"', '"')
 
         # 1) Starting quotes
         STARTING_QUOTES = [
@@ -389,7 +389,7 @@ class RuleBasedTokenizer(Tokenizer):
         # https://www.regular-expressions.info/email.html
         text = re.sub(r'\b[\w\.-]+@[\w\.-]+\.\w+\b', '', text)
 
-        # 8) Strip out anything that looks like a phone number (7+ digits, with optional “+” and separators)
+        # 8) Strip out anything that looks like a phone number (7+ digits, with optional "+" and separators)
         #    This matches E.164 style (+44 20 1234 5678), US style (123-456-7890), 
         #    or any other grouping like (123)456 7890, 123.456.7890, etc.
         # stackoverflow.com/questions/49887511
@@ -402,12 +402,12 @@ class RuleBasedTokenizer(Tokenizer):
         text = re.sub(r"[=:;8][\-o\*']?[\)\]\(\[dDpP/\:\}\{@\|\\]", '-EMOJI-', text)
 
         # 9) Strip out any emoticon or kaomoji (2–3 char Western‐style emoticons like :) :D :-/ :'(
-        #    plus a broad set of multi‐char “pixel‐art” faces from ygorg/Emoticon_Regex)
-        # optional “hat” decorations above the face (e.g. *<, 3>, (), etc.)
+        #    plus a broad set of multi‐char "pixel‐art" faces from ygorg/Emoticon_Regex)
+        # optional "hat" decorations above the face (e.g. *<, 3>, (), etc.)
         # common eye shapes (ASCII, letters, symbol variants) or the special '(:)'
-        # optional “nose” characters: hyphen, apostrophe, o, caret, tilde
+        # optional "nose" characters: hyphen, apostrophe, o, caret, tilde
         # mouth shapes: parentheses, brackets, letters, and various symbols
-        # “pixel‐art” kaomoji: multi‐character sequences like <3, (づ｡◕‿‿◕｡)づ, []==[], etc.
+        # "pixel‐art" kaomoji: multi‐character sequences like <3, (づ｡◕‿‿◕｡)づ, []==[], etc.
         # https://github.com/ygorg/Emoticon_Regex/blob/master/README.md
         _hat = r"(?:\*?[03<>]|\(\)|3>)"
         _eyes = r"(?:[¦\|:;=38BEXxz@%+]|\(:\))"
@@ -433,7 +433,7 @@ class RuleBasedTokenizer(Tokenizer):
         kaomoji = re.compile(rf"(?:{_hat}?{_eyes}'?{_nose}?{_mouth}|{_pixelart})")
         text = kaomoji.sub("", text)
 
-        # 10) Strip out any “unknown” kaomoji in parentheses (ASCII or full-width)
+        # 10) Strip out any "unknown" kaomoji in parentheses (ASCII or full-width)
         generic_kaomoji = re.compile(r'(?:\(|（)[^()\s]{2,15}(?:\)|）)')
         text = generic_kaomoji.sub("", text)
 

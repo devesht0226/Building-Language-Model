@@ -20,10 +20,7 @@ Features:
 - Supports saving and loading of trained models
 - Compatible with the Model interface for loading from config
 """
-import sqlite3
-import mmap
-import struct
-import os
+
 import pickle
 import json
 import yaml
@@ -32,14 +29,11 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Any, List
 import numpy as np
 import torch
-import hashlib
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset, data_preparation
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
-from lm_system.memory_mapped_storage import MemoryMappedNgramStorage, estimate_storage_requirements, recommend_storage_type
-
 
 # Use centralized logging
 logger = get_logger(__name__)
@@ -51,186 +45,6 @@ DEFAULT_LAPLACE_ALPHA = 0.1
 DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
-
-# Large models (vocab > 50K, N-grams > 10M)
-# Medium models (vocab 1K-50K, N-grams 100K-10M)
-# Small models (vocab < 1K, N-grams < 100K)
-
-class ExternalNgramStorage:
-    """External N-gram Storage Implementation for Large N-gram Models.
-    Disk-based storage for N-gram counts with memory caching.
-    """
-    
-    def __init__(self, storage_path: Path, cache_size: int = 10000):
-        """Initialize external storage with SQLite backend.
-        
-        Args:
-            storage_path: Path to SQLite database file
-            cache_size: Maximum number of N-grams to keep in memory cache
-        """
-        self.storage_path = storage_path
-        self.cache_size = cache_size
-        self.memory_cache = {}  # Hot N-grams in memory
-        self.access_count = {}  # Track access frequency for cache eviction
-        
-        # Ensure directory exists
-        storage_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Initialize SQLite connection
-        self.conn = sqlite3.connect(str(storage_path))
-        self._create_tables()
-        
-        logger.info(f"Initialized external N-gram storage at {storage_path} with cache size {cache_size}")
-    
-    def _create_tables(self):
-        """Create tables for storing N-gram counts by order."""
-        cursor = self.conn.cursor()
-        
-        # Create tables for each N-gram order (1 through 6)
-        for order in range(1, 7):  # Support up to 6-grams
-            table_name = f"ngram_order_{order}"
-            cursor.execute(f'''
-                CREATE TABLE IF NOT EXISTS {table_name} (
-                    ngram_hash TEXT PRIMARY KEY,
-                    ngram_tuple BLOB,
-                    count INTEGER
-                )
-            ''')
-            
-            # Create index for faster lookups
-            cursor.execute(f'''
-                CREATE INDEX IF NOT EXISTS idx_{table_name}_hash 
-                ON {table_name}(ngram_hash)
-            ''')
-        
-        self.conn.commit()
-        logger.debug("Created N-gram storage tables")
-    
-    def _ngram_to_hash(self, ngram: Tuple[int, ...]) -> str:
-        """Convert N-gram tuple to a hash string for storage key."""
-        # Convert tuple to bytes and hash it
-        ngram_bytes = pickle.dumps(ngram)
-        return hashlib.md5(ngram_bytes).hexdigest()
-    
-    def store_ngram_count(self, ngram: Tuple[int, ...], count: int):
-        """Store an N-gram count to disk."""
-        order = len(ngram)
-        if order == 0 or order > 6:
-            return
-        
-        table_name = f"ngram_order_{order}"
-        ngram_hash = self._ngram_to_hash(ngram)
-        ngram_blob = pickle.dumps(ngram)
-        
-        cursor = self.conn.cursor()
-        cursor.execute(f'''
-            INSERT OR REPLACE INTO {table_name} 
-            (ngram_hash, ngram_tuple, count) VALUES (?, ?, ?)
-        ''', (ngram_hash, ngram_blob, count))
-        
-        # Also store in memory cache if there's space
-        if len(self.memory_cache) < self.cache_size:
-            self.memory_cache[ngram] = count
-    
-    def get_ngram_count(self, ngram: Tuple[int, ...]) -> int:
-        """Get N-gram count with caching."""
-        # Check memory cache first
-        if ngram in self.memory_cache:
-            self.access_count[ngram] = self.access_count.get(ngram, 0) + 1
-            return self.memory_cache[ngram]
-        
-        # Not in cache, query disk
-        order = len(ngram)
-        if order == 0 or order > 6:
-            return 0
-        
-        table_name = f"ngram_order_{order}"
-        ngram_hash = self._ngram_to_hash(ngram)
-        
-        cursor = self.conn.cursor()
-        cursor.execute(f'''
-            SELECT count FROM {table_name} WHERE ngram_hash = ?
-        ''', (ngram_hash,))
-        
-        result = cursor.fetchone()
-        count = result[0] if result else 0
-        
-        # Add to cache (with eviction if needed)
-        self._add_to_cache(ngram, count)
-        
-        return count
-    
-    def _add_to_cache(self, ngram: Tuple[int, ...], count: int):
-        """Add N-gram to memory cache, evicting least used if needed."""
-        if len(self.memory_cache) >= self.cache_size:
-            # Evict least frequently accessed N-gram
-            if self.access_count:  # Only if we have access counts
-                least_used = min(self.access_count.items(), key=lambda x: x[1])
-                least_used_ngram = least_used[0]
-                
-                del self.memory_cache[least_used_ngram]
-                del self.access_count[least_used_ngram]
-            else:
-                # Fallback: remove an arbitrary item
-                arbitrary_ngram = next(iter(self.memory_cache))
-                del self.memory_cache[arbitrary_ngram]
-        
-        self.memory_cache[ngram] = count
-        self.access_count[ngram] = 1
-    
-    def get_cache_stats(self) -> Dict[str, int]:
-        """Get cache statistics for monitoring."""
-        return {
-            'cache_size': len(self.memory_cache),
-            'max_cache_size': self.cache_size,
-            'total_accesses': sum(self.access_count.values())
-        }
-    
-    def batch_store_counts(self, ngram_counts_dict: Dict[Tuple[int, ...], int]):
-        """Store multiple N-gram counts efficiently."""
-        cursor = self.conn.cursor()
-        
-        # Group by order for batch insertion
-        by_order = {}
-        for ngram, count in ngram_counts_dict.items():
-            order = len(ngram)
-            if order not in by_order:
-                by_order[order] = []
-            by_order[order].append((ngram, count))
-        
-        # Batch insert for each order
-        for order, ngrams_and_counts in by_order.items():
-            if order == 0 or order > 6:
-                continue
-                
-            table_name = f"ngram_order_{order}"
-            values = []
-            
-            for ngram, count in ngrams_and_counts:
-                ngram_hash = self._ngram_to_hash(ngram)
-                ngram_blob = pickle.dumps(ngram)
-                values.append((ngram_hash, ngram_blob, count))
-            
-            cursor.executemany(f'''
-                INSERT OR REPLACE INTO {table_name} 
-                (ngram_hash, ngram_tuple, count) VALUES (?, ?, ?)
-            ''', values)
-        
-        self.conn.commit()
-        logger.info(f"Batch stored {len(ngram_counts_dict)} N-gram counts")
-    
-    def commit_changes(self):
-        """Commit all pending changes to disk."""
-        self.conn.commit()
-    
-    def close(self):
-        """Close database connection."""
-        if hasattr(self, 'conn') and self.conn:
-            self.conn.close()
-    
-    def __del__(self):
-        """Ensure connection is closed when object is destroyed."""
-        self.close()
 
 
 class NgramModel(Model):
@@ -259,29 +73,28 @@ class NgramModel(Model):
     
     def __init__(
         self,
-        trained_model_name: str,
-        model_type: str, 
-        n: int,
-        smoothing_method: str,
-        trained_tokenizer_name: str,
-        storage_type: str = "memory",  # "memory", "sqlite", "mmap"
-        cache_size: int = 10000,
-        max_ngram_entries: int = 10_000_000,  # For memory-mapped storage
-        **kwargs
+        n: int = 2,
+        tokenizer: Optional[Tokenizer] = None,
+        tokenizer_type: Optional[str] = None,
+        trained_tokenizer_name: Optional[str] = None,
+        smoothing_method: str = "laplace",
+        trained_model_name: Optional[str] = None,
+        dataset_name: Optional[str] = None
     ):
-        """Enhanced initialization with multiple storage backends."""
-        
-        self.tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
-        self.model_type = model_type
+        if tokenizer is None:
+            if tokenizer_type is not None and trained_tokenizer_name is not None:
+                tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+            elif tokenizer_type is not None:
+                tokenizer_class = Tokenizer.get(tokenizer_type)
+                tokenizer = tokenizer_class()
+            else:
+                raise ValueError("A tokenizer or tokenizer_type must be provided!")
         self.n = n
-        self.trained_tokenizer_name = trained_tokenizer_name
+        self.tokenizer = tokenizer
+        self.tokenizer_type = tokenizer.tokenizer_name
         self.smoothing_method = smoothing_method
         self.trained_model_name = trained_model_name
-        self.storage_type = storage_type
-        self.cache_size = cache_size
-        self.max_ngram_entries = max_ngram_entries
-        self.vocab = set()
-        # TODO https://docs.scipy.org/doc/scipy/reference/sparse.html
+        self.dataset_name = dataset_name
         # Set fixed smoothing parameters
         if smoothing_method == LAPLACE_SMOOTHING:
             self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
@@ -289,52 +102,17 @@ class NgramModel(Model):
             self.smoothing_params = {"lambda": DEFAULT_BACKOFF_LAMBDA}
         else:
             raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
-                        f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
-        
-        # Initialize vocabulary and tokenizer info
-        
-        # Initialize storage backend
-        if storage_type == "memory":
-            # Original in-memory dictionaries
-            self.ngram_counts = [defaultdict(int) for _ in range(n)]
-            self.unigram_counts = self.ngram_counts[0]
-            self.storage_backend = None
-            logger.info("Using in-memory dictionary storage")
-            
-        elif storage_type == "sqlite": 
-            # SQLite-based external storage
-            if trained_model_name:
-                storage_path = Path(cfg.MODEL_PATH) / self.model_name / trained_model_name / "ngram_storage.db"
-            else:
-                storage_path = Path(cfg.MODEL_PATH) / self.model_name / "temp_ngram_storage.db"
-            
-            self.storage_backend = ExternalNgramStorage(storage_path, cache_size)
-            self.ngram_counts = None
-            self.unigram_counts = None
-            logger.info(f"Using SQLite storage at {storage_path}")
-            
-        elif storage_type == "mmap":
-            # Memory-mapped binary storage
-            if trained_model_name:
-                storage_path = Path(cfg.MODEL_PATH) / self.model_name / trained_model_name / "ngram_storage.mmap"
-            else:
-                storage_path = Path(cfg.MODEL_PATH) / self.model_name / "temp_ngram_storage.mmap"
-            
-            self.storage_backend = MemoryMappedNgramStorage(
-                storage_path, max_ngram_entries, cache_size, read_only=False
-            )
-            self.ngram_counts = None  
-            self.unigram_counts = None
-            logger.info(f"Using memory-mapped storage at {storage_path}")
-            
-        else:
-            raise ValueError(f"Unknown storage type: {storage_type}")
+                                f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
+        # Initialize data structures for counts
+        self.ngram_counts = [defaultdict(int) for _ in range(n)]
+        self.unigram_counts = self.ngram_counts[0]
+        self.vocab = set()
+        self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
         # If trained_model_name is provided, load the trained model data
-        # IMPORTANT: This must be LAST to avoid overwriting our initialization
         if self.trained_model_name is not None:
             self._load()
-
+    
     def __call__(self, inputs) -> torch.Tensor:
         """Forward pass of the model.
         
@@ -415,8 +193,11 @@ class NgramModel(Model):
         """Calculate the probability of a token given its context.
         
         :param context: Tuple of previous token IDs (can be shorter than n-1)
+        :type context: Tuple[int, ...]
         :param next_token_id: The token ID to calculate probability for
+        :type next_token_id: int
         :return: Probability of the token given the context
+        :rtype: float
         """
         if self.smoothing_method == LAPLACE_SMOOTHING:
             return self._laplace_smoothing(context, next_token_id)
@@ -507,77 +288,47 @@ class NgramModel(Model):
             discount_factor *= lambda_val
     
     def _get_ngram_count(self, ngram: Tuple[int, ...]) -> int:
-        """Unified N-gram count retrieval across storage backends."""
+        """Get the count for an n-gram.
+        
+        :param ngram: Tuple of token IDs
+        :type ngram: Tuple[int, ...]
+        :return: Count of the n-gram
+        :rtype: int
+        """
         order = len(ngram)
         
         if order == 0:
-            if self.storage_type == "memory":
-                return sum(self.unigram_counts.values())
-            else:
-                # For external storage, sum all unigram counts
-                total = 0
-                for token_id in self.vocab:
-                    total += self.storage_backend.get_ngram_count((token_id,))
-                return total
-        
-        if order > self.n:
+            return sum(self.unigram_counts.values())  # Total token count
+        elif order == 1:
+            return self.unigram_counts[ngram[0]]
+        elif order > self.n:
             logger.warning(f"Requested n-gram order {order} exceeds model order {self.n}")
             return 0
         
-        if self.storage_type == "memory":
-            # Original in-memory approach
-            if order == 1:
-                return self.unigram_counts[ngram[0]]
-            else:
-                current_dict = self.ngram_counts[order-1]
-                return current_dict.get(ngram, 0)
-        else:
-            # External storage (SQLite or memory-mapped)
-            return self.storage_backend.get_ngram_count(ngram)
-    
+        # For higher order n-grams, use tuple as dictionary key
+        current_dict = self.ngram_counts[order-1]
+        return current_dict.get(ngram, 0)
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
-        """Unified N-gram count updating across storage backends."""
+        """Update the count for an n-gram.
+        
+        :param ngram: Tuple of token IDs
+        :type ngram: Tuple[int, ...]
+        :param count: Amount to increment by, defaults to 1
+        :type count: int, optional
+        """
         order = len(ngram)
         
-        if order == 0 or order > self.n:
+        if order == 0:
+            return  # Nothing to update
+        elif order == 1:
+            self.unigram_counts[ngram[0]] += count
+            return
+        elif order > self.n:
+            logger.warning(f"Attempted to update n-gram order {order} exceeds model order {self.n}")
             return
         
-        if self.storage_type == "memory":
-            # Original in-memory approach
-            if order == 1:
-                self.unigram_counts[ngram[0]] += count
-            else:
-                self.ngram_counts[order-1][ngram] += count
-        else:
-            # External storage - get current count and update
-            current_count = self.storage_backend.get_ngram_count(ngram)
-            new_count = current_count + count
-            self.storage_backend.store_ngram_count(ngram, new_count)
-    
-    def _save_configuration(self):
-        """Save the model configuration to disk."""
-        config_dir = Path(cfg.MODEL_PATH) / "config"
-        config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / f"{self.trained_model_name}.yaml"
-
-        config = {
-            'model_type': self.model_name,
-            'dataset_name': self.dataset_name,
-            'trained_model_name': self.trained_model_name,
-            'n': self.n,
-            'smoothing_method': self.smoothing_method,  
-            'tokenizer_type': self.tokenizer_type,
-            'trained_tokenizer_name': self.trained_tokenizer_name,
-            'vocab_size': len(self.vocab),
-            'storage_type': self.storage_type,
-            'cache_size': self.cache_size if self.storage_type != "memory" else None,
-            'max_ngram_entries': self.max_ngram_entries if self.storage_type == "mmap" else None
-        }
-
-        with open(config_path, 'w', encoding='utf-8') as f:
-            yaml.dump(config, f, default_flow_style=False)
-
-        logger.info(f"Config saved to {config_path}")
+        # For higher order n-grams, update the corresponding dictionary
+        self.ngram_counts[order-1][ngram] += count
     
     def _save(self):
         """Save the model to disk."""
@@ -596,17 +347,65 @@ class NgramModel(Model):
                 'n': self.n,
                 'smoothing_method': self.smoothing_method,
                 'smoothing_params': self.smoothing_params,
-                'trained_tokenizer_name': self.trained_tokenizer_name
+                'trained_tokenizer_name': self.trained_tokenizer_name,
+                'dataset_name': self.dataset_name
             }, f)
 
         # Save configuration
-        self._save_configuration()
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        config_path = config_dir / f"{self.trained_model_name}.yaml"
+        
+        config = {
+            'model_type': self.model_name,  # Changed from model_name to model_type for consistency
+            'trained_model_name': self.trained_model_name,
+            'dataset_name': self.dataset_name,  # Use the stored dataset_name
+            'n': self.n,
+            'smoothing_method': self.smoothing_method,
+            'tokenizer_type': self.tokenizer_type,
+            'trained_tokenizer_name': self.trained_tokenizer_name,
+            'vocab_size': len(self.vocab)
+        }
+        
+        with open(config_path, 'w', encoding='utf-8') as f:
+            yaml.dump(config, f, default_flow_style=False)
+
         logger.info(f"Model saved to {model_path}")
+        logger.info(f"Config saved to {config_path}")
+
+    def _load(self):
+        """Load the model from disk."""
+        if not self.trained_model_name:
+            raise ValueError("Cannot load model without a trained_model_name")
+
+        model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
+        if not model_path.exists():
+            raise FileNotFoundError(f"No model file found at {model_path}")
+
+        with open(model_path, 'rb') as f:
+            state = pickle.load(f)
+            self.ngram_counts = state['ngram_counts']
+            self.vocab = state['vocab']
+            self.n = state['n']
+            self.smoothing_method = state['smoothing_method']
+            self.smoothing_params = state['smoothing_params']
+            self.trained_tokenizer_name = state['trained_tokenizer_name']
+            self.dataset_name = state['dataset_name']
+
+        logger.info(f"Model loaded from {model_path}")
+
+    @classmethod
+    def is_available(cls) -> bool:
+        """Check if this model class is available.
+        
+        
+        :return: True if the model class is available, False otherwise
+        :rtype: bool
+        """
+        return True
 
     def get_token_probabilities_for_document(self, tokens: list) -> list:
-        """Return a list of probabilities for each token position in the document (ngram logic).
-        TODO: should take torch.Tensor
-        """
+        """Return a list of probabilities for each token position in the document (ngram logic)."""
         probs = []
         for position in range(1, len(tokens)):
             context_start = max(0, position - (self.n - 1))
@@ -615,33 +414,27 @@ class NgramModel(Model):
             prob = self.get_probability(context, target)
             probs.append(prob)
         return probs
-    
+
     def score_sentence(self, input_ids: torch.Tensor) -> float:
-        """ Estimate the likelihood for the given input sequence """
-        input_ids = input_ids.tolist()
-        # split the input_ids into (n+1) grams
-        n_grams = [tuple(input_ids[i:i + (self.n)]) 
-                   for i in range(len(input_ids) - self.n+1)]
+        """Score a complete sentence or document.
         
-        # neg log likelihood for all ngrams, get p(n|...n-1)
-        n_gram_probs = np.asarray([
-            np.log(self.get_probability(
-                context=n_gram[:-1], 
-                next_token_id=n_gram[-1]))
-            for n_gram in n_grams
-        ])
-        return -np.sum(n_gram_probs)
+        :param input_ids: Tensor of token IDs
+        :type input_ids: torch.Tensor
+        :return: Score (negative log likelihood) of the sentence
+        :rtype: float
+        """
+        if isinstance(input_ids, torch.Tensor):
+            input_ids = input_ids.tolist()
+            
+        if len(input_ids) < self.n:
+            return float('inf')  # Not enough context to score
+        
+        probs = self.get_token_probabilities_for_document(input_ids)
+        log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
+        return -np.sum(log_probs)
 
     @classmethod
-    def train(cls, 
-              dataset_name: str, 
-              tokenizer: Tokenizer, 
-              n: int, 
-              smoothing_method: str = "laplace", 
-              max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-              storage_type: str = "memory", 
-              cache_size: int = 10000,
-              max_ngram_entries: int = 10_000_000):
+    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
         """Train the model on the provided dataset.
         
         :param dataset_name: The identifier of the dataset to train on 
@@ -657,312 +450,69 @@ class NgramModel(Model):
         :return: Trained model instance
         :rtype: NgramModel
         """
-        self.dataset_name = dataset_name
-        # Create model instance with external storage option
-        if storage_type == "auto":
-            # Quick vocabulary estimation
-            dataset = Dataset.get(dataset_name)
-            sample_tokens = []
-            doc_count = 0
-            
-            for document in dataset:
-                if doc_count >= 10:  # Sample first 10 documents
-                    break
-                encoding = tokenizer(document, add_special_tokens=False)
-                ids = encoding['input_ids'].tolist()
-                tokens = ids[0] if isinstance(ids[0], list) else ids
-                sample_tokens.extend(tokens)
-                doc_count += 1
-            
-            # Estimate total corpus size and vocabulary
-            avg_doc_size = len(sample_tokens) / max(1, doc_count)
-            estimated_corpus_size = avg_doc_size * 1000  # Rough estimate
-            estimated_vocab_size = min(len(set(sample_tokens)) * 10, max_vocab_size)
-            
-            storage_type = recommend_storage_type(estimated_vocab_size, n, estimated_corpus_size)
-            logger.info(f"Auto-selected storage type: {storage_type}")
-            logger.info(f"Estimated vocab: {estimated_vocab_size}, corpus: {estimated_corpus_size}")
+        # Create a new instance of the model
+        model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
         
-        # Create model instance with specified storage type
-        model = cls(
-            n=n, tokenizer=tokenizer, smoothing_method=smoothing_method,
-            storage_type=storage_type, cache_size=cache_size, 
-            max_ngram_entries=max_ngram_entries
-        )
+        logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
         
-        logger.info(f"Training {model.n}-gram model with {storage_type} storage...")
-        
-        # Store tokenizer info
+        # Store the trained tokenizer name if available
         model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Initialize vocabulary tracking
-        token_freq = {}
-        total_documents = 0
+        # Use the centralized data preparation function
+        all_token_ids, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="ngram",
+            max_vocab_size=max_vocab_size
+        )
         
-        # PHASE 1: Stream through dataset to build vocabulary
-        logger.info("Phase 1: Building vocabulary from streaming data...")
-        dataset = Dataset.get(dataset_name)
+        # Use the tokenizer's vocabulary
+        model.vocab = vocab
         
-        for doc_idx, document in enumerate(dataset):
-            encoding = tokenizer(document, add_special_tokens=False)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
+        # Count n-grams using the processed tokens
+        for i, token_id in enumerate(all_token_ids):
+            # Update unigram count
+            model._update_ngram_count((token_id,))
             
-            for token_id in tokens:
-                token_freq[token_id] = token_freq.get(token_id, 0) + 1
-            
-            total_documents += 1
-            
-            if (doc_idx + 1) % 100 == 0:
-                logger.info(f"Processed {doc_idx + 1} documents for vocabulary building...")
+            # Update higher-order n-gram counts
+            for order in range(2, model.n + 1):
+                if i >= order - 1:
+                    ngram = tuple(all_token_ids[i-(order-1):i+1])
+                    model._update_ngram_count(ngram)
         
-        # Select vocabulary based on frequency
-        sorted_tokens = sorted(token_freq.items(), key=lambda x: x[1], reverse=True)
-        vocab_tokens = [token for token, freq in sorted_tokens[:max_vocab_size]]
-        model.vocab = set(vocab_tokens)
+        # Generate a trained model name with the requested format
+        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
         
-        logger.info(f"Built vocabulary of size {len(model.vocab)} from {total_documents} documents")
-        
-        # Log storage estimates now that we know the actual vocabulary size
-        if storage_type in ["mmap", "sqlite"]:
-            estimates = estimate_storage_requirements(len(model.vocab), n, sum(token_freq.values()))
-            logger.info(f"Storage estimates: {estimates}")
-        
-        # PHASE 2: Stream through dataset again to count n-grams
-        logger.info("Phase 2: Counting n-grams from streaming data...")
-        dataset = Dataset.get(dataset_name)
-        
-        for doc_idx, document in enumerate(dataset):
-            encoding = tokenizer(document, add_special_tokens=False)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            
-            # Filter tokens to only include those in our vocabulary
-            filtered_tokens = [t for t in tokens if t in model.vocab]
-            
-            # Count n-grams in this document
-            model._count_ngrams_in_document(filtered_tokens)
-            
-            if (doc_idx + 1) % 100 == 0:
-                logger.info(f"Processed {doc_idx + 1} documents for n-gram counting...")
-                
-                # Log storage stats and optimize cache periodically
-                if storage_type in ["sqlite", "mmap"] and hasattr(model.storage_backend, 'get_statistics'):
-                    if (doc_idx + 1) % 1000 == 0:  # Every 1000 documents
-                        stats = model.storage_backend.get_statistics()
-                        logger.info(f"Storage stats: Cache hit rate: {stats['cache_hit_rate']:.3f}, "
-                                f"Utilization: {stats['utilization']:.3f}")
-                        
-                        # Optimize cache if hit rate is low
-                        if stats['cache_hit_rate'] < 0.5 and hasattr(model.storage_backend, 'optimize_cache'):
-                            model.storage_backend.optimize_cache()
-        
-        # Commit changes if using external storage
-        if storage_type in ["sqlite", "mmap"]:
-            if hasattr(model.storage_backend, 'commit_changes'):
-                model.storage_backend.commit_changes()
-            if hasattr(model.storage_backend, 'flush'):
-                model.storage_backend.flush()
-        
-        # Generate trained model name with storage suffix
-        storage_suffix = f"-{storage_type}" if storage_type != "memory" else ""
-        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}{storage_suffix}"
-        
-        # Final statistics and performance summary
-        if storage_type in ["sqlite", "mmap"] and hasattr(model.storage_backend, 'get_statistics'):
-            stats = model.storage_backend.get_statistics()
-            logger.info(f"Training completed. Final storage stats:")
-            logger.info(f"  Total entries: {stats['total_entries']:,}")
-            logger.info(f"  File size: {stats['file_size_mb']:.1f} MB")
-            logger.info(f"  Cache hit rate: {stats['cache_hit_rate']:.3f}")
-            logger.info(f"  Storage efficiency: {stats.get('storage_efficiency', 'N/A')}")
-        
-        logger.info(f"Training completed. Vocabulary size: {len(model.vocab)}")
+        logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
         model._save()
         
-        # Validation phase
-        val_metrics = model.validate(val_loader, model_type='ngram')
-        avg_val_loss = val_metrics["val_loss"]
-        logger.info(f"Validation loss: {avg_val_loss:.4f}, Perplexity: {val_metrics['val_perplexity']:.4f}")
-        
         return model
-    
-    def _count_ngrams_in_document(self, tokens: List[int]):
-        """Enhanced document processing with batch operations for efficiency."""
-        if len(tokens) < 1:
-            return
-        
-        if self.storage_type in ["sqlite", "mmap"]:
-            # For external storage, use batch operations for efficiency
-            ngram_updates = {}
-            
-            # Count unigrams
-            for token_id in tokens:
-                ngram = (token_id,)
-                ngram_updates[ngram] = ngram_updates.get(ngram, 0) + 1
-            
-            # Count higher-order n-grams
-            for order in range(2, self.n + 1):
-                for i in range(len(tokens) - order + 1):
-                    ngram = tuple(tokens[i:i + order])
-                    ngram_updates[ngram] = ngram_updates.get(ngram, 0) + 1
-            
-            # Batch update external storage
-            if self.storage_type == "mmap" and hasattr(self.storage_backend, 'batch_store_counts'):
-                # Convert to absolute counts for batch storage
-                batch_updates = {}
-                for ngram, increment in ngram_updates.items():
-                    current_count = self.storage_backend.get_ngram_count(ngram)
-                    batch_updates[ngram] = current_count + increment
-                
-                self.storage_backend.batch_store_counts(batch_updates)
-            else:
-                # Individual updates for SQLite
-                for ngram, count in ngram_updates.items():
-                    current_count = self.storage_backend.get_ngram_count(ngram)
-                    new_count = current_count + count
-                    self.storage_backend.store_ngram_count(ngram, new_count)
-        else:
-            # In-memory approach
-            # Count unigrams
-            for token_id in tokens:
-                self._update_ngram_count((token_id,))
-            
-            # Count higher-order n-grams
-            for order in range(2, self.n + 1):
-                for i in range(len(tokens) - order + 1):
-                    ngram = tuple(tokens[i:i + order])
-                    self._update_ngram_count(ngram)
-
-    def _save(self):
-        """Enhanced save method supporting multiple storage formats."""
-        if not self.trained_model_name:
-            raise ValueError("Cannot save model without a trained_model_name")
-
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
-        model_dir.mkdir(parents=True, exist_ok=True)
-        
-        if self.storage_type == "memory":
-            # Original pickle-based storage
-            with open(model_dir / "ngram_counts.pkl", 'wb') as f:
-                pickle.dump({
-                    'ngram_counts': self.ngram_counts,
-                    'vocab': self.vocab,
-                    'n': self.n,
-                    'smoothing_method': self.smoothing_method,
-                    'smoothing_params': self.smoothing_params,
-                    'trained_tokenizer_name': self.trained_tokenizer_name,
-                    'storage_type': self.storage_type
-                }, f)
-            logger.info("Saved model with pickle format")
-            
-        else:
-            # External storage - flush changes and save metadata
-            if hasattr(self.storage_backend, 'flush'):
-                self.storage_backend.flush()
-            if hasattr(self.storage_backend, 'commit_changes'):
-                self.storage_backend.commit_changes()
-            
-            # Save lightweight metadata
-            model_metadata = {
-                'vocab': self.vocab,
-                'n': self.n,
-                'smoothing_method': self.smoothing_method,
-                'smoothing_params': self.smoothing_params,
-                'trained_tokenizer_name': self.trained_tokenizer_name,
-                'storage_type': self.storage_type,
-                'cache_size': self.cache_size,
-                'max_ngram_entries': getattr(self, 'max_ngram_entries', None)
-            }
-            
-            with open(model_dir / "model_metadata.pkl", 'wb') as f:
-                pickle.dump(model_metadata, f)
-            
-            # Log storage statistics
-            if hasattr(self.storage_backend, 'get_statistics'):
-                stats = self.storage_backend.get_statistics()
-                logger.info(f"Saved model with {self.storage_type} storage. Stats: {stats}")
-            else:
-                logger.info(f"Saved model with {self.storage_type} storage")
-
-        self._save_configuration()
-
-    def _load(self):
-        """Load method supporting multiple storage formats."""
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
-        
-        # Check for metadata file (external storage)
-        metadata_path = model_dir / "model_metadata.pkl"
-        if metadata_path.exists():
-            # Initialize appropriate storage backend
-            if self.storage_type == "sqlite":
-                storage_path = model_dir / "ngram_storage.db"
-                self.storage_backend = ExternalNgramStorage(storage_path, self.cache_size)
-            elif self.storage_type == "mmap":
-                storage_path = model_dir / "ngram_storage.mmap"
-                self.storage_backend = MemoryMappedNgramStorage(
-                    storage_path, self.max_ngram_entries, self.cache_size, read_only=True
-                )
-            
-            self.ngram_counts = None
-            self.unigram_counts = None
-            
-            logger.info(f"Loaded model with {self.storage_type} storage")
-            
-        else:
-            # Load with original pickle format
-            model_path = model_dir / "ngram_counts.pkl"
-            if not model_path.exists():
-                raise FileNotFoundError(f"No model file found at {model_path}")
-
-            with open(model_path, 'rb') as f:
-                state = pickle.load(f)
-                self.ngram_counts = state['ngram_counts']
-                self.vocab = state['vocab']
-                self.n = state['n']
-                self.smoothing_method = state['smoothing_method']
-                self.smoothing_params = state['smoothing_params']
-                self.trained_tokenizer_name = state['trained_tokenizer_name']
-                self.storage_type = state.get('storage_type', 'memory')
-
-            self.unigram_counts = self.ngram_counts[0]
-            self.storage_backend = None
-
-    @classmethod
-    def from_config(cls, config):
-        logger.info(f"Loading model with {config}")
-        return cls(**config)
-    
-    def get_storage_info(self) -> Dict[str, Any]:
-        """Get comprehensive information about the model's storage."""
-        info = {
-            'storage_type': self.storage_type,
-            'vocab_size': len(self.vocab),
-            'n': self.n,
-            'cache_size': self.cache_size
-        }
-        
-        if self.storage_type != "memory" and hasattr(self.storage_backend, 'get_statistics'):
-            info.update(self.storage_backend.get_statistics())
-        
-        return info
-
-    def optimize_storage(self):
-        """Optimize storage performance (cache, defragmentation, etc.)."""
-        if self.storage_type != "memory" and hasattr(self.storage_backend, 'optimize_cache'):
-            self.storage_backend.optimize_cache()
-            logger.info("Storage cache optimized")
-        
-        if self.storage_type == "mmap" and hasattr(self.storage_backend, 'flush'):
-            self.storage_backend.flush()
-            logger.info("Memory-mapped storage flushed to disk")
 
     def save(self, path: Optional[str] = None):
         """Public method to save the model, as required by the Model base class."""
-        # The path parameter is for future extensibility, currently we use the internal logic
+        # Optionally, allow saving to a custom path in the future
         self._save()
 
     def load(self, path: Optional[str] = None):
         """Public method to load the model, as required by the Model base class."""
-        # The path parameter is for future extensibility, currently we use the internal logic
+        # Optionally, allow loading from a custom path in the future
         self._load()
+
+    def _load_tokenizer(self):
+        """Load the tokenizer using tokenizer_type and trained_tokenizer_name if not already set."""
+        if self.tokenizer is None:
+            self.tokenizer = Tokenizer.from_pretrained(self.trained_tokenizer_name)
+
+    @classmethod
+    def from_config(cls, config):
+        return cls(
+            n=config["n"],
+            tokenizer_type=config["tokenizer_type"],
+            trained_tokenizer_name=config.get("trained_tokenizer_name"),
+            smoothing_method=config["smoothing_method"],
+            trained_model_name=config.get("trained_model_name"),
+            dataset_name=config.get("dataset_name")
+        )
+
+
+ 
