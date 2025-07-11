@@ -566,8 +566,9 @@ class WikiSampleCleanedDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-        file_path = cfg.DATA_PATH / cls.dataset_name / "cleaned_sample_wiki.txt"
-        return file_path.exists()
+        # Return False to hide the dataset from the UI
+        return False
+
 
 class GutenbergSampleDataset(Dataset):
     """

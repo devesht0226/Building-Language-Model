@@ -178,9 +178,11 @@ class SamplingMethod(Decoder):
         Returns:
             List of dictionaries with sampling method names and descriptions
         """
+        # Filter out contrastive search which doesn't work correctly in the UI
         return [
             {"name": subclass.name, "description": subclass.__doc__, 'parameters': subclass.parameters}
             for subclass in cls.__subclasses__()
+            if subclass.name != "contrastive"  # Hide contrastive search from UI
         ]
 
 
