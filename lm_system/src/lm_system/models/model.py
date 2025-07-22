@@ -123,7 +123,12 @@ class Model(ABC):
         if not config_path.exists():
             # Get available models for helpful error message
             available_models = cls.available()
-            available_names = [config["trained_model_name"] for config in available_models]
+            available_names = []
+            for config in available_models:
+                try:
+                    available_names.append(config["trained_model_name"])
+                except:
+                    logger.error(f"invalid config for model, missing trained_model_name {config}")
             
             error_msg = f"Model '{model_name}' not found.\n"
             if available_names:
