@@ -35,7 +35,7 @@ import json
 from lm_system.settings import get_logger
 logger = get_logger(__name__)
 
-
+# TODO make enum, dataclass, or dict
 UNK_TOKEN = "[UNK]"
 BOS_TOKEN = "[START]"
 EOS_TOKEN = "[END]"

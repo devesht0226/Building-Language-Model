@@ -208,9 +208,59 @@ libraries to look at for rule tokenization:
 
 ### TODOs
 
-- prioritize demo for summaery
-- get website to run without help
-- make sure all stuff that can be selecte on the website runs w/o errors
-- check generation speed - use numpy/torch when possible
-- start and end tokens
-- train more configurations so we have variance to show
+-[x] prioritize demo for summaery
+-[x] get website to run without help
+-[x] make sure all stuff that can be selecte on the website runs w/o errors
+-[ ] check generation speed - use numpy/torch when possible
+-[ ] start and end tokens
+-[x] train more configurations so we have variance to show
+
+
+# Week 28
+
+-[x] OLN
+
+
+# Week 29 and 30 - Break for Exams
+
+
+# Week 31
+
+- Absent: Hevin
+
+### TODOs
+-[ ] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+-[ ] start and end tokens
+-[ ] Good-Turin smoothing
+-[ ] n-gram smoothing/backoff as selectable parameter
+-[ ] memory/n-gram storage speed test
+
+# Week 32
+
+### TODOs 
+-[ ] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+-[ ] n-gram smoothing/backoff as selectable parameter
+-[ ] memory-map storage backend
+-[ ] memory/n-gram storage speed test
+-[ ] Good-Turin smoothing
+-[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
+-[ ] start and end tokens
+
+
+# Week 33-35
+- Absent: Matti, Aditya
+
+
+# Week 36
+- Absent: Asker, Aditya
+
+
+# Week 37
+
+
+# Week 38
+- Absent: Apoorva
+
+
+# Week 39
+- Absent: Apoorva
