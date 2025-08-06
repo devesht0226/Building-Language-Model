@@ -226,16 +226,33 @@ libraries to look at for rule tokenization:
 
 # Week 31
 
-- Absent: Hevin
+- Absent: Hevin (AWOL), 
 
 ### TODOs
--[ ] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
--[ ] start and end tokens
--[ ] Good-Turin smoothing
--[ ] n-gram smoothing/backoff as selectable parameter
--[ ] memory/n-gram storage speed test
+- check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+- start and end tokens
+- Good-Turin smoothing
+- n-gram smoothing/backoff as selectable parameter
+- memory/n-gram storage speed test
 
 # Week 32
+
+- Absent: Hevin (AWOL), Shubham, Asker
+- no further contributions: Apoorva, Aditya
+
+### TODOs 
+- check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+- n-gram smoothing/backoff as selectable parameter
+- memory-map storage backend
+- memory/n-gram storage speed test
+- Good-Turin smoothing
+- do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
+- start and end tokens
+
+
+# Week 33-35
+- Absent: Matti, Aditya
+
 
 ### TODOs 
 -[ ] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
@@ -245,11 +262,6 @@ libraries to look at for rule tokenization:
 -[ ] Good-Turin smoothing
 -[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
 -[ ] start and end tokens
-
-
-# Week 33-35
-- Absent: Matti, Aditya
-
 
 # Week 36
 - Absent: Asker, Aditya
