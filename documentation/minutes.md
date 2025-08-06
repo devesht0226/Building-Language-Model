@@ -226,7 +226,7 @@ libraries to look at for rule tokenization:
 
 # Week 31
 
-- Absent: Hevin (AWOL), 
+- Absent: Hevin
 
 ### TODOs
 - check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
@@ -237,7 +237,7 @@ libraries to look at for rule tokenization:
 
 # Week 32
 
-- Absent: Hevin (AWOL), Shubham, Asker
+- Absent: Hevin, Shubham, Asker
 - no further contributions: Apoorva, Aditya
 
 ### TODOs 
