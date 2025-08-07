@@ -251,7 +251,7 @@ libraries to look at for rule tokenization:
 
 
 # Week 33-35
-- Absent: Matti, Aditya
+- Absent: Matti
 
 
 ### TODOs 
@@ -264,15 +264,16 @@ libraries to look at for rule tokenization:
 -[ ] start and end tokens
 
 # Week 36
-- Absent: Asker, Aditya
+- Absent: Asker
 
 
 # Week 37
+- Absent: Aditya
 
 
 # Week 38
-- Absent: Apoorva
+- Absent: Apoorva, Aditya
 
 
 # Week 39
-- Absent: Apoorva
+- Absent: Apoorva, Aditya
