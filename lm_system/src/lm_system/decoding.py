@@ -38,6 +38,7 @@ class GenerationConfig(BaseModel):
     # TODO switch to using the sampling parameter from this class 
     # TODO use repetition penalty as scoring parameters
     :param max_length: Maximum number of new tokens to generate
+    :param min_length: Minimum number of new tokens to generate before allowing EOS
     :param temperature: Controls randomness (1.0 = normal, <1.0 = more deterministic)
     :param k: Parameter for top-k sampling
     :param p: Parameter for nucleus sampling (top-p)
@@ -54,6 +55,7 @@ class GenerationConfig(BaseModel):
     :param return_patience: Tokens without repetition before returning to greedy in adaptive strategy (default: 3)
     """
     max_length: int = 20
+    min_length: int = 0
     temperature: float = 1.0
     k: int = 200
     p: float = 1
@@ -233,6 +235,7 @@ class TemperatureScoring(ScoringMethod):
     """
     name = "temperature"
     parameters = [
+        {"name": "min_length", "default": 0, "min": 0, "max": 100, "dtype": "INT"},
         {"name": "max_length", "default": 20, "min": 10, "max": 200, "dtype": "INT"},  # TODO this is just hacked in for lack of a better place
         {"name": "temperature", "default": 1, "min": 0.01, "max": 3, "dtype": "FLOAT"},
         ]
@@ -341,6 +344,9 @@ class GreedySampling(SamplingMethod):
 
     def __call__(self, 
                  decoding_history: DecodingHistory) -> torch.Tensor:
+        # Track the initial length to calculate generated tokens
+        initial_length = decoding_history.encodings['input_ids'].shape[1]
+        
         for _ in range(self.generation_config.max_length):
             # Get logits for next token
             with torch.no_grad():
@@ -369,9 +375,15 @@ class GreedySampling(SamplingMethod):
             # Sample next token
             next_token_id = self._next(scored_logits)
             decoding_history.add_token_id(next_token_id)
+            
+            # Calculate how many tokens we've generated so far
+            current_length = decoding_history.encodings['input_ids'].shape[1]
+            generated_tokens = current_length - initial_length
                         
-            # Check for EOS token or other stopping criteria TODO check if tokenizers/models do this
-            if next_token_id == self.model.tokenizer.eos_token_id:
+            # Check for EOS token or other stopping criteria
+            # Only allow stopping if we've reached the minimum length
+            if (next_token_id == self.model.tokenizer.eos_token_id and 
+                generated_tokens >= self.generation_config.min_length):
                 break
 
         return decoding_history
@@ -467,12 +479,19 @@ class BeamSearch(SamplingMethod):
             new_text = torch.cat((beam[0], torch.tensor([_])), 0)
             new_beam = (new_text, self._score_text(new_text))
 
-            # If there is an eos token, add it to the finished beams
+            # Check if we've generated enough tokens to respect min_length
+            generated_tokens = len(new_text) - self.initial_length
+            
+            # If there is an eos token, add it to the finished beams only if min_length is satisfied
             end_token_id = self.model.tokenizer.token_to_id.get("[END]", -1)
             if ((hasattr(self.model, 'eos_token_id') and 
                  _ == self.model.eos_token_id) or 
                  (end_token_id != -1 and _ == end_token_id)):
-                self.finished_beams.append(new_beam)
+                if generated_tokens >= self.generation_config.min_length:
+                    self.finished_beams.append(new_beam)
+                else:
+                    # Don't finish yet - continue generating
+                    yield new_beam
             else:
                 yield new_beam
 
@@ -480,6 +499,7 @@ class BeamSearch(SamplingMethod):
         # Prepare input for model
         history = decoding_history.encodings['input_ids'][0]
         self.live_beams = [(history, 0.0)]  # (sequence, score)
+        self.initial_length = len(history)
 
         for _ in range(self.generation_config.max_length):
             # if all beams have finished
@@ -555,6 +575,9 @@ class ContrastiveSearch(SamplingMethod):
         self.cos_max = torch.max(cos_sim, dim=1)
         logger.info(f"initial cos_max {self.cos_max.values.shape}")
 
+        # Track initial length for min_length calculation
+        initial_length = self.decoding_history.encodings['input_ids'].shape[1]
+        
         for _ in range(self.generation_config.max_length):
 
             # Get logits for next token
@@ -573,9 +596,15 @@ class ContrastiveSearch(SamplingMethod):
             
             # Sample next token
             next_token_id = self._next(scored_logits)
+            
+            # Calculate how many tokens we've generated so far
+            current_length = self.decoding_history.encodings['input_ids'].shape[1]
+            generated_tokens = current_length - initial_length
                         
-            # Check for EOS token or other stopping criteria TODO check if tokenizers/models do this
-            if next_token_id == self.model.tokenizer.eos_token_id:
+            # Check for EOS token or other stopping criteria
+            # Only allow stopping if we've reached the minimum length
+            if (next_token_id == self.model.tokenizer.eos_token_id and 
+                generated_tokens >= self.generation_config.min_length):
                 break
 
         return self.decoding_history

@@ -19,7 +19,7 @@ Usage example:
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
-from fastapi import FastAPI, Query, HTTPException
+from fastapi import FastAPI, Query, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -126,6 +126,76 @@ async def config():
     return options
 
 
+@app.websocket("/ws/generate")
+async def websocket_generate(websocket: WebSocket):
+    """WebSocket endpoint for token-by-token text generation.
+    
+    This endpoint accepts a WebSocket connection and generates text tokens
+    one by one, sending each token to the client as it's generated.
+    
+    The client should send a JSON message with the following structure:
+    {
+        "prompt": "Text to continue from",
+        "trained_model_name": "Name of the pre-trained model to use",
+        "generation_config": {
+            "strategy": "greedy",
+            "max_length": 20,
+            "min_length": 0,
+            "temperature": 1.0,
+            ...
+        }
+    }
+    
+    The server will respond with a series of JSON messages, each containing a token:
+    {"token": "the"}
+    {"token": " generated"}
+    {"token": " token"}
+    
+    When generation is complete, the server will send:
+    {"done": true}
+    
+    If an error occurs, the server will send:
+    {"error": "Error message"}
+    """
+    await websocket.accept()
+    try:
+        # Receive generation parameters
+        data = await websocket.receive_json()
+        
+        # Extract parameters
+        prompt = data.get("prompt", "")
+        trained_model_name = data.get("trained_model_name", "")
+        generation_config_data = data.get("generation_config", {})
+        
+        if not trained_model_name:
+            await websocket.send_json({"error": "No model specified"})
+            return
+            
+        # Create generation config
+        generation_config = GenerationConfig(**generation_config_data)
+        
+        logger.debug(f"WebSocket generation with '{trained_model_name}'")
+        
+        # Create pipeline
+        pipeline = TextGenerationPipeline(trained_model_name)
+        
+        # Generate tokens one by one
+        async for token in pipeline.generate_tokens(prompt, generation_config):
+            await websocket.send_json({"token": token})
+            
+        # Send completion signal
+        await websocket.send_json({"done": True})
+            
+    except WebSocketDisconnect:
+        logger.info("Client disconnected")
+    except Exception as e:
+        logger.error(f"Error in WebSocket generation: {str(e)}")
+        try:
+            await websocket.send_json({"error": str(e)})
+        except:
+            pass  # Client might have disconnected
+
+
 @app.get("/")
 async def root():
     """Root endpoint with API information.
@@ -142,7 +212,8 @@ async def root():
         "description": "API for text generation using various language models",
         "endpoints": [
             {"path": "/", "method": "GET", "description": "This information"},
-            {"path": "/generate", "method": "GET", "description": "Generate text from a prompt"},
+            {"path": "/generate", "method": "POST", "description": "Generate text from a prompt"},
+            {"path": "/ws/generate", "method": "WebSocket", "description": "Generate text token-by-token in real-time"},
             {"path": "/config", "method": "GET", "description": "Get available models and generation options"}
         ]
     }

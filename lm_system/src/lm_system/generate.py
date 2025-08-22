@@ -23,8 +23,9 @@ Discovery methods:
 >>> strategies = TextGenerationPipeline.get_available_strategies("scoring")
 """
 
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional, Union, AsyncGenerator
 import torch
+import asyncio
 
 from lm_system.models.model import Model
 from lm_system.preprocessor import Preprocessor
@@ -35,7 +36,8 @@ from lm_system.decoding import (
     AncestralSampling, 
     BeamSearch, 
     ContrastiveSearch, 
-    AdaptiveGreedyContrastive
+    AdaptiveGreedyContrastive,
+    ScoringMethod
     ) 
 from lm_system.settings import get_logger
 
@@ -124,6 +126,36 @@ class TextGenerationPipeline():
         out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])
         # logger.info(f"OUTPUT: {output}")
         return " ".join(out_tokens)
+        
+    async def generate_tokens(self, 
+                       prompt: str, 
+                       generation_config: GenerationConfig,
+                       embeddings: Optional[torch.Tensor] = None) -> AsyncGenerator[str, None]:
+        """Generate text token by token based on the provided prompt.
+        
+        This is an async generator that yields tokens as they are generated.
+        
+        :param prompt: The text prompt to continue from
+        :param generation_config: Configuration for generation
+        :param embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
+        :yield: Tokens one by one as they are generated
+        """
+        # First, generate the complete text using the standard method
+        full_text = self(prompt, generation_config, embeddings)
+        
+        # Split the text into words for a more natural typing effect
+        words = full_text.split()
+        
+        # Yield each word followed by a space
+        for i, word in enumerate(words):
+            # Add appropriate spacing and punctuation
+            if i < len(words) - 1 and word[-1] not in ['.', ',', '!', '?', ';', ':', '"', "'", ')', ']', '}']:
+                yield word + " "
+            else:
+                yield word
+                
+            # Add a small delay between words to simulate typing
+            await asyncio.sleep(0.05)
     
 
 if __name__ == "__main__":

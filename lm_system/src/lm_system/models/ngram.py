@@ -141,7 +141,7 @@ class NgramModel(Model):
         return self.forward(input_ids)
     
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Main forward pass implementation (vectorized with PyTorch).
+        """Main forward pass implementation (vectorized for Laplace, loop for Stupid Backoff).
         For text generation, we only calculate probabilities for the last position.
         :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
         :type input_ids: torch.Tensor
@@ -152,25 +152,34 @@ class NgramModel(Model):
         device = input_ids.device
         vocab_list = sorted(list(self.vocab))
         vocab_size = len(vocab_list)
-        vocab_to_idx = {token: idx for idx, token in enumerate(vocab_list)}
         logits = torch.zeros(batch_size, seq_length, vocab_size, device=device)
-        alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
 
-        for batch_idx in range(batch_size):
-            sequence = input_ids[batch_idx]
-            pos_idx = seq_length - 1
-            context_start = max(0, pos_idx - (self.n - 1))
-            context = tuple(sequence[context_start:pos_idx].tolist())
-
-            # Vectorized: get all ngram counts for this context
-            ngram_counts = torch.tensor([
-                self._get_ngram_count(context + (token_id,))
-                for token_id in vocab_list
-            ], dtype=torch.float32, device=device)
-            context_count = float(self._get_ngram_count(context))
-            denom = context_count + alpha * vocab_size
-            probs = (ngram_counts + alpha) / (denom if denom > 0 else EPSILON)
-            logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
+        if self.smoothing_method == LAPLACE_SMOOTHING:
+            alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
+            for batch_idx in range(batch_size):
+                sequence = input_ids[batch_idx]
+                pos_idx = seq_length - 1
+                context_start = max(0, pos_idx - (self.n - 1))
+                context = tuple(sequence[context_start:pos_idx].tolist())
+                ngram_counts = torch.tensor([
+                    self._get_ngram_count(context + (token_id,))
+                    for token_id in vocab_list
+                ], dtype=torch.float32, device=device)
+                context_count = float(self._get_ngram_count(context))
+                denom = context_count + alpha * vocab_size
+                probs = (ngram_counts + alpha) / (denom if denom > 0 else EPSILON)
+                logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
+        elif self.smoothing_method == STUPID_BACKOFF:
+            for batch_idx in range(batch_size):
+                sequence = input_ids[batch_idx]
+                pos_idx = seq_length - 1
+                context_start = max(0, pos_idx - (self.n - 1))
+                context = tuple(sequence[context_start:pos_idx].tolist())
+                probs = [self._stupid_backoff(context, token_id) for token_id in vocab_list]
+                probs = np.array(probs, dtype=np.float32)
+                logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(probs + EPSILON)).to(device)
+        else:
+            raise ValueError(f"Unknown smoothing method: {self.smoothing_method}")
 
         return logits
     
