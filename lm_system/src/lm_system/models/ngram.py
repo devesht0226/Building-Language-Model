@@ -141,10 +141,8 @@ class NgramModel(Model):
         return self.forward(input_ids)
     
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Main forward pass implementation.
-        
-        For text generation, we only calculate probabilities for the last position
-       
+        """Main forward pass implementation (vectorized with PyTorch).
+        For text generation, we only calculate probabilities for the last position.
         :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
         :type input_ids: torch.Tensor
         :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
@@ -152,41 +150,28 @@ class NgramModel(Model):
         """
         batch_size, seq_length = input_ids.shape
         device = input_ids.device
-        vocab_size = len(self.vocab)
-        
-        # Create a sorted list of vocabulary to ensure consistent ordering
         vocab_list = sorted(list(self.vocab))
-        
-        # Create a mapping from vocabulary item to index position
-        # This is critical for correctly mapping probabilities to output tensor positions
+        vocab_size = len(vocab_list)
         vocab_to_idx = {token: idx for idx, token in enumerate(vocab_list)}
-        
-        # Create output tensor for logits
         logits = torch.zeros(batch_size, seq_length, vocab_size, device=device)
-        
-        # Process each sequence in the batch
+        alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
+
         for batch_idx in range(batch_size):
             sequence = input_ids[batch_idx]
-            
-            # ONLY calculate for the LAST position (what text generation actually needs)
-            # The pipeline only uses outputs[0, -1, :] for next token prediction
             pos_idx = seq_length - 1
-            
-            # Extract context (previous n-1 tokens)
             context_start = max(0, pos_idx - (self.n - 1))
             context = tuple(sequence[context_start:pos_idx].tolist())
-            
-            # Calculate probabilities for all tokens in vocabulary at LAST position only
-            for token_id in vocab_list:
-                # Calculate probability
-                prob = self.get_probability(context, token_id)
-                
-                # Map to the correct output position using vocab_to_idx
-                output_idx = vocab_to_idx[token_id]
-                
-                # Convert to log probability and store
-                logits[batch_idx, pos_idx, output_idx] = np.log(prob + EPSILON)
-        
+
+            # Vectorized: get all ngram counts for this context
+            ngram_counts = torch.tensor([
+                self._get_ngram_count(context + (token_id,))
+                for token_id in vocab_list
+            ], dtype=torch.float32, device=device)
+            context_count = float(self._get_ngram_count(context))
+            denom = context_count + alpha * vocab_size
+            probs = (ngram_counts + alpha) / (denom if denom > 0 else EPSILON)
+            logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
+
         return logits
     
     def get_probability(self, context: Tuple[int, ...], next_token_id: int) -> float:
