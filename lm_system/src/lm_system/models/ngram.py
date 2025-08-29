@@ -34,6 +34,7 @@ from lm_system.dataset import Dataset, data_preparation
 from lm_system.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
+from lm_system.memory_mapped_ngram_storage import MemoryMappedNgramStorage
 
 # Use centralized logging
 logger = get_logger(__name__)
@@ -45,7 +46,6 @@ DEFAULT_LAPLACE_ALPHA = 0.1
 DEFAULT_BACKOFF_LAMBDA = 0.4
 EPSILON = 1e-10  # Small value to avoid log(0)
 DEFAULT_MAX_VOCAB_SIZE = 50000  # Default maximum vocabulary size
-DEFAULT_SMOOTHING_METHOD = None  # Default smoothing method if not specified
 
 
 class NgramModel(Model):
@@ -78,8 +78,7 @@ class NgramModel(Model):
         tokenizer: Optional[Tokenizer] = None,
         tokenizer_type: Optional[str] = None,
         trained_tokenizer_name: Optional[str] = None,
-        # smoothing_method: str = "laplace",
-        smoothing_method: Optional[str] = None,  # Changed to optional
+        smoothing_method: str = "laplace",
         trained_model_name: Optional[str] = None,
         dataset_name: Optional[str] = None
     ):
@@ -98,34 +97,43 @@ class NgramModel(Model):
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
         # Set fixed smoothing parameters
-        # if smoothing_method == LAPLACE_SMOOTHING:
-        #     self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
-        # elif smoothing_method == STUPID_BACKOFF:
-        #     self.smoothing_params = {"lambda": DEFAULT_BACKOFF_LAMBDA}
-        # else:
-        #     raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
-        #                         f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
-        
+        if smoothing_method == LAPLACE_SMOOTHING:
+            self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
+        elif smoothing_method == STUPID_BACKOFF:
+            self.smoothing_params = {"lambda": DEFAULT_BACKOFF_LAMBDA}
+        else:
+            raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
+                                f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
         # Initialize data structures for counts
-        self.ngram_counts = [defaultdict(int) for _ in range(n)]
-        self.unigram_counts = self.ngram_counts[0]
+        # self.ngram_counts = [defaultdict(int) for _ in range(n)]
+        # self.unigram_counts = self.ngram_counts[0]
+        # self.vocab = set()
+        # Initialize data structures for counts
         self.vocab = set()
+
+        # Initialize memory-mapped storage if we have a trained model name
+        if self.trained_model_name is not None:
+            storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
+            self.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
+        else:
+            # For models being created fresh, we'll initialize storage later during training
+            self.storage = None
         self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
-        
+
         # If trained_model_name is provided, load the trained model data
         if self.trained_model_name is not None:
-            self._load()
+            try:
+                self._load()
+            except FileNotFoundError:
+                # Model doesn't exist yet - this is fine for new models being trained
+                logger.info(f"Model {self.trained_model_name} not found - will be created during training/saving")
     
-    def __call__(self, inputs,
-                smoothing_method: Optional[str] = None,
-                smoothing_params: Optional[Dict[str, Any]] = None) -> torch.Tensor:
+    def __call__(self, inputs) -> torch.Tensor:
         """Forward pass of the model.
         
         :param inputs: Input can be:
             - str: Text to be tokenized (e.g., "Hello world")
             - torch.Tensor: Token IDs, shape (batch_size, seq_length) or (seq_length,)
-        :param smoothing_method: Optional smoothing method to override the default
-        :param smoothing_params: Optional smoothing parameters to override the default
         :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
         :rtype: torch.Tensor
         """
@@ -145,74 +153,52 @@ class NgramModel(Model):
         elif input_ids.dim() != 2:
             raise ValueError(f"Expected 1D or 2D tensor, got {input_ids.dim()}D")
         
-        return self.forward(input_ids, smoothing_method, smoothing_params)
+        return self.forward(input_ids)
     
-    def forward(self, input_ids: torch.Tensor,
-            smoothing_method: Optional[str] = None,
-            smoothing_params: Optional[Dict[str, Any]] = None) -> torch.Tensor:
-        """
-        Main forward pass implementation.
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Main forward pass implementation (vectorized for Laplace, loop for Stupid Backoff).
         For text generation, we only calculate probabilities for the last position.
+        :param input_ids: Tensor of shape (batch_size, sequence_length) containing token indices
+        :type input_ids: torch.Tensor
+        :return: Logits tensor of shape (batch_size, sequence_length, vocab_size)
+        :rtype: torch.Tensor
         """
         batch_size, seq_length = input_ids.shape
         device = input_ids.device
-
-        # Decide method/params for this call
-        method = smoothing_method or self.smoothing_method
-        params = smoothing_params or {}
-
-        # Build vocab helpers
         vocab_list = sorted(list(self.vocab))
         vocab_size = len(vocab_list)
-        vocab_to_idx = {tok_id: i for i, tok_id in enumerate(vocab_list)}
-
         logits = torch.zeros(batch_size, seq_length, vocab_size, device=device)
 
-        # We only fill the last position (what generation actually uses)
-        for batch_idx in range(batch_size):
-            sequence = input_ids[batch_idx]
-            pos_idx = seq_length - 1
-
-            context_start = max(0, pos_idx - (self.n - 1))
-            context = tuple(sequence[context_start:pos_idx].tolist())
-
-            if method == LAPLACE_SMOOTHING:
-                # Vectorized Laplace (fast path), alpha from params
-                alpha = float(params.get("alpha", DEFAULT_LAPLACE_ALPHA))
-                # counts for all candidate next tokens
-                ngram_counts = torch.tensor(
-                    [self._get_ngram_count(context + (tok_id,)) for tok_id in vocab_list],
-                    dtype=torch.float32,
-                    device=device
-                )
+        if self.smoothing_method == LAPLACE_SMOOTHING:
+            alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
+            for batch_idx in range(batch_size):
+                sequence = input_ids[batch_idx]
+                pos_idx = seq_length - 1
+                context_start = max(0, pos_idx - (self.n - 1))
+                context = tuple(sequence[context_start:pos_idx].tolist())
+                ngram_counts = torch.tensor([
+                    self._get_ngram_count(context + (token_id,))
+                    for token_id in vocab_list
+                ], dtype=torch.float32, device=device)
                 context_count = float(self._get_ngram_count(context))
                 denom = context_count + alpha * vocab_size
                 probs = (ngram_counts + alpha) / (denom if denom > 0 else EPSILON)
                 logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
-
-            elif method == STUPID_BACKOFF:
-                # Backoff path (loop)
-                lambda_val = float(params.get("lambda", DEFAULT_BACKOFF_LAMBDA))
-                prob_arr = np.empty(vocab_size, dtype=np.float32)
-                for i, tok_id in enumerate(vocab_list):
-                    prob_arr[i] = self._stupid_backoff(context, tok_id, {"lambda": lambda_val})
-                logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(prob_arr + EPSILON)).to(device)
-
-            elif method is None:
-                # No smoothing: raw probabilities (loop)
-                prob_arr = np.empty(vocab_size, dtype=np.float32)
-                for i, tok_id in enumerate(vocab_list):
-                    prob_arr[i] = self.raw_probability(context, tok_id)
-                logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(prob_arr + EPSILON)).to(device)
-
-            else:
-                raise ValueError(f"Unknown smoothing method: {method}")
+        elif self.smoothing_method == STUPID_BACKOFF:
+            for batch_idx in range(batch_size):
+                sequence = input_ids[batch_idx]
+                pos_idx = seq_length - 1
+                context_start = max(0, pos_idx - (self.n - 1))
+                context = tuple(sequence[context_start:pos_idx].tolist())
+                probs = [self._stupid_backoff(context, token_id) for token_id in vocab_list]
+                probs = np.array(probs, dtype=np.float32)
+                logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(probs + EPSILON)).to(device)
+        else:
+            raise ValueError(f"Unknown smoothing method: {self.smoothing_method}")
 
         return logits
     
-    def get_probability(self, context: Tuple[int, ...], next_token_id: int, 
-                    smoothing_method: Optional[str] = None,
-                    smoothing_params: Optional[Dict[str, Any]] = None) -> float:
+    def get_probability(self, context: Tuple[int, ...], next_token_id: int) -> float:
         """Calculate the probability of a token given its context.
         
         :param context: Tuple of previous token IDs (can be shorter than n-1)
@@ -222,55 +208,15 @@ class NgramModel(Model):
         :return: Probability of the token given the context
         :rtype: float
         """
-        method = smoothing_method or self.smoothing_method
-        params = smoothing_params or {}
-
-        # if self.smoothing_method == LAPLACE_SMOOTHING:
-        #     return self._laplace_smoothing(context, next_token_id)
-        # elif self.smoothing_method == STUPID_BACKOFF:
-        #     return self._stupid_backoff(context, next_token_id)
-        # else:
-        #     raise ValueError(f"Unknown smoothing method: {self.smoothing_method}")
-        if method == LAPLACE_SMOOTHING:
-            return self._laplace_smoothing(context, next_token_id, params)
-        elif method == STUPID_BACKOFF:
-            return self._stupid_backoff(context, next_token_id, params)
-        elif method is None:
-            # If no smoothing method is specified, return raw probability
-            return self.raw_probability(context, next_token_id)
+        if self.smoothing_method == LAPLACE_SMOOTHING:
+            return self._laplace_smoothing(context, next_token_id)
+        elif self.smoothing_method == STUPID_BACKOFF:
+            return self._stupid_backoff(context, next_token_id)
         else:
-            raise ValueError(f"Unknown smoothing method: {method}")
-        
-    def raw_probability(self, context: Tuple[int, ...], next_token_id: int) -> float:
-        """Calculate the raw probability of a token given its context without smoothing.
-        This method returns the raw count-based probability without any smoothing applied.
-        
-        :param context: Tuple of previous token IDs (can be shorter than n-1)
-        :type context: Tuple[int, ...]
-        :param next_token_id: The token ID to calculate probability for
-        :type next_token_id: int
-        :return: Raw probability of the token given the context
-        :rtype: float
-        """
-        order = len(context) + 1
-        order = min(order, self.n)  # Cap at max n-gram size
-
-        if order == 1:
-            numerator = self.unigram_counts.get(next_token_id, 0)
-            denominator = sum(self.unigram_counts.values())
-        else:
-            relevant_context = context[-(order-1):]
-            ngram = relevant_context + (next_token_id,)
-            ngram_count = self._get_ngram_count(ngram)
-            context_count = self._get_ngram_count(relevant_context)
-            
-            numerator = ngram_count
-            denominator = context_count
-        
-        return numerator / max(denominator, EPSILON) if denominator > 0 else 0.0
+            raise ValueError(f"Unknown smoothing method: {self.smoothing_method}")
     
-    def _laplace_smoothing(self, context: Tuple[int, ...], next_token_id: int, params: Dict[str, Any]) -> float:
-        """Implement Laplace (additive) smoothing --> implemented with configurable alpha
+    def _laplace_smoothing(self, context: Tuple[int, ...], next_token_id: int) -> float:
+        """Implement Laplace (additive) smoothing.
         
         P(w_n|w_{1:n-1}) = (count(w_{1:n}) + α) / (count(w_{1:n-1}) + α|V|)
         
@@ -281,8 +227,7 @@ class NgramModel(Model):
         :return: Smoothed probability
         :rtype: float
         """
-        # alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
-        alpha = params.get("alpha", DEFAULT_LAPLACE_ALPHA)
+        alpha = self.smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
         
         # Get the ngram order (number of tokens in context + 1)
         order = len(context) + 1
@@ -308,8 +253,8 @@ class NgramModel(Model):
         
         return numerator / max(denominator, EPSILON)
     
-    def _stupid_backoff(self, context: Tuple[int, ...], next_token_id: int, params: Dict[str, Any]) -> float:
-        """Implement Stupid Backoff smoothing -> implemented with configurable alpha
+    def _stupid_backoff(self, context: Tuple[int, ...], next_token_id: int) -> float:
+        """Implement Stupid Backoff smoothing.
         
         S(w_n|w_{1:n-1}) = count(w_{1:n})/count(w_{1:n-1})   if count(w_{1:n}) > 0
                           = λ * S(w_n|w_{2:n-1})              otherwise
@@ -321,8 +266,7 @@ class NgramModel(Model):
         :return: Probability score (not normalized)
         :rtype: float
         """
-        # lambda_val = self.smoothing_params.get("lambda", DEFAULT_BACKOFF_LAMBDA)
-        lambda_val = params.get("lambda", DEFAULT_BACKOFF_LAMBDA)
+        lambda_val = self.smoothing_params.get("lambda", DEFAULT_BACKOFF_LAMBDA)
         discount_factor = 1.0  # Start with no discount
         
         # Start with full context
@@ -353,78 +297,71 @@ class NgramModel(Model):
             discount_factor *= lambda_val
     
     def _get_ngram_count(self, ngram: Tuple[int, ...]) -> int:
-        """Get the count for an n-gram.
-        
-        :param ngram: Tuple of token IDs
-        :type ngram: Tuple[int, ...]
-        :return: Count of the n-gram
-        :rtype: int
-        """
+        """Get the count for an n-gram."""
         order = len(ngram)
         
         if order == 0:
-            return sum(self.unigram_counts.values())  # Total token count
-        elif order == 1:
-            return self.unigram_counts[ngram[0]]
+            # For total token count, we need to sum all unigrams
+            # This is expensive, so we might want to store this separately
+            total_count = 0
+            for token_id in self.vocab:
+                total_count += self.storage.get_ngram_count((token_id,))
+            return total_count
         elif order > self.n:
             logger.warning(f"Requested n-gram order {order} exceeds model order {self.n}")
             return 0
         
-        # For higher order n-grams, use tuple as dictionary key
-        current_dict = self.ngram_counts[order-1]
-        return current_dict.get(ngram, 0)
+        # Get count from memory-mapped storage
+        return self.storage.get_ngram_count(ngram)
+    
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
-        """Update the count for an n-gram.
-        
-        :param ngram: Tuple of token IDs
-        :type ngram: Tuple[int, ...]
-        :param count: Amount to increment by, defaults to 1
-        :type count: int, optional
-        """
+        """Update the count for an n-gram."""
         order = len(ngram)
         
         if order == 0:
             return  # Nothing to update
-        elif order == 1:
-            self.unigram_counts[ngram[0]] += count
-            return
         elif order > self.n:
             logger.warning(f"Attempted to update n-gram order {order} exceeds model order {self.n}")
             return
         
-        # For higher order n-grams, update the corresponding dictionary
-        self.ngram_counts[order-1][ngram] += count
+        # Get current count from memory-mapped storage and add to it
+        current_count = self.storage.get_ngram_count(ngram)
+        new_count = current_count + count
+        self.storage.store_ngram_count(ngram, new_count)
     
     def _save(self):
-        """Save the model to disk."""
+        """Save model metadata to disk. N-gram counts are automatically saved via memory mapping."""
         if not self.trained_model_name:
             raise ValueError("Cannot save model without a trained_model_name")
 
-        # Save model state
+        # Save metadata (not n-gram counts - those are already in memory-mapped file)
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
         model_dir.mkdir(parents=True, exist_ok=True)
-        model_path = model_dir / "ngram_counts.pkl"
         
-        with open(model_path, 'wb') as f:
+        metadata_path = model_dir / "metadata.pkl"
+        with open(metadata_path, 'wb') as f:
             pickle.dump({
-                'ngram_counts': self.ngram_counts,
                 'vocab': self.vocab,
                 'n': self.n,
-                'smoothing_method': self.smoothing_method, # save default smoothing method
-                # 'smoothing_params': self.smoothing_params, --> no need to save params, use defaults
+                'smoothing_method': self.smoothing_method,
+                'smoothing_params': self.smoothing_params,
                 'trained_tokenizer_name': self.trained_tokenizer_name,
                 'dataset_name': self.dataset_name
             }, f)
 
-        # Save configuration
+        # Ensure memory-mapped data is flushed to disk
+        if self.storage:
+            self.storage.flush()
+
+        # Save configuration (keep existing config saving code)
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_path = config_dir / f"{self.trained_model_name}.yaml"
         
         config = {
-            'model_type': self.model_name,  # Changed from model_name to model_type for consistency
+            'model_type': self.model_name,
             'trained_model_name': self.trained_model_name,
-            'dataset_name': self.dataset_name,  # Use the stored dataset_name
+            'dataset_name': self.dataset_name,
             'n': self.n,
             'smoothing_method': self.smoothing_method,
             'tokenizer_type': self.tokenizer_type,
@@ -435,29 +372,36 @@ class NgramModel(Model):
         with open(config_path, 'w', encoding='utf-8') as f:
             yaml.dump(config, f, default_flow_style=False)
 
-        logger.info(f"Model saved to {model_path}")
+        logger.info(f"Model metadata saved to {metadata_path}")
         logger.info(f"Config saved to {config_path}")
-
+        
     def _load(self):
-        """Load the model from disk."""
+        """Load model metadata from disk. N-gram counts are already loaded via memory mapping."""
         if not self.trained_model_name:
             raise ValueError("Cannot load model without a trained_model_name")
 
-        model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
-        if not model_path.exists():
-            raise FileNotFoundError(f"No model file found at {model_path}")
-
-        with open(model_path, 'rb') as f:
-            state = pickle.load(f)
-            self.ngram_counts = state['ngram_counts']
-            self.vocab = state['vocab']
-            self.n = state['n']
-            self.smoothing_method = state['smoothing_method']
-            # self.smoothing_params = state['smoothing_params'] --> no need to load params, use defaults
-            self.trained_tokenizer_name = state['trained_tokenizer_name']
-            self.dataset_name = state['dataset_name']
-
-        logger.info(f"Model loaded from {model_path}")
+        # Load metadata from pickle (we still need vocab, smoothing_params, etc.)
+        model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "metadata.pkl"
+        
+        if model_path.exists():
+            # Load from new metadata file
+            with open(model_path, 'rb') as f:
+                state = pickle.load(f)
+                self.vocab = state['vocab']
+                self.n = state['n']
+                self.smoothing_method = state['smoothing_method']
+                self.smoothing_params = state['smoothing_params']
+                self.trained_tokenizer_name = state['trained_tokenizer_name']
+                self.dataset_name = state['dataset_name']
+            logger.info(f"Model metadata loaded from {model_path}")
+        else:
+            # Try to load from old pickle format for backward compatibility
+            old_model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
+            if old_model_path.exists():
+                logger.info("Loading from legacy pickle format...")
+                self._load_from_legacy_format(old_model_path)
+            else:
+                raise FileNotFoundError(f"No model file found at {model_path} or {old_model_path}")
 
     @classmethod
     def is_available(cls) -> bool:
@@ -469,28 +413,22 @@ class NgramModel(Model):
         """
         return True
 
-    def get_token_probabilities_for_document(self, tokens: list,
-                                            smoothing_method: Optional[str] = None,
-                                            smoothing_params: Optional[Dict[str, Any]] = None) -> list:
+    def get_token_probabilities_for_document(self, tokens: list) -> list:
         """Return a list of probabilities for each token position in the document (ngram logic)."""
         probs = []
         for position in range(1, len(tokens)):
             context_start = max(0, position - (self.n - 1))
             context = tuple(tokens[context_start:position])
             target = tokens[position]
-            prob = self.get_probability(context, target, smoothing_method, smoothing_params)
+            prob = self.get_probability(context, target)
             probs.append(prob)
         return probs
 
-    def score_sentence(self, input_ids: torch.Tensor,
-                      smoothing_method: Optional[str] = None,
-                      smoothing_params: Optional[Dict[str, Any]] = None) -> float:
+    def score_sentence(self, input_ids: torch.Tensor) -> float:
         """Score a complete sentence or document.
         
         :param input_ids: Tensor of token IDs
         :type input_ids: torch.Tensor
-        :param smoothing_method: Optional smoothing method to override the default
-        :param smoothing_params: Optional smoothing parameters to override the default
         :return: Score (negative log likelihood) of the sentence
         :rtype: float
         """
@@ -500,12 +438,12 @@ class NgramModel(Model):
         if len(input_ids) < self.n:
             return float('inf')  # Not enough context to score
         
-        probs = self.get_token_probabilities_for_document(input_ids, smoothing_method, smoothing_params)
+        probs = self.get_token_probabilities_for_document(input_ids)
         log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
         return -np.sum(log_probs)
 
     @classmethod
-    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: Optional[str] = None, max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
+    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
         """Train the model on the provided dataset.
         
         :param dataset_name: The identifier of the dataset to train on 
@@ -514,8 +452,8 @@ class NgramModel(Model):
         :type tokenizer: Tokenizer
         :param n: N-gram size (e.g. 2 for bigram, 3 for trigram)
         :type n: int
-        :param smoothing_method: Optional method for smoothing probabilities
-        :type smoothing_method: Optional[str]
+        :param smoothing_method: Method for smoothing probabilities
+        :type smoothing_method: str
         :param max_vocab_size: Maximum vocabulary size to keep
         :type max_vocab_size: int, optional
         :return: Trained model instance
@@ -539,7 +477,9 @@ class NgramModel(Model):
         
         # Use the tokenizer's vocabulary
         model.vocab = vocab
-        
+        # Initialize storage for training
+        storage_path = Path(cfg.MODEL_PATH) / model.model_name / f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}" / "ngrams.mmap"
+        model.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
         # Count n-grams using the processed tokens
         for i, token_id in enumerate(all_token_ids):
             # Update unigram count
@@ -552,7 +492,7 @@ class NgramModel(Model):
                     model._update_ngram_count(ngram)
         
         # Generate a trained model name with the requested format
-        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{len(model.vocab)}"
+        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
         
         logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
         model._save()
@@ -574,62 +514,6 @@ class NgramModel(Model):
         if self.tokenizer is None:
             self.tokenizer = Tokenizer.from_pretrained(self.trained_tokenizer_name)
 
-    def evaluate(self, dataset_name: str, tokenizer: Tokenizer, 
-               split: str = 'test', train_ratio: float = 0.8, 
-               val_ratio: float = 0.1, seed: int = 42,
-               smoothing_method: Optional[str] = None,
-               smoothing_params: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
-        """Evaluate the n-gram model on a dataset split with optional smoothing parameters.
-        
-        This overrides the base class method to support optional smoothing parameters.
-        """
-        from lm_system.dataset import Dataset, get_document_split
-        
-        dataset = Dataset.get(dataset_name)
-        total_log_likelihood = 0.0
-        total_tokens = 0
-        doc_count = 0
-        split_doc_count = 0
-        
-        logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
-        
-        for doc_id, document in enumerate(dataset):
-            # Check if document belongs to requested split
-            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
-            
-            if doc_split == split:
-                split_doc_count += 1
-                encoding = tokenizer(document)
-                ids = encoding['input_ids'].tolist()
-                tokens = ids[0] if isinstance(ids[0], list) else ids
-                if len(tokens) < 2:
-                    continue
-                # Get a list of probabilities for each token position in the document
-                probs = self.get_token_probabilities_for_document(tokens, smoothing_method, smoothing_params)
-                for prob in probs:
-                    if prob > 0:
-                        total_log_likelihood += np.log(prob + EPSILON)
-                        total_tokens += 1
-            
-            doc_count += 1
-            if doc_count % 1000 == 0:
-                logger.info(f"Processed {doc_count} documents, found {split_doc_count} for '{split}' split")
-        
-        if total_tokens == 0:
-            logger.warning(f"No valid tokens found for evaluation in '{split}' split")
-            return {"perplexity": float('inf'), "avg_log_likelihood": 0.0, "total_tokens": 0}
-            
-        avg_log_likelihood = total_log_likelihood / total_tokens
-        perplexity = np.exp(-avg_log_likelihood)
-        metrics = {
-            'perplexity': perplexity,
-            'avg_log_likelihood': avg_log_likelihood,
-            'total_tokens': total_tokens,
-            'documents': split_doc_count
-        }
-        logger.info(f"Evaluation on {dataset_name} ({split} split): Perplexity = {perplexity:.2f}, Documents = {split_doc_count}")
-        return metrics
-
     @classmethod
     def from_config(cls, config):
         return cls(
@@ -640,6 +524,40 @@ class NgramModel(Model):
             trained_model_name=config.get("trained_model_name"),
             dataset_name=config.get("dataset_name")
         )
+        
+    # Backward compatibility: load from old pickle format
+    def _load_from_legacy_format(self, legacy_path):
+        """Load from old pickle format and convert to memory-mapped storage."""
+        logger.info(f"Converting legacy model from {legacy_path}")
+        
+        with open(legacy_path, 'rb') as f:
+            state = pickle.load(f)
+            self.vocab = state['vocab']
+            self.n = state['n']
+            self.smoothing_method = state['smoothing_method']
+            self.smoothing_params = state['smoothing_params']
+            self.trained_tokenizer_name = state['trained_tokenizer_name']
+            self.dataset_name = state['dataset_name']
+            
+            # Convert old n-gram counts to memory-mapped storage
+            old_ngram_counts = state['ngram_counts']
+            
+            # Initialize storage if not already done
+            if not self.storage:
+                storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
+                self.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
+            
+            # Convert all n-gram counts
+            for order_idx, counts_dict in enumerate(old_ngram_counts):
+                for ngram, count in counts_dict.items():
+                    if isinstance(ngram, int):
+                        # Unigram case
+                        self.storage.store_ngram_count((ngram,), count)
+                    else:
+                        # Higher-order n-gram
+                        self.storage.store_ngram_count(ngram, count)
+            
+            logger.info(f"Converted {len(self.vocab)} vocabulary items to memory-mapped format")
 
 
  
