@@ -66,9 +66,14 @@ class GenerationConfig(BaseModel):
     alpha: float = 0.6 
     history_size: int = 20
     repetition_window: int = 8
-    epetition_threshold: int = 2
+    repetition_threshold: int = 2
     contrastive_duration: int = 5 
     return_patience: int = 3
+    """ Parameters for ngram smoothing methods, e.g. Laplace
+    added to support passing smoothing configuration through the generation pipeline
+    """
+    smoothing_method: Optional[str] = None
+    smoothing_params: Dict[str, Any] = {}
 
 
 @dataclass
@@ -350,8 +355,14 @@ class GreedySampling(SamplingMethod):
         for _ in range(self.generation_config.max_length):
             # Get logits for next token
             with torch.no_grad():
-                outputs = self.model(decoding_history.encodings['input_ids'])
-            
+            # outputs = self.model(decoding_history.encodings['input_ids'])
+                # Pass smoothing parameters from generation config to model
+                smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                outputs = self.model(decoding_history.encodings['input_ids'], 
+                                   smoothing_method=smoothing_method,
+                                   smoothing_params=smoothing_params)
+
             # TODO There should be only one output format
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
                 next_token_logits = outputs[0, -1, :]
@@ -457,11 +468,21 @@ class BeamSearch(SamplingMethod):
         self.live_beams = []
     
     def _score_text(self, text: torch.Tensor):
-        return self.model.score_sentence(text)
+        # Pass smoothing parameters from generation config to model
+        smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+        smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+        return self.model.score_sentence(text, smoothing_method, smoothing_params)
+        # return self.model.score_sentence(text)
 
     def _search(self, beam):
         with torch.no_grad():
-            outputs = self.model(beam[0])
+            # outputs = self.model(beam[0])
+            # Pass smoothing parameters from generation config to model
+            smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+            smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+            outputs = self.model(beam[0], 
+                               smoothing_method=smoothing_method,
+                               smoothing_params=smoothing_params)
 
         # TODO There should be only one output format
         if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
@@ -582,7 +603,13 @@ class ContrastiveSearch(SamplingMethod):
 
             # Get logits for next token
             with torch.no_grad():
-                outputs = self.model(self.decoding_history.encodings['input_ids'])
+                # outputs = self.model(self.decoding_history.encodings['input_ids'])
+                # Pass smoothing parameters from generation config to model
+                smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                outputs = self.model(self.decoding_history.encodings['input_ids'],
+                                   smoothing_method=smoothing_method,
+                                   smoothing_params=smoothing_params)
             
             # TODO There should be only one output format
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]

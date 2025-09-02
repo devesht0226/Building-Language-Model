@@ -92,6 +92,10 @@ class TextGenerationPipeline():
         # This ensures training-inference consistency since models were trained without [START]/[END]
         # prompt_length = len(tokenized_text['input_ids'][0])
 
+        # Get smoothing parameters from generation config if available
+        smoothing_method = getattr(generation_config, 'smoothing_method', None)
+        smoothing_params = getattr(generation_config, 'smoothing_params', {})
+
         if generation_config.strategy == 'beam_search':
             sampler = BeamSearch(
                 model=self.model, 
@@ -120,7 +124,10 @@ class TextGenerationPipeline():
         else:
             sampler = GreedySampling(
                 model=self.model, 
-                generation_config=generation_config)
+                generation_config=generation_config,
+                smoothing_method=smoothing_method,  # Pass smoothing method
+                smoothing_params=smoothing_params   # Pass smoothing params
+                )
         
         output: DecodingHistory = sampler(history)
         out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])

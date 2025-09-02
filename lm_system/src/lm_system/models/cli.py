@@ -26,7 +26,7 @@ def ngram():
 @click.option('--dataset', required=True, help='Dataset to use for training')
 @click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
 @click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
-@click.option('--smoothing', type=str, required=True, help='Smoothing method (laplace or stupid_backoff)')
+@click.option('--smoothing', type=str, default=None, help='Default smoothing method (laplace, stupid_backoff or None)')
 def train(dataset, tokenizer, n, smoothing):
     """Train the Ngram model."""
     # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
@@ -46,7 +46,8 @@ def train(dataset, tokenizer, n, smoothing):
 @ngram.command()
 @click.option('--dataset', required=True, help='Dataset to use for evaluation')
 @click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ngram-2-train-whitespace-laplace-50000)')
-def evaluate(dataset, model_name):
+@click.option('--smoothing', type=str, default=None, help='Override smoothing method at runtime')
+def evaluate(dataset, model_name, smoothing):
     """Evaluate a trained Ngram model."""
     # Check if the model exists by looking at available configs
     available_models = Model.available()
@@ -58,7 +59,7 @@ def evaluate(dataset, model_name):
     model = Model.from_pretrained(model_name)
     
     # Evaluate using the model's own tokenizer
-    metrics = model.evaluate(dataset_name=dataset, tokenizer=model.tokenizer)
+    metrics = model.evaluate(dataset_name=dataset, tokenizer=model.tokenizer, smoothing_method=smoothing)
     
     print(f"Evaluation results for model '{model_name}' on dataset '{dataset}':")
     for metric, value in metrics.items():
