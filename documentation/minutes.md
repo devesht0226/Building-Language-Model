@@ -255,16 +255,25 @@ libraries to look at for rule tokenization:
 
 
 ### TODOs 
+-[x] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+- n-gram smoothing/backoff as selectable parameter
+-[x] memory-map storage backend
+- memory/n-gram storage speed test
+- Good-Turin smoothing
+- do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
+- start and end tokens
+
+
+# Week 36
+- Absent: Asker, Hevin, Aditya?
+
+### TODOs 
 -[ ] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
 -[ ] n-gram smoothing/backoff as selectable parameter
--[ ] memory-map storage backend
--[ ] memory/n-gram storage speed test
+-[ ] memory/n-gram storage speed test + unit tests
 -[ ] Good-Turin smoothing
 -[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
 -[ ] start and end tokens
-
-# Week 36
-- Absent: Asker
 
 
 # Week 37
