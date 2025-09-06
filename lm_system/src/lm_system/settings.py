@@ -79,6 +79,7 @@ class SettingX:
         # Making sure vocab and config directories exist.
         # TOKENIZER_PATH.mkdir(parents=True, exist_ok=True)
         # (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
+        pass
 
     @classmethod
     def vocab_path(cls, tokenizer_name: str) -> Path:
