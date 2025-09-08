@@ -173,9 +173,17 @@ class WhitespaceTokenizer(Tokenizer):
         Tokenize text and return BatchEncoding with input_ids and attention_mask.
         If add_special_tokens is True, adds [START] and [END] markers (defaults to False for training-inference consistency).
         """
-        text_path = Path(text)
-        if text_path.is_file():
-            text = text_path.read_text(encoding="utf-8")
+        # text_path = Path(text)
+        # if text_path.is_file():
+        #     text = text_path.read_text(encoding="utf-8")
+        if len(text) < 500 and '\n' not in text:
+            try:
+                text_path = Path(text)
+                if text_path.is_file():
+                    text = text_path.read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                # If path operations fail, treat as regular text
+                pass
 
         tokens = self._tokenize(text)
         if add_special_tokens:
