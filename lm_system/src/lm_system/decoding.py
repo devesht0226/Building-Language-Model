@@ -355,13 +355,17 @@ class GreedySampling(SamplingMethod):
         for _ in range(self.generation_config.max_length):
             # Get logits for next token
             with torch.no_grad():
-            # outputs = self.model(decoding_history.encodings['input_ids'])
-                # Pass smoothing parameters from generation config to model
-                smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
-                outputs = self.model(decoding_history.encodings['input_ids'], 
-                                   smoothing_method=smoothing_method,
-                                   smoothing_params=smoothing_params)
+                # Check if this is an NGramModel that can use smoothing parameters
+                if hasattr(self.model, 'smoothing_method'):
+                    # Pass smoothing parameters from generation config to model
+                    smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+                    smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                    outputs = self.model(decoding_history.encodings['input_ids'], 
+                                       smoothing_method=smoothing_method,
+                                       smoothing_params=smoothing_params)
+                else:
+                    # For other models (FFNN, RNN, etc.) that don't use smoothing
+                    outputs = self.model(decoding_history.encodings['input_ids'])
 
             # TODO There should be only one output format
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
@@ -468,21 +472,29 @@ class BeamSearch(SamplingMethod):
         self.live_beams = []
     
     def _score_text(self, text: torch.Tensor):
-        # Pass smoothing parameters from generation config to model
-        smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-        smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
-        return self.model.score_sentence(text, smoothing_method, smoothing_params)
-        # return self.model.score_sentence(text)
-
-    def _search(self, beam):
-        with torch.no_grad():
-            # outputs = self.model(beam[0])
+        # Check if this is an NGramModel that can use smoothing parameters
+        if hasattr(self.model, 'smoothing_method'):
             # Pass smoothing parameters from generation config to model
             smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
             smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
-            outputs = self.model(beam[0], 
-                               smoothing_method=smoothing_method,
-                               smoothing_params=smoothing_params)
+            return self.model.score_sentence(text, smoothing_method, smoothing_params)
+        else:
+            # For other models that don't use smoothing
+            return self.model.score_sentence(text)
+
+    def _search(self, beam):
+        with torch.no_grad():
+            # Check if this is an NGramModel that can use smoothing parameters
+            if hasattr(self.model, 'smoothing_method'):
+                # Pass smoothing parameters from generation config to model
+                smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                outputs = self.model(beam[0], 
+                                   smoothing_method=smoothing_method,
+                                   smoothing_params=smoothing_params)
+            else:
+                # For other models that don't use smoothing
+                outputs = self.model(beam[0])
 
         # TODO There should be only one output format
         if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
@@ -603,13 +615,17 @@ class ContrastiveSearch(SamplingMethod):
 
             # Get logits for next token
             with torch.no_grad():
-                # outputs = self.model(self.decoding_history.encodings['input_ids'])
-                # Pass smoothing parameters from generation config to model
-                smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
-                outputs = self.model(self.decoding_history.encodings['input_ids'],
-                                   smoothing_method=smoothing_method,
-                                   smoothing_params=smoothing_params)
+                # Check if this is an NGramModel that can use smoothing parameters
+                if hasattr(self.model, 'smoothing_method'):
+                    # Pass smoothing parameters from generation config to model
+                    smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
+                    smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                    outputs = self.model(self.decoding_history.encodings['input_ids'],
+                                       smoothing_method=smoothing_method,
+                                       smoothing_params=smoothing_params)
+                else:
+                    # For other models that don't use smoothing
+                    outputs = self.model(self.decoding_history.encodings['input_ids'])
             
             # TODO There should be only one output format
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
