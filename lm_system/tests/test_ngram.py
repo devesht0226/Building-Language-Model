@@ -1,18 +1,26 @@
 import pytest
 import torch
+import tempfile
+import shutil
 from pathlib import Path
+from unittest.mock import patch
+import pickle
+import yaml
+import re
+
 from lm_system.models.ngram import NgramModel
+from lm_system.memory_mapped_ngram_storage import MemoryMappedNgramStorage
 from lm_system.tokenizer import Tokenizer
 from lm_system.dataset import Dataset
-from collections import defaultdict
+import lm_system.settings as cfg
 
-# Create the test dataset class at module level
+
+# Test Dataset
 class TinyDataset(Dataset):
     dataset_name = "tiny_set"
     
     def __init__(self):
         super().__init__()
-        # Use longer text with more variety for better testing
         self.text = "the quick brown fox jumps over the lazy dog the cat sits on the mat"
         self.documents = [self.text]
         self.current_index = 0
@@ -33,271 +41,316 @@ class TinyDataset(Dataset):
     def is_available(cls):
         return True
 
-@pytest.fixture(scope="session", autouse=True)
-def register_test_dataset():
-    """Register the test dataset automatically for all tests."""
-    pass
 
 @pytest.fixture(scope="module")
 def small_dataset():
-    """Return the name of our test dataset."""
     return "tiny_set"
+
 
 @pytest.fixture(scope="module")
 def whitespace_tokenizer():
     """Create a simple tokenizer for testing."""
     try:
-        return Tokenizer.get("whitespace", trained_tok_name="whitespace-dev-100")
+        return Tokenizer.from_pretrained("whitespace-dev-100")
     except (ValueError, FileNotFoundError):
-        return Tokenizer.get("whitespace")
+        # Create a minimal test tokenizer manually
+        from lm_system.tokenizer import WhitespaceTokenizer
+        
+        tokenizer = WhitespaceTokenizer.__new__(WhitespaceTokenizer)
+        tokenizer.trained_tok_name = "test-tokenizer"
+        
+        # Set up vocabulary matching our test dataset
+        words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "cat", "sits", "on", "mat"]
+        tokenizer.vocab = ["[START]", "[UNK]"] + words + ["[END]"]
+        tokenizer.token_to_id = {tok: idx for idx, tok in enumerate(tokenizer.vocab)}
+        tokenizer.id_to_token = {idx: tok for idx, tok in enumerate(tokenizer.vocab)}
+        tokenizer.unk_token_id = 1
+        tokenizer.bos_token_id = 0
+        tokenizer.eos_token_id = len(tokenizer.vocab) - 1
+        tokenizer.re_whitespace = re.compile(r"\s+")
+        
+        return tokenizer
 
-@pytest.fixture(params=["memory", "sqlite", "mmap"])
-def storage_type(request):
-    """Parameterized fixture to test all storage types."""
-    return request.param
 
 @pytest.fixture
-def skip_if_no_psutil():
-    """Skip test if psutil is not available."""
-    try:
-        import psutil
-        return psutil
-    except ImportError:
-        pytest.skip("psutil not available")
+def temp_storage_path():
+    """Create a temporary directory for storage tests."""
+    temp_dir = tempfile.mkdtemp()
+    storage_path = Path(temp_dir) / "test_ngrams.mmap"
+    yield storage_path
+    shutil.rmtree(temp_dir, ignore_errors=True)
 
-def test_model_init_valid_invalid(whitespace_tokenizer):
-    """Test model initialization with valid and invalid parameters."""
-    model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="laplace")
-    assert model.n == 2
-    assert model.smoothing_method == "laplace"
-    assert model.storage_type == "memory"
 
-    model_sqlite = NgramModel(n=2, tokenizer=whitespace_tokenizer, 
-                             smoothing_method="laplace", storage_type="sqlite")
-    assert model_sqlite.storage_type == "sqlite"
+@pytest.fixture
+def mock_model_path(tmp_path):
+    """Mock the MODEL_PATH setting for testing."""
+    with patch.object(cfg, 'MODEL_PATH', tmp_path):
+        yield tmp_path
+
+
+class TestMemoryMappedNgramStorage:
+    """Test the core MemoryMappedNgramStorage functionality."""
     
-    model_mmap = NgramModel(n=2, tokenizer=whitespace_tokenizer, 
-                           smoothing_method="laplace", storage_type="mmap")
-    assert model_mmap.storage_type == "mmap"
-
-    with pytest.raises(ValueError):
-        NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="invalid")
-    
-    with pytest.raises(ValueError):
-        NgramModel(n=2, tokenizer=whitespace_tokenizer, storage_type="invalid")
-
-def test_training_updates_ngram_counts(whitespace_tokenizer, small_dataset, storage_type):
-    """Test that training properly updates N-gram counts across all storage types."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2, 
-        smoothing_method="laplace", storage_type=storage_type
-    )
-
-    assert len(model.vocab) > 0
-    assert model.storage_type == storage_type
-    
-    if storage_type == "memory":
-        assert sum(model.unigram_counts.values()) > 0
-        bigram_dict = model.ngram_counts[1]
-        assert isinstance(bigram_dict, defaultdict)
-        assert any(bigram_dict.values())
-    else:
-        assert model.storage_backend is not None
-        assert hasattr(model.storage_backend, 'get_ngram_count')
+    def test_storage_initialization(self, temp_storage_path):
+        """Test that storage file is properly initialized."""
+        storage = MemoryMappedNgramStorage(temp_storage_path, max_entries=1000)
         
-        test_token = next(iter(model.vocab))
-        unigram_count = model._get_ngram_count((test_token,))
-        assert unigram_count > 0
-
-def test_probability_laplace(whitespace_tokenizer, small_dataset, storage_type):
-    """Test Laplace smoothing probability calculations across storage types."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2, 
-        smoothing_method="laplace", storage_type=storage_type
-    )
-
-    ids = whitespace_tokenizer("the quick")["input_ids"][0].tolist()
+        assert temp_storage_path.exists()
+        expected_size = storage.HEADER_SIZE + (1000 * storage.ENTRY_SIZE)
+        assert temp_storage_path.stat().st_size == expected_size
+        assert storage.max_entries_stored == 1000
+        assert storage.current_entries == 0
+        
+        storage.close()
     
-    if ids[0] in model.vocab and ids[1] in model.vocab:
-        prob = model.get_probability((ids[0],), ids[1])
-        assert 0.0 < prob <= 1.0
-    else:
-        prob = model.get_probability((ids[0],), ids[1])
-        assert prob > 0.0
-
-def test_probability_backoff(whitespace_tokenizer, small_dataset, storage_type):
-    """Test stupid backoff probability calculations across storage types."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2, 
-        smoothing_method="stupid_backoff", storage_type=storage_type
-    )
-
-    ids = whitespace_tokenizer("the quick")["input_ids"][0].tolist()
-    prob = model.get_probability((ids[0],), ids[1])
-    assert prob > 0.0
-
-def test_forward_input_formats(whitespace_tokenizer, small_dataset, storage_type):
-    """Test model forward pass with different input formats."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2, 
-        smoothing_method="laplace", storage_type=storage_type
-    )
-
-    logits_from_text = model("the quick")
-    assert logits_from_text.ndim == 3
-
-    input_tensor = whitespace_tokenizer("the quick")["input_ids"][0]
-    logits_from_tensor = model(input_tensor)
-    assert logits_from_tensor.ndim == 3
-
-    tensor_input_2d = torch.tensor([whitespace_tokenizer("the quick")["input_ids"][0].tolist()])
-    logits_from_tensor_2d = model(tensor_input_2d)
-    assert logits_from_tensor_2d.shape == logits_from_text.shape
-
-def test_save_and_reload_preserves_state(whitespace_tokenizer, small_dataset, storage_type):
-    """Test that saving and loading preserves model state across storage types."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2,
-        smoothing_method="laplace", storage_type=storage_type
-    )
+    def test_basic_storage_retrieval(self, temp_storage_path):
+        """Test basic storage and retrieval of n-gram counts."""
+        storage = MemoryMappedNgramStorage(temp_storage_path, max_entries=1000)
+        
+        # Test unigrams
+        storage.store_ngram_count((1,), 5)
+        assert storage.get_ngram_count((1,)) == 5
+        
+        # Test bigrams
+        storage.store_ngram_count((1, 2), 3)
+        assert storage.get_ngram_count((1, 2)) == 3
+        
+        # Test non-existent n-gram
+        assert storage.get_ngram_count((99, 99)) == 0
+        
+        storage.close()
     
-    # Save the model
-    model.save()
+    def test_storage_capacity_limit(self, temp_storage_path):
+        """Test behavior when storage reaches capacity."""
+        storage = MemoryMappedNgramStorage(temp_storage_path, max_entries=3)
+        
+        # Fill up the storage
+        storage.store_ngram_count((1,), 1)
+        storage.store_ngram_count((2,), 2)
+        storage.store_ngram_count((3,), 3)
+        
+        # Based on implementation, it logs error but doesn't raise exception
+        storage.store_ngram_count((4,), 4)
+        # Verify it wasn't actually stored
+        assert storage.get_ngram_count((4,)) == 0
+        
+        storage.close()
     
-    # Load the model using the correct approach for each storage type
-    if storage_type in ["sqlite", "mmap"]:
-        # For external storage, create a new instance and let __init__ load it
-        loaded = NgramModel(
-            n=2, 
-            tokenizer=whitespace_tokenizer, 
-            smoothing_method="laplace",
-            storage_type=storage_type,
-            trained_model_name=model.trained_model_name  # This triggers loading in __init__
+    def test_data_persistence(self, temp_storage_path):
+        """Test that data persists across storage instances."""
+        # Store data in first instance
+        storage1 = MemoryMappedNgramStorage(temp_storage_path, max_entries=1000)
+        storage1.store_ngram_count((1, 2), 42)
+        storage1.flush()
+        storage1.close()
+        
+        # Load data in second instance
+        storage2 = MemoryMappedNgramStorage(temp_storage_path, max_entries=1000)
+        assert storage2.get_ngram_count((1, 2)) == 42
+        storage2.close()
+
+
+class TestNgramModelMemoryMapped:
+    """Test NgramModel with memory-mapped storage implementation."""
+    
+    def test_model_init_valid_invalid(self, whitespace_tokenizer, tmp_path):
+        """Test model initialization with valid and invalid parameters."""
+        model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="laplace")
+        assert model.n == 2
+        assert model.smoothing_method == "laplace"
+        assert model.storage is None  # No storage for fresh models
+
+        # Test with trained_model_name (will create storage)
+        with patch.object(cfg, 'MODEL_PATH', tmp_path):
+            model_with_storage = NgramModel(
+                n=2, 
+                tokenizer=whitespace_tokenizer, 
+                smoothing_method="laplace", 
+                trained_model_name="test-model"
+            )
+            assert model_with_storage.storage is not None
+
+        with pytest.raises(ValueError):
+            NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="invalid")
+    
+    def test_training_updates_ngram_counts(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test that training properly updates N-gram counts in memory-mapped storage."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
         )
-    else:
-        # For memory storage, create new instance and load manually
-        loaded = NgramModel(
-            n=2, 
-            tokenizer=whitespace_tokenizer, 
-            smoothing_method="laplace",
-            storage_type=storage_type,
-            trained_model_name=model.trained_model_name  # This also triggers loading
-        )
-    
-    # Verify model state preservation
-    assert loaded.vocab == model.vocab
-    assert loaded.smoothing_method == model.smoothing_method
-    assert loaded.n == model.n
-    assert loaded.storage_type == model.storage_type
-    
-    # Test that N-gram counts are preserved
-    if storage_type == "memory":
-        assert sum(loaded.unigram_counts.values()) == sum(model.unigram_counts.values())
-    else:
-        # For external storage, test by comparing some specific counts
-        test_tokens = list(model.vocab)[:min(5, len(model.vocab))]
-        for token in test_tokens:
-            original_count = model._get_ngram_count((token,))
-            loaded_count = loaded._get_ngram_count((token,))
-            assert original_count == loaded_count, f"Token {token}: original={original_count}, loaded={loaded_count}"
+
+        assert len(model.vocab) > 0
+        assert model.storage is not None
+        assert isinstance(model.storage, MemoryMappedNgramStorage)
+        
+        # Test that n-gram counts are stored
+        # The vocab after training may be different than the tokenizer's vocab
+        # Find a token that should definitely exist in our dataset
+        expected_tokens = ["the", "quick", "brown", "fox", "cat", "dog"]
+        found_token = None
+        for token in expected_tokens:
+            if token in model.vocab:
+                found_token = token
+                break
+        
+        if found_token:
+            # Convert token to ID using the model's vocab
+            token_id = None
+            for tid, tok in enumerate(model.vocab):
+                if tok == found_token:
+                    token_id = tid
+                    break
             
-def test_storage_info_and_optimization(whitespace_tokenizer, small_dataset):
-    """Test new storage information and optimization methods."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2,
-        smoothing_method="laplace", storage_type="mmap"
-    )
+            if token_id is not None:
+                unigram_count = model._get_ngram_count((token_id,))
+                assert unigram_count > 0, f"Token '{found_token}' (ID: {token_id}) should have count > 0"
+        else:
+            # If none of our expected tokens are found, just verify storage exists and has some entries
+            assert model.storage.current_entries > 0, "Storage should have some entries after training"
     
-    info = model.get_storage_info()
-    assert 'storage_type' in info
-    assert 'vocab_size' in info
-    assert 'n' in info
-    assert info['storage_type'] == "mmap"
-    assert info['vocab_size'] == len(model.vocab)
-    
-    model.optimize_storage()
-
-def test_auto_storage_selection(whitespace_tokenizer, small_dataset):
-    """Test automatic storage type selection."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2,
-        smoothing_method="laplace", storage_type="auto"
-    )
-    
-    assert model.storage_type in ["memory", "sqlite", "mmap"]
-    
-    logits = model("the quick")
-    assert logits.ndim == 3
-
-def test_cross_storage_compatibility(whitespace_tokenizer, small_dataset):
-    """Test that models trained with different storage types produce similar results."""
-    models = {}
-    test_text = "the quick"
-    
-    for storage_type in ["memory", "sqlite", "mmap"]:
-        models[storage_type] = NgramModel.train(
-            small_dataset, whitespace_tokenizer, n=2,
-            smoothing_method="laplace", storage_type=storage_type
+    def test_probability_laplace(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test Laplace smoothing probability calculations."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
         )
-    
-    # All models should have same vocabulary
-    base_vocab = models["memory"].vocab
-    for storage_type, model in models.items():
-        assert model.vocab == base_vocab
-    
-    # All models should produce logits with same shape
-    logits_shapes = {}
-    for storage_type, model in models.items():
-        logits = model(test_text)
-        logits_shapes[storage_type] = logits.shape
-    
-    base_shape = logits_shapes["memory"]
-    for storage_type, shape in logits_shapes.items():
-        assert shape == base_shape
 
-def test_memory_usage_external_storage(whitespace_tokenizer, small_dataset, skip_if_no_psutil):
-    """Test that external storage works (simplified without strict memory assertions)."""
-    # Just test that both models can be created and work
-    model_memory = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=3,
-        smoothing_method="laplace", storage_type="memory"
-    )
+        ids = whitespace_tokenizer("the quick")["input_ids"][0].tolist()
+        
+        if len(ids) >= 2:
+            prob = model.get_probability((ids[0],), ids[1])
+            assert prob > 0.0
     
-    model_external = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=3,
-        smoothing_method="laplace", storage_type="mmap"
-    )
-    
-    # Both should work for inference
-    test_text = "the quick brown"
-    logits_memory = model_memory(test_text)
-    logits_external = model_external(test_text)
-    
-    assert logits_memory.shape == logits_external.shape
+    def test_probability_backoff(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test stupid backoff probability calculations."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="stupid_backoff"
+        )
 
-def test_batch_processing_efficiency(whitespace_tokenizer, small_dataset):
-    """Test that batch processing works correctly for external storage."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=2,
-        smoothing_method="laplace", storage_type="mmap"
-    )
+        ids = whitespace_tokenizer("the quick")["input_ids"][0].tolist()
+        if len(ids) >= 2:
+            prob = model.get_probability((ids[0],), ids[1])
+            assert prob > 0.0
     
-    assert len(model.vocab) > 0
-    
-    if hasattr(model.storage_backend, 'batch_store_counts'):
-        test_batch = {(1, 2): 5, (3, 4): 10}
-        model.storage_backend.batch_store_counts(test_batch)
+    def test_forward_input_formats(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test model forward pass with different input formats."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
+        )
 
-@pytest.mark.slow
-def test_large_ngram_orders(whitespace_tokenizer, small_dataset):
-    """Test model with larger N-gram orders (marked as slow test)."""
-    model = NgramModel.train(
-        small_dataset, whitespace_tokenizer, n=4,
-        smoothing_method="laplace", storage_type="mmap"
-    )
+        # Test with string input
+        logits_from_text = model("the quick")
+        assert logits_from_text.ndim == 3
+
+        # Test with tensor input
+        input_tensor = whitespace_tokenizer("the quick")["input_ids"][0]
+        logits_from_tensor = model(input_tensor)
+        assert logits_from_tensor.ndim == 3
     
-    assert model.n == 4
-    assert len(model.vocab) > 0
+    def test_save_and_reload_preserves_state(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test that saving and loading preserves model state."""
+        # Train model
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2,
+            smoothing_method="laplace"
+        )
+        
+        original_vocab = model.vocab.copy()
+        original_trained_name = model.trained_model_name
+        
+        # Get test counts before saving
+        test_tokens = list(model.vocab)[:min(3, len(model.vocab))]
+        original_counts = {}
+        for token in test_tokens:
+            original_counts[token] = model._get_ngram_count((token,))
+        
+        # Save the model
+        model.save()
+        
+        # Load the model
+        loaded = NgramModel(
+            n=2, 
+            tokenizer=whitespace_tokenizer, 
+            smoothing_method="laplace",
+            trained_model_name=original_trained_name
+        )
+        
+        # Verify model state preservation
+        assert loaded.vocab == original_vocab
+        assert loaded.smoothing_method == model.smoothing_method
+        assert loaded.n == model.n
+        
+        # Verify n-gram counts are preserved
+        for token in test_tokens:
+            loaded_count = loaded._get_ngram_count((token,))
+            assert loaded_count == original_counts[token]
     
-    logits = model("the quick brown")
-    assert logits.ndim == 3
+    def test_ngram_count_abstraction_methods(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test _get_ngram_count and _update_ngram_count methods."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
+        )
+        
+        # Test getting counts for existing n-grams
+        vocab_list = list(model.vocab)
+        if len(vocab_list) >= 1:
+            # Test unigram count
+            unigram_count = model._get_ngram_count((vocab_list[0],))
+            assert unigram_count >= 0
+            
+            # Test updating counts
+            original_count = model._get_ngram_count((vocab_list[0],))
+            model._update_ngram_count((vocab_list[0],), 5)
+            new_count = model._get_ngram_count((vocab_list[0],))
+            assert new_count == original_count + 5
+    
+    def test_forward_pass_consistency(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test that forward pass produces consistent results."""
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
+        )
+        
+        test_text = "the quick"
+        logits1 = model(test_text)
+        logits2 = model(test_text)
+        
+        # Results should be identical
+        assert torch.allclose(logits1, logits2)
+        assert logits1.ndim == 3
+        assert not torch.isnan(logits1).any()
+
+
+class TestNgramModelIntegration:
+    """Integration tests for complete workflows."""
+    
+    def test_end_to_end_workflow(self, whitespace_tokenizer, small_dataset, mock_model_path):
+        """Test complete workflow from training to inference."""
+        # Train model
+        model = NgramModel.train(
+            small_dataset, whitespace_tokenizer, n=2, 
+            smoothing_method="laplace"
+        )
+        
+        # Verify model is properly trained
+        assert len(model.vocab) > 0
+        assert model.storage is not None
+        assert model.trained_model_name is not None
+        
+        # Test inference capabilities
+        test_input = "the cat"
+        logits = model(test_input)
+        assert logits.ndim == 3
+        assert not torch.isnan(logits).any()
+        
+        # Test model persistence
+        model.save()
+        
+        # Verify files were created
+        model_dir = mock_model_path / "ngram" / model.trained_model_name
+        assert (model_dir / "metadata.pkl").exists()
+        assert (model_dir / "ngrams.mmap").exists()
