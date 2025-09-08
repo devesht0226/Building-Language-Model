@@ -114,7 +114,7 @@ class NgramModel(Model):
         # Initialize memory-mapped storage if we have a trained model name
         if self.trained_model_name is not None:
             storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
-            self.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
+            self.storage = MemoryMappedNgramStorage(storage_path, max_entries=10_000_000)
         else:
             # For models being created fresh, we'll initialize storage later during training
             self.storage = None
