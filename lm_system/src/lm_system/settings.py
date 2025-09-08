@@ -8,20 +8,20 @@ settings = yaml.load(open(Path(__file__).parent / "settings.yaml"), yaml.Loader)
 BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[2]))
 # This directory should containt one directory for every dataset, and nothing else
 DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[2] / "datasets"))
-# DATA_PATH.mkdir(exist_ok=True, parents=True)
+DATA_PATH.mkdir(exist_ok=True, parents=True)
 RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[2])) / "resources"
-# RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
+RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
 FASTTEXT_MODEL = 'cc.en.300.bin'  # TODO move to settings.yaml
 
 MODEL_PATH = BASE_PATH / 'generated' / 'models'
-# MODEL_PATH.mkdir(exist_ok=True, parents=True)
+MODEL_PATH.mkdir(exist_ok=True, parents=True)
 
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
-# TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
+TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
 
 # Centralized Logging Configuration
 LOG_DIR = BASE_PATH / 'logs'
-# LOG_DIR.mkdir(exist_ok=True, parents=True)
+LOG_DIR.mkdir(exist_ok=True, parents=True)
 
 
 ### Networking
@@ -55,7 +55,7 @@ def setup_logging():
     logger = logging.getLogger(__name__)
     logger.info(f"Centralized logging system initialized. All logs saved to: {main_log_file}")
 
-# setup_logging()
+setup_logging()
 
 def get_logger(name):
     """Get a configured logger for any module.
