@@ -87,7 +87,7 @@ class NgramModel(Model):
         smoothing_method: str = "laplace",
         trained_model_name: Optional[str] = None,
         dataset_name: Optional[str] = None,
-        storage_type: str = "mmap"  # Add this parameter
+        storage_type: str = "mmap"  # "mmap" for memory-mapped, "memory" for in-memory
     ):
         if tokenizer is None:
             if tokenizer_type is not None and trained_tokenizer_name is not None:
@@ -104,7 +104,7 @@ class NgramModel(Model):
         self.smoothing_method = smoothing_method
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
-        self.storage_type = storage_type  # Store the storage type
+        self.storage_type = storage_type 
         
         # Set fixed smoothing parameters
         if smoothing_method == LAPLACE_SMOOTHING:
@@ -245,7 +245,7 @@ class NgramModel(Model):
         
         # Get the ngram order (number of tokens in context + 1)
         order = len(context) + 1
-        order = min(order, self.n)  # Cap at max n-gram size
+        order = min(order, self.n) 
         
         if order == 1:
             # Unigram case (no context)
