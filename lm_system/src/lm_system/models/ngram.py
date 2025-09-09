@@ -24,6 +24,9 @@ Features:
 import pickle
 import json
 import yaml
+import time
+import psutil
+import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Any, List
@@ -83,7 +86,8 @@ class NgramModel(Model):
         trained_tokenizer_name: Optional[str] = None,
         smoothing_method: str = "laplace",
         trained_model_name: Optional[str] = None,
-        dataset_name: Optional[str] = None
+        dataset_name: Optional[str] = None,
+        storage_type: str = "mmap"  # Add this parameter
     ):
         if tokenizer is None:
             if tokenizer_type is not None and trained_tokenizer_name is not None:
@@ -93,12 +97,15 @@ class NgramModel(Model):
                 tokenizer = tokenizer_class()
             else:
                 raise ValueError("A tokenizer or tokenizer_type must be provided!")
+        
         self.n = n
         self.tokenizer = tokenizer
         self.tokenizer_type = tokenizer.tokenizer_name
         self.smoothing_method = smoothing_method
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
+        self.storage_type = storage_type  # Store the storage type
+        
         # Set fixed smoothing parameters
         if smoothing_method == LAPLACE_SMOOTHING:
             self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
@@ -107,20 +114,24 @@ class NgramModel(Model):
         else:
             raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
                                 f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}")
-        # Initialize data structures for counts
-        # self.ngram_counts = [defaultdict(int) for _ in range(n)]
-        # self.unigram_counts = self.ngram_counts[0]
-        # self.vocab = set()
-        # Initialize data structures for counts
+        
+        # Initialize storage based on type
         self.vocab = set()
-
-        # Initialize memory-mapped storage if we have a trained model name
-        if self.trained_model_name is not None:
-            storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
-            self.storage = MemoryMappedNgramStorage(storage_path, max_entries=10_000_000)
-        else:
-            # For models being created fresh, we'll initialize storage later during training
+        
+        if storage_type == "memory":
+            # In-memory storage (traditional dictionaries)
+            self.ngram_counts = [defaultdict(int) for _ in range(n)]
+            self.unigram_counts = self.ngram_counts[0]
             self.storage = None
+        else:
+            # Memory-mapped storage
+            if self.trained_model_name is not None:
+                storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
+                self.storage = MemoryMappedNgramStorage(storage_path, max_entries=10_000_000)
+            else:
+                self.storage = None
+            self.ngram_counts = None
+
         self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
 
         # If trained_model_name is provided, load the trained model data
@@ -128,7 +139,6 @@ class NgramModel(Model):
             try:
                 self._load()
             except FileNotFoundError:
-                # Model doesn't exist yet - this is fine for new models being trained
                 logger.info(f"Model {self.trained_model_name} not found - will be created during training/saving")
     
     def __call__(self, inputs) -> torch.Tensor:
@@ -304,33 +314,49 @@ class NgramModel(Model):
         order = len(ngram)
         
         if order == 0:
-            # For total token count, we need to sum all unigrams
-            # This is expensive, so we might want to store this separately
-            total_count = 0
-            for token_id in self.vocab:
-                total_count += self.storage.get_ngram_count((token_id,))
-            return total_count
+            if self.storage_type == "memory":
+                return sum(self.unigram_counts.values())
+            else:
+                # For memory-mapped, sum all unigrams
+                total_count = 0
+                for token_id in self.vocab:
+                    total_count += self.storage.get_ngram_count((token_id,))
+                return total_count
         elif order > self.n:
             logger.warning(f"Requested n-gram order {order} exceeds model order {self.n}")
             return 0
         
-        # Get count from memory-mapped storage
-        return self.storage.get_ngram_count(ngram)
+        if self.storage_type == "memory":
+            # Use in-memory dictionaries
+            if order == 1:
+                return self.unigram_counts.get(ngram[0], 0)
+            else:
+                return self.ngram_counts[order-1].get(ngram, 0)
+        else:
+            # Use memory-mapped storage
+            return self.storage.get_ngram_count(ngram)
     
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
         """Update the count for an n-gram."""
         order = len(ngram)
         
         if order == 0:
-            return  # Nothing to update
+            return
         elif order > self.n:
             logger.warning(f"Attempted to update n-gram order {order} exceeds model order {self.n}")
             return
         
-        # Get current count from memory-mapped storage and add to it
-        current_count = self.storage.get_ngram_count(ngram)
-        new_count = current_count + count
-        self.storage.store_ngram_count(ngram, new_count)
+        if self.storage_type == "memory":
+            # Update in-memory dictionaries
+            if order == 1:
+                self.unigram_counts[ngram[0]] += count
+            else:
+                self.ngram_counts[order-1][ngram] += count
+        else:
+            # Update memory-mapped storage
+            current_count = self.storage.get_ngram_count(ngram)
+            new_count = current_count + count
+            self.storage.store_ngram_count(ngram, new_count)
     
     def _save(self):
         """Save model metadata to disk. N-gram counts are automatically saved via memory mapping."""
@@ -379,11 +405,11 @@ class NgramModel(Model):
         logger.info(f"Config saved to {config_path}")
         
     def _load(self):
-        """Load model metadata from disk. N-gram counts are already loaded via memory mapping."""
+        """Load model metadata from disk."""
         if not self.trained_model_name:
             raise ValueError("Cannot load model without a trained_model_name")
 
-        # Load metadata from pickle (we still need vocab, smoothing_params, etc.)
+        # First try to load metadata.pkl (new format)
         model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "metadata.pkl"
         
         if model_path.exists():
@@ -398,13 +424,71 @@ class NgramModel(Model):
                 self.dataset_name = state['dataset_name']
             logger.info(f"Model metadata loaded from {model_path}")
         else:
-            # Try to load from old pickle format for backward compatibility
+            # Try to load from old pickle format for in-memory models
             old_model_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngram_counts.pkl"
             if old_model_path.exists():
-                logger.info("Loading from legacy pickle format...")
-                self._load_from_legacy_format(old_model_path)
+                logger.info("Loading from in-memory pickle format...")
+                with open(old_model_path, 'rb') as f:
+                    state = pickle.load(f)
+                    self.vocab = state['vocab']
+                    self.n = state['n']
+                    self.smoothing_method = state['smoothing_method']
+                    self.smoothing_params = state['smoothing_params']
+                    self.trained_tokenizer_name = state['trained_tokenizer_name']
+                    self.dataset_name = state['dataset_name']
+                    
+                    # Load the n-gram counts for in-memory models
+                    if self.storage_type == "memory":
+                        self.ngram_counts = state['ngram_counts']
+                        self.unigram_counts = self.ngram_counts[0]
             else:
                 raise FileNotFoundError(f"No model file found at {model_path} or {old_model_path}")
+
+            
+    def _save_memory_format(self):
+        """Save in-memory model using pickle format."""
+        if not self.trained_model_name:
+            raise ValueError("Cannot save model without a trained_model_name")
+
+        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Save as pickle (like old format)
+        model_path = model_dir / "ngram_counts.pkl"
+        with open(model_path, 'wb') as f:
+            pickle.dump({
+                'ngram_counts': self.ngram_counts,
+                'vocab': self.vocab,
+                'n': self.n,
+                'smoothing_method': self.smoothing_method,
+                'smoothing_params': self.smoothing_params,
+                'trained_tokenizer_name': self.trained_tokenizer_name,
+                'dataset_name': self.dataset_name,
+                'storage_type': self.storage_type
+            }, f)
+
+        # Save configuration
+        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        config_path = config_dir / f"{self.trained_model_name}.yaml"
+        
+        config = {
+            'model_type': self.model_name,
+            'trained_model_name': self.trained_model_name,
+            'dataset_name': self.dataset_name,
+            'n': self.n,
+            'smoothing_method': self.smoothing_method,
+            'tokenizer_type': self.tokenizer_type,
+            'trained_tokenizer_name': self.trained_tokenizer_name,
+            'vocab_size': len(self.vocab),
+            'storage_type': self.storage_type
+        }
+        
+        with open(config_path, 'w', encoding='utf-8') as f:
+            yaml.dump(config, f, default_flow_style=False)
+
+        logger.info(f"In-memory model saved to {model_path}")
+        logger.info(f"Config saved to {config_path}")
 
     @classmethod
     def is_available(cls) -> bool:
@@ -445,181 +529,119 @@ class NgramModel(Model):
         log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
         return -np.sum(log_probs)
 
-    # @classmethod
-    # def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-    #     """Train the model on the provided dataset.
-        
-    #     :param dataset_name: The identifier of the dataset to train on 
-    #     :type dataset_name: str
-    #     :param tokenizer: An instance of the Tokenizer class to use for tokenization
-    #     :type tokenizer: Tokenizer
-    #     :param n: N-gram size (e.g. 2 for bigram, 3 for trigram)
-    #     :type n: int
-    #     :param smoothing_method: Method for smoothing probabilities
-    #     :type smoothing_method: str
-    #     :param max_vocab_size: Maximum vocabulary size to keep
-    #     :type max_vocab_size: int, optional
-    #     :return: Trained model instance
-    #     :rtype: NgramModel
-    #     """
-    #     # Create a new instance of the model
-    #     model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
-        
-    #     logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
-        
-    #     # Store the trained tokenizer name if available
-    #     model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
-        
-    #     # Use the centralized data preparation function
-    #     all_token_ids, vocab_size, vocab = data_preparation(
-    #         dataset_name=dataset_name,
-    #         tokenizer=tokenizer,
-    #         model_type="ngram",
-    #         max_vocab_size=max_vocab_size
-    #     )
-        
-    #     # Use the tokenizer's vocabulary
-    #     model.vocab = vocab
-    #     # Initialize storage for training
-    #     storage_path = Path(cfg.MODEL_PATH) / model.model_name / f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}" / "ngrams.mmap"
-    #     model.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
-    #     # Count n-grams using the processed tokens
-    #     for i, token_id in enumerate(all_token_ids):
-    #         # Update unigram count
-    #         model._update_ngram_count((token_id,))
-            
-    #         # Update higher-order n-gram counts
-    #         for order in range(2, model.n + 1):
-    #             if i >= order - 1:
-    #                 ngram = tuple(all_token_ids[i-(order-1):i+1])
-    #                 model._update_ngram_count(ngram)
-        
-    #     # Generate a trained model name with the requested format
-    #     model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
-        
-    #     logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
-    #     model._save()
-        
-    #     return model
     
     
-@classmethod
-def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", 
+    @classmethod
+    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", 
           max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE, storage_type: str = "mmap"):
-    """Train the model on the provided dataset with timing instrumentation.
-    
-    :param storage_type: "mmap" for memory-mapped storage, "memory" for in-memory storage
-    """
-    
-    # Get process for memory monitoring
-    process = psutil.Process(os.getpid())
-    
-    # Overall training start time
-    training_start_time = time.time()
-    initial_memory = process.memory_info().rss / 1024 / 1024  # MB
-    
-    logger.info(f"=== TRAINING BENCHMARK START ===")
-    logger.info(f"Dataset: {dataset_name}, N-gram: {n}, Storage: {storage_type}")
-    logger.info(f"Initial memory usage: {initial_memory:.1f} MB")
-    
-    # Create model instance
-    model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
-    model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
-    
-    # DATA PREPARATION PHASE
-    data_prep_start = time.time()
-    logger.info(f"Starting data preparation...")
-    
-    all_token_ids, vocab_size, vocab = data_preparation(
-        dataset_name=dataset_name,
-        tokenizer=tokenizer,
-        model_type="ngram",
-        max_vocab_size=max_vocab_size
-    )
-    
-    data_prep_time = time.time() - data_prep_start
-    data_prep_memory = process.memory_info().rss / 1024 / 1024
-    logger.info(f"Data preparation completed in {data_prep_time:.2f} seconds")
-    logger.info(f"Memory after data prep: {data_prep_memory:.1f} MB (+{data_prep_memory-initial_memory:.1f} MB)")
-    
-    model.vocab = vocab
-    
-    # STORAGE INITIALIZATION PHASE
-    storage_init_start = time.time()
-    model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
-    
-    if storage_type == "mmap":
-        # Memory-mapped storage
-        storage_path = Path(cfg.MODEL_PATH) / model.model_name / model.trained_model_name / "ngrams.mmap"
-        # Dynamic capacity based on dataset size
-        capacity = max(1_000_000, len(all_token_ids) // 10)  # Rough heuristic
-        model.storage = MemoryMappedNgramStorage(storage_path, max_entries=capacity)
-    else:
-        # In-memory storage (traditional dictionaries)
-        model.ngram_counts = [defaultdict(int) for _ in range(n)]
-        model.storage = None
-    
-    storage_init_time = time.time() - storage_init_start
-    storage_init_memory = process.memory_info().rss / 1024 / 1024
-    logger.info(f"Storage initialization completed in {storage_init_time:.2f} seconds")
-    logger.info(f"Memory after storage init: {storage_init_memory:.1f} MB")
-    
-    # N-GRAM COUNTING PHASE
-    counting_start = time.time()
-    logger.info(f"Starting n-gram counting for {len(all_token_ids):,} tokens...")
-    
-    for i, token_id in enumerate(all_token_ids):
-        # Progress logging every 100k tokens
-        if i % 100000 == 0 and i > 0:
-            current_memory = process.memory_info().rss / 1024 / 1024
-            elapsed = time.time() - counting_start
-            rate = i / elapsed if elapsed > 0 else 0
-            logger.info(f"Processed {i:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+        """Train the model on the provided dataset with timing instrumentation.
         
-        # Update counts based on storage type
+        :param storage_type: "mmap" for memory-mapped storage, "memory" for in-memory storage
+        """
+        
+        # Get process for memory monitoring
+        process = psutil.Process(os.getpid())
+        
+        # Overall training start time
+        training_start_time = time.time()
+        initial_memory = process.memory_info().rss / 1024 / 1024  # MB
+        
+        logger.info(f"TRAINING BENCHMARK STARTED")
+        logger.info(f"Dataset: {dataset_name}, N-gram: {n}, Storage: {storage_type}")
+        logger.info(f"Initial memory usage: {initial_memory:.1f} MB")
+        
+        # Create model instance
+        model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, 
+                    dataset_name=dataset_name, storage_type=storage_type)
+        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        
+        # DATA PREPARATION PHASE
+        data_prep_start = time.time()
+        logger.info(f"Starting data preparation...")
+        
+        all_token_ids, vocab_size, vocab = data_preparation(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            model_type="ngram",
+            max_vocab_size=max_vocab_size
+        )
+        
+        data_prep_time = time.time() - data_prep_start
+        data_prep_memory = process.memory_info().rss / 1024 / 1024
+        logger.info(f"Data preparation completed in {data_prep_time:.2f} seconds")
+        logger.info(f"Memory after data prep: {data_prep_memory:.1f} MB (+{data_prep_memory-initial_memory:.1f} MB)")
+        
+        model.vocab = vocab
+        
+        # STORAGE INITIALIZATION PHASE
+        storage_init_start = time.time()
+        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}-{storage_type}"
+        
         if storage_type == "mmap":
+            # Memory-mapped storage
+            storage_path = Path(cfg.MODEL_PATH) / model.model_name / model.trained_model_name / "ngrams.mmap"
+            capacity = max(1_000_000, len(all_token_ids) // 10)
+            model.storage = MemoryMappedNgramStorage(storage_path, max_entries=capacity)
+            model.ngram_counts = None
+        else:
+            # In-memory storage (traditional dictionaries)
+            model.ngram_counts = [defaultdict(int) for _ in range(n)]
+            model.unigram_counts = model.ngram_counts[0]
+            model.storage = None
+        
+        storage_init_time = time.time() - storage_init_start
+        storage_init_memory = process.memory_info().rss / 1024 / 1024
+        logger.info(f"Storage initialization completed in {storage_init_time:.2f} seconds")
+        logger.info(f"Memory after storage init: {storage_init_memory:.1f} MB")
+        
+        # N-GRAM COUNTING PHASE
+        counting_start = time.time()
+        logger.info(f"Starting n-gram counting for {len(all_token_ids):,} tokens...")
+        
+        for i, token_id in enumerate(all_token_ids):
+            # Progress logging every 100k tokens
+            if i % 100000 == 0 and i > 0:
+                current_memory = process.memory_info().rss / 1024 / 1024
+                elapsed = time.time() - counting_start
+                rate = i / elapsed if elapsed > 0 else 0
+                logger.info(f"Processed {i:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+            
             # Update unigram count
             model._update_ngram_count((token_id,))
+            
             # Update higher-order n-gram counts
             for order in range(2, model.n + 1):
                 if i >= order - 1:
                     ngram = tuple(all_token_ids[i-(order-1):i+1])
                     model._update_ngram_count(ngram)
+        
+        counting_time = time.time() - counting_start
+        counting_memory = process.memory_info().rss / 1024 / 1024
+        logger.info(f"N-gram counting completed in {counting_time:.2f} seconds")
+        logger.info(f"Memory after counting: {counting_memory:.1f} MB")
+        
+        # MODEL SAVING PHASE
+        saving_start = time.time()
+        if storage_type == "mmap":
+            model._save()
         else:
-            # In-memory counting
-            model.ngram_counts[0][token_id] += 1  # Unigrams
-            for order in range(2, model.n + 1):
-                if i >= order - 1:
-                    ngram = tuple(all_token_ids[i-(order-1):i+1])
-                    model.ngram_counts[order-1][ngram] += 1
-    
-    counting_time = time.time() - counting_start
-    counting_memory = process.memory_info().rss / 1024 / 1024
-    logger.info(f"N-gram counting completed in {counting_time:.2f} seconds")
-    logger.info(f"Memory after counting: {counting_memory:.1f} MB")
-    
-    # MODEL SAVING PHASE
-    saving_start = time.time()
-    if storage_type == "mmap":
-        model._save()
-    else:
-        model._save_memory_format()  # You'd need to implement this
-    
-    saving_time = time.time() - saving_start
-    final_memory = process.memory_info().rss / 1024 / 1024
-    
-    # FINAL TIMING REPORT
-    total_time = time.time() - training_start_time
-    logger.info(f"Model saving completed in {saving_time:.2f} seconds")
-    logger.info(f"=== TRAINING BENCHMARK COMPLETE ===")
-    logger.info(f"Total training time: {total_time:.2f} seconds")
-    logger.info(f"  - Data preparation: {data_prep_time:.2f}s ({data_prep_time/total_time*100:.1f}%)")
-    logger.info(f"  - Storage init: {storage_init_time:.2f}s ({storage_init_time/total_time*100:.1f}%)")
-    logger.info(f"  - N-gram counting: {counting_time:.2f}s ({counting_time/total_time*100:.1f}%)")
-    logger.info(f"  - Model saving: {saving_time:.2f}s ({saving_time/total_time*100:.1f}%)")
-    logger.info(f"Peak memory usage: {final_memory:.1f} MB (+{final_memory-initial_memory:.1f} MB from start)")
-    
-    return model
+            model._save_memory_format()
+        
+        saving_time = time.time() - saving_start
+        final_memory = process.memory_info().rss / 1024 / 1024
+        
+        # FINAL TIMING REPORT
+        total_time = time.time() - training_start_time
+        logger.info(f"Model saving completed in {saving_time:.2f} seconds")
+        logger.info(f"TRAINING BENCHMARK COMPLETE")
+        logger.info(f"Total training time: {total_time:.2f} seconds")
+        logger.info(f"  - Data preparation: {data_prep_time:.2f}s ({data_prep_time/total_time*100:.1f}%)")
+        logger.info(f"  - Storage init: {storage_init_time:.2f}s ({storage_init_time/total_time*100:.1f}%)")
+        logger.info(f"  - N-gram counting: {counting_time:.2f}s ({counting_time/total_time*100:.1f}%)")
+        logger.info(f"  - Model saving: {saving_time:.2f}s ({saving_time/total_time*100:.1f}%)")
+        logger.info(f"Peak memory usage: {final_memory:.1f} MB (+{final_memory-initial_memory:.1f} MB from start)")
+        
+        return model
 
     def save(self, path: Optional[str] = None):
         """Public method to save the model, as required by the Model base class."""
@@ -644,42 +666,11 @@ def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method
             trained_tokenizer_name=config.get("trained_tokenizer_name"),
             smoothing_method=config["smoothing_method"],
             trained_model_name=config.get("trained_model_name"),
-            dataset_name=config.get("dataset_name")
+            dataset_name=config.get("dataset_name"),
+            storage_type=config.get("storage_type", "mmap")  # Default to mmap if not specified
         )
         
-    # Backward compatibility: load from old pickle format
-    def _load_from_legacy_format(self, legacy_path):
-        """Load from old pickle format and convert to memory-mapped storage."""
-        logger.info(f"Converting legacy model from {legacy_path}")
-        
-        with open(legacy_path, 'rb') as f:
-            state = pickle.load(f)
-            self.vocab = state['vocab']
-            self.n = state['n']
-            self.smoothing_method = state['smoothing_method']
-            self.smoothing_params = state['smoothing_params']
-            self.trained_tokenizer_name = state['trained_tokenizer_name']
-            self.dataset_name = state['dataset_name']
-            
-            # Convert old n-gram counts to memory-mapped storage
-            old_ngram_counts = state['ngram_counts']
-            
-            # Initialize storage if not already done
-            if not self.storage:
-                storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
-                self.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
-            
-            # Convert all n-gram counts
-            for order_idx, counts_dict in enumerate(old_ngram_counts):
-                for ngram, count in counts_dict.items():
-                    if isinstance(ngram, int):
-                        # Unigram case
-                        self.storage.store_ngram_count((ngram,), count)
-                    else:
-                        # Higher-order n-gram
-                        self.storage.store_ngram_count(ngram, count)
-            
-            logger.info(f"Converted {len(self.vocab)} vocabulary items to memory-mapped format")
+
 
 
  
