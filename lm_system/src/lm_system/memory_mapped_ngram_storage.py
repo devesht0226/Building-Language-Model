@@ -108,15 +108,40 @@ class MemoryMappedNgramStorage:
             slot_pos = (start_pos + i) % self.max_entries
             slot_offset = self.HEADER_SIZE + (slot_pos * self.ENTRY_SIZE)
             
-            # Read the hash at this position
-            stored_hash = struct.unpack('<Q', self.memory_map[slot_offset:slot_offset + 8])[0]
+            # Add bounds checking to prevent reading beyond memory map
+            if slot_offset + self.ENTRY_SIZE > len(self.memory_map):
+                logger.warning(f"Slot offset {slot_offset} would exceed memory map bounds {len(self.memory_map)}")
+                continue
             
-            if stored_hash == 0:
-                # Empty slot found
-                return slot_offset, False
-            elif stored_hash == ngram_hash:
-                # Found existing entry
-                return slot_offset, True
+            # Ensure we have at least 8 bytes for the hash
+            if slot_offset + 8 > len(self.memory_map):
+                logger.warning(f"Hash read at offset {slot_offset} would exceed memory map bounds")
+                continue
+            
+            try:
+                # Read the hash at this position
+                hash_slice = self.memory_map[slot_offset:slot_offset + 8]
+                
+                # Verify we got exactly 8 bytes
+                if len(hash_slice) != 8:
+                    logger.warning(f"Got {len(hash_slice)} bytes instead of 8 at offset {slot_offset}")
+                    continue
+                    
+                stored_hash = struct.unpack('<Q', hash_slice)[0]
+                
+                if stored_hash == 0:
+                    # Empty slot found
+                    return slot_offset, False
+                elif stored_hash == ngram_hash:
+                    # Found existing entry
+                    return slot_offset, True
+                    
+            except struct.error as e:
+                logger.error(f"Struct unpack error at offset {slot_offset}: {e}")
+                continue
+            except Exception as e:
+                logger.error(f"Unexpected error reading slot at offset {slot_offset}: {e}")
+                continue
         
         # Table is full
         raise RuntimeError("N-gram storage is full")
