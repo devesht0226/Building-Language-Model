@@ -581,7 +581,7 @@ class GutenbergSampleDataset(Dataset):
     def __init__(self, streaming=True):
         super().__init__()
         self.streaming = streaming
-        self.file_path = cfg.DATA_PATH / self.dataset_name / "gutenberg_cleaned_final.txt"
+        self.file_path = cfg.DATA_PATH / self.dataset_name / "gutenberg_sample_1gb.txt"
         self.current_index = 0
 
         if not self.file_path.exists():
@@ -655,7 +655,7 @@ class GutenbergSampleDataset(Dataset):
 
     @classmethod
     def is_available(cls):
-        file_path = cfg.DATA_PATH / cls.dataset_name / "gutenberg_cleaned_final.txt"
+        file_path = cfg.DATA_PATH / cls.dataset_name / "gutenberg_sample_1gb.txt"
         return file_path.exists()
 
 
@@ -694,7 +694,7 @@ class HarryPotterDataset(Dataset):
     @classmethod
     def is_available(cls):
         """Check if the dataset file exists in shared storage"""
-        return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
+        return (cfg.DATA_PATH / cls.dataset_name / "00-harrypotter-combined.txt").exists()
     
 
 # def count_gutenberg_docs():
