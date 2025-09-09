@@ -3,8 +3,6 @@
 Comprehensive benchmarking script for N-gram models.
 Tests both memory-mapped and in-memory storage performance.
 
-Usage:
-    poetry run python benchmark_ngram_models.py
 """
 
 import sys
@@ -108,15 +106,36 @@ class ModelBenchmark:
         # Time the model loading
         start_time = time.time()
         try:
-            model = Model.from_pretrained(model_info['name'])
+            # Try different loading methods based on storage type
+            if model_info['storage_type'] in ['mmap', 'memory']:
+                # New models with storage type
+                model = NgramModel(
+                    n=model_info['n_gram'],
+                    trained_model_name=model_info['name'],
+                    storage_type=model_info['storage_type']
+                )
+            else:
+                # Legacy models - try Model.from_pretrained first
+                try:
+                    model = Model.from_pretrained(model_info['name'])
+                except:
+                    # If that fails, try direct NgramModel loading
+                    model = NgramModel(
+                        n=model_info['n_gram'],
+                        trained_model_name=model_info['name'],
+                        storage_type='memory'  # Default for legacy
+                    )
+            
             loading_time = time.time() - start_time
             loading_success = True
             error_msg = None
+            
         except Exception as e:
             loading_time = time.time() - start_time
             loading_success = False
             error_msg = str(e)
             model = None
+            logger.warning(f"Failed to load model {model_info['name']}: {e}")
         
         # Measure memory after loading
         final_memory = process.memory_info().rss / 1024 / 1024  # MB
