@@ -127,7 +127,8 @@ class NgramModel(Model):
             # Memory-mapped storage
             if self.trained_model_name is not None:
                 storage_path = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name / "ngrams.mmap"
-                self.storage = MemoryMappedNgramStorage(storage_path, max_entries=10_000_000)
+                # Use larger default capacity for loading existing models
+                self.storage = MemoryMappedNgramStorage(storage_path, max_entries=50_000_000)
             else:
                 self.storage = None
             self.ngram_counts = None
@@ -248,8 +249,14 @@ class NgramModel(Model):
         
         if order == 1:
             # Unigram case (no context)
-            numerator = self.unigram_counts.get(next_token_id, 0) + alpha
-            denominator = sum(self.unigram_counts.values()) + alpha * len(self.vocab)
+            if self.storage_type == "memory":
+                numerator = self.unigram_counts.get(next_token_id, 0) + alpha
+                denominator = sum(self.unigram_counts.values()) + alpha * len(self.vocab)
+            else:
+                # For memory-mapped storage
+                numerator = self._get_ngram_count((next_token_id,)) + alpha
+                total_unigrams = sum(self._get_ngram_count((token_id,)) for token_id in self.vocab)
+                denominator = total_unigrams + alpha * len(self.vocab)
         else:
             # Use only the relevant part of the context (last n-2 tokens)
             # Create a new context tuple instead of modifying the original
@@ -291,7 +298,13 @@ class NgramModel(Model):
             
             if order == 1:
                 # Reached unigram case
-                unigram_prob = (self.unigram_counts.get(next_token_id, 0) + EPSILON) / max(sum(self.unigram_counts.values()), 1)
+                if self.storage_type == "memory":
+                    unigram_prob = (self.unigram_counts.get(next_token_id, 0) + EPSILON) / max(sum(self.unigram_counts.values()), 1)
+                else:
+                    # For memory-mapped storage
+                    unigram_count = self._get_ngram_count((next_token_id,))
+                    total_unigrams = sum(self._get_ngram_count((token_id,)) for token_id in self.vocab)
+                    unigram_prob = (unigram_count + EPSILON) / max(total_unigrams, 1)
                 return discount_factor * unigram_prob
             
             # Get counts for current order
@@ -310,14 +323,14 @@ class NgramModel(Model):
             discount_factor *= lambda_val
     
     def _get_ngram_count(self, ngram: Tuple[int, ...]) -> int:
-        """Get the count for an n-gram."""
+        """Get the count for an n-gram with optimized batch handling."""
         order = len(ngram)
         
         if order == 0:
             if self.storage_type == "memory":
                 return sum(self.unigram_counts.values())
             else:
-                # For memory-mapped, sum all unigrams
+                # For memory-mapped, sum all unigrams (with batch consideration)
                 total_count = 0
                 for token_id in self.vocab:
                     total_count += self.storage.get_ngram_count((token_id,))
@@ -333,11 +346,11 @@ class NgramModel(Model):
             else:
                 return self.ngram_counts[order-1].get(ngram, 0)
         else:
-            # Use memory-mapped storage
+            # Use memory-mapped storage (includes batch checking)
             return self.storage.get_ngram_count(ngram)
     
     def _update_ngram_count(self, ngram: Tuple[int, ...], count: int = 1):
-        """Update the count for an n-gram."""
+        """Update the count for an n-gram with optimized batch processing."""
         order = len(ngram)
         
         if order == 0:
@@ -353,15 +366,17 @@ class NgramModel(Model):
             else:
                 self.ngram_counts[order-1][ngram] += count
         else:
-            # Update memory-mapped storage
-            current_count = self.storage.get_ngram_count(ngram)
-            new_count = current_count + count
-            self.storage.store_ngram_count(ngram, new_count)
+            # Update memory-mapped storage (uses batching internally)
+            self.storage.store_ngram_count(ngram, count)
     
     def _save(self):
-        """Save model metadata to disk. N-gram counts are automatically saved via memory mapping."""
+        """Save model metadata to disk with optimized flushing."""
         if not self.trained_model_name:
             raise ValueError("Cannot save model without a trained_model_name")
+
+        # Ensure all batched operations are flushed before saving metadata
+        if self.storage:
+            self.storage.flush()
 
         # Save metadata (not n-gram counts - those are already in memory-mapped file)
         model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
@@ -375,14 +390,11 @@ class NgramModel(Model):
                 'smoothing_method': self.smoothing_method,
                 'smoothing_params': self.smoothing_params,
                 'trained_tokenizer_name': self.trained_tokenizer_name,
-                'dataset_name': self.dataset_name
+                'dataset_name': self.dataset_name,
+                'storage_type': self.storage_type
             }, f)
 
-        # Ensure memory-mapped data is flushed to disk
-        if self.storage:
-            self.storage.flush()
-
-        # Save configuration (keep existing config saving code)
+        # Save configuration
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
         config_path = config_dir / f"{self.trained_model_name}.yaml"
@@ -395,7 +407,8 @@ class NgramModel(Model):
             'smoothing_method': self.smoothing_method,
             'tokenizer_type': self.tokenizer_type,
             'trained_tokenizer_name': self.trained_tokenizer_name,
-            'vocab_size': len(self.vocab)
+            'vocab_size': len(self.vocab),
+            'storage_type': self.storage_type
         }
         
         with open(config_path, 'w', encoding='utf-8') as f:
@@ -403,6 +416,12 @@ class NgramModel(Model):
 
         logger.info(f"Model metadata saved to {metadata_path}")
         logger.info(f"Config saved to {config_path}")
+        
+        # Get final storage statistics
+        if self.storage:
+            stats = self.storage.get_stats()
+            logger.info(f"Final storage utilization: {stats['utilization']*100:.1f}%")
+            logger.info(f"Total n-grams stored: {stats['total_entries']:,}")
         
     def _load(self):
         """Load model metadata from disk."""
@@ -534,7 +553,7 @@ class NgramModel(Model):
     @classmethod
     def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", 
           max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE, storage_type: str = "mmap"):
-        """Train the model on the provided dataset with timing instrumentation.
+        """Optimized training method with improved performance for large datasets.
         
         :param storage_type: "mmap" for memory-mapped storage, "memory" for in-memory storage
         """
@@ -546,7 +565,7 @@ class NgramModel(Model):
         training_start_time = time.time()
         initial_memory = process.memory_info().rss / 1024 / 1024  # MB
         
-        logger.info(f"TRAINING BENCHMARK STARTED")
+        logger.info(f"OPTIMIZED TRAINING BENCHMARK STARTED")
         logger.info(f"Dataset: {dataset_name}, N-gram: {n}, Storage: {storage_type}")
         logger.info(f"Initial memory usage: {initial_memory:.1f} MB")
         
@@ -570,6 +589,7 @@ class NgramModel(Model):
         data_prep_memory = process.memory_info().rss / 1024 / 1024
         logger.info(f"Data preparation completed in {data_prep_time:.2f} seconds")
         logger.info(f"Memory after data prep: {data_prep_memory:.1f} MB (+{data_prep_memory-initial_memory:.1f} MB)")
+        logger.info(f"Total tokens: {len(all_token_ids):,}, Vocabulary size: {len(vocab):,}")
         
         model.vocab = vocab
         
@@ -578,10 +598,30 @@ class NgramModel(Model):
         model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}-{storage_type}"
         
         if storage_type == "mmap":
-            # Memory-mapped storage
+            # Optimized memory-mapped storage with dynamic capacity
             storage_path = Path(cfg.MODEL_PATH) / model.model_name / model.trained_model_name / "ngrams.mmap"
-            capacity = max(1_000_000, len(all_token_ids) // 10)
-            model.storage = MemoryMappedNgramStorage(storage_path, max_entries=capacity)
+            
+            # Calculate optimal capacity based on dataset size and n-gram order
+            estimated_ngrams = len(all_token_ids) * model.n  # Rough estimate
+            
+            # Dataset-specific optimizations
+            if dataset_name == "gutenberg":
+                capacity = 200_000_000  # 200M entries for gutenberg
+            elif len(all_token_ids) > 100_000_000:  # >100M tokens
+                capacity = max(50_000_000, estimated_ngrams // 3)  # Conservative load factor
+            elif len(all_token_ids) > 10_000_000:   # >10M tokens
+                capacity = max(10_000_000, estimated_ngrams // 2)  # 50% load factor
+            else:
+                capacity = max(1_000_000, estimated_ngrams)        # 100% load factor for small datasets
+            
+            logger.info(f"Initializing storage with capacity: {capacity:,} entries")
+            logger.info(f"Expected load factor: ~{(estimated_ngrams / capacity * 100):.1f}%")
+            
+            model.storage = MemoryMappedNgramStorage(
+                storage_path, 
+                max_entries=capacity,
+                dataset_size_hint=len(all_token_ids)
+            )
             model.ngram_counts = None
         else:
             # In-memory storage (traditional dictionaries)
@@ -594,31 +634,90 @@ class NgramModel(Model):
         logger.info(f"Storage initialization completed in {storage_init_time:.2f} seconds")
         logger.info(f"Memory after storage init: {storage_init_memory:.1f} MB")
         
-        # N-GRAM COUNTING PHASE
+        # OPTIMIZED N-GRAM COUNTING PHASE
         counting_start = time.time()
-        logger.info(f"Starting n-gram counting for {len(all_token_ids):,} tokens...")
+        logger.info(f"Starting optimized n-gram counting for {len(all_token_ids):,} tokens...")
         
-        for i, token_id in enumerate(all_token_ids):
-            # Progress logging every 100k tokens
-            if i % 100000 == 0 and i > 0:
-                current_memory = process.memory_info().rss / 1024 / 1024
-                elapsed = time.time() - counting_start
-                rate = i / elapsed if elapsed > 0 else 0
-                logger.info(f"Processed {i:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+        # Progress tracking with reduced frequency for large datasets
+        if len(all_token_ids) > 50_000_000:  # >50M tokens
+            progress_interval = 1_000_000    # Report every 1M tokens
+        elif len(all_token_ids) > 5_000_000:  # >5M tokens  
+            progress_interval = 500_000      # Report every 500K tokens
+        else:
+            progress_interval = 100_000      # Report every 100K tokens
+        
+        # Batch processing for memory-mapped storage
+        if storage_type == "mmap":
+            # Process in chunks for better cache locality and reduced overhead
+            chunk_size = 1_000_000  # Process 1M tokens at a time
             
-            # Update unigram count
-            model._update_ngram_count((token_id,))
+            for chunk_start in range(0, len(all_token_ids), chunk_size):
+                chunk_end = min(chunk_start + chunk_size, len(all_token_ids))
+                chunk_tokens = all_token_ids[chunk_start:chunk_end]
+                
+                # Collect all n-grams for this chunk
+                chunk_ngrams = defaultdict(int)
+                
+                for i, token_id in enumerate(chunk_tokens):
+                    absolute_pos = chunk_start + i
+                    
+                    # Progress logging with reduced frequency
+                    if absolute_pos % progress_interval == 0 and absolute_pos > 0:
+                        current_memory = process.memory_info().rss / 1024 / 1024
+                        elapsed = time.time() - counting_start
+                        rate = absolute_pos / elapsed if elapsed > 0 else 0
+                        logger.info(f"Processed {absolute_pos:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+                    
+                    # Collect unigram
+                    chunk_ngrams[(token_id,)] += 1
+                    
+                    # Collect higher-order n-grams
+                    for order in range(2, model.n + 1):
+                        if absolute_pos >= order - 1:
+                            ngram = tuple(all_token_ids[absolute_pos-(order-1):absolute_pos+1])
+                            chunk_ngrams[ngram] += 1
+                
+                # Batch store this chunk's n-grams
+                model.storage.store_ngram_count_batch(chunk_ngrams)
+                
+                # Periodic flush to avoid memory buildup
+                if (chunk_start // chunk_size) % 10 == 0:  # Flush every 10 chunks
+                    model.storage.flush_batch()
             
-            # Update higher-order n-gram counts
-            for order in range(2, model.n + 1):
-                if i >= order - 1:
-                    ngram = tuple(all_token_ids[i-(order-1):i+1])
-                    model._update_ngram_count(ngram)
+            # Final flush
+            model.storage.flush_batch()
+            
+        else:
+            # Original in-memory processing (already optimized)
+            for i, token_id in enumerate(all_token_ids):
+                # Progress logging with reduced frequency
+                if i % progress_interval == 0 and i > 0:
+                    current_memory = process.memory_info().rss / 1024 / 1024
+                    elapsed = time.time() - counting_start
+                    rate = i / elapsed if elapsed > 0 else 0
+                    logger.info(f"Processed {i:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+                
+                # Update unigram count
+                model._update_ngram_count((token_id,))
+                
+                # Update higher-order n-gram counts
+                for order in range(2, model.n + 1):
+                    if i >= order - 1:
+                        ngram = tuple(all_token_ids[i-(order-1):i+1])
+                        model._update_ngram_count(ngram)
         
         counting_time = time.time() - counting_start
         counting_memory = process.memory_info().rss / 1024 / 1024
         logger.info(f"N-gram counting completed in {counting_time:.2f} seconds")
         logger.info(f"Memory after counting: {counting_memory:.1f} MB")
+        
+        # Get final statistics
+        if storage_type == "mmap":
+            stats = model.storage.get_stats()
+            logger.info(f"Storage statistics:")
+            logger.info(f"  - Total entries: {stats['total_entries']:,}")
+            logger.info(f"  - Storage utilization: {stats['utilization']*100:.1f}%")
+            logger.info(f"  - File size: {stats['file_size_mb']:.1f} MB")
         
         # MODEL SAVING PHASE
         saving_start = time.time()
@@ -633,13 +732,17 @@ class NgramModel(Model):
         # FINAL TIMING REPORT
         total_time = time.time() - training_start_time
         logger.info(f"Model saving completed in {saving_time:.2f} seconds")
-        logger.info(f"TRAINING BENCHMARK COMPLETE")
+        logger.info(f"OPTIMIZED TRAINING BENCHMARK COMPLETE")
         logger.info(f"Total training time: {total_time:.2f} seconds")
         logger.info(f"  - Data preparation: {data_prep_time:.2f}s ({data_prep_time/total_time*100:.1f}%)")
         logger.info(f"  - Storage init: {storage_init_time:.2f}s ({storage_init_time/total_time*100:.1f}%)")
         logger.info(f"  - N-gram counting: {counting_time:.2f}s ({counting_time/total_time*100:.1f}%)")
         logger.info(f"  - Model saving: {saving_time:.2f}s ({saving_time/total_time*100:.1f}%)")
         logger.info(f"Peak memory usage: {final_memory:.1f} MB (+{final_memory-initial_memory:.1f} MB from start)")
+        
+        # Calculate processing rate
+        final_rate = len(all_token_ids) / counting_time if counting_time > 0 else 0
+        logger.info(f"Final processing rate: {final_rate:.0f} tokens/second")
         
         return model
 
