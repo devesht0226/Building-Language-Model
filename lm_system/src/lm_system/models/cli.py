@@ -27,7 +27,8 @@ def ngram():
 @click.option('--tokenizer', required=True, help='Tokenizer to use (type or trained name)')
 @click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
 @click.option('--smoothing', type=str, default=None, help='Default smoothing method (laplace, stupid_backoff or None)')
-def train(dataset, tokenizer, n, smoothing):
+@click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap or memory')
+def train(dataset, tokenizer, n, smoothing, storage_type):
     """Train the Ngram model."""
     # Parse the tokenizer parameter to separate tokenizer_type and trained_tok_name
     if '-' in tokenizer:
@@ -40,7 +41,13 @@ def train(dataset, tokenizer, n, smoothing):
         trained_tok_name = None
     
     tokenizer_obj = Tokenizer.from_pretrained(trained_tok_name)
-    trained_model = NgramModel.train(dataset_name=dataset, tokenizer=tokenizer_obj, n=n, smoothing_method=smoothing)
+    trained_model = NgramModel.train(
+        dataset_name=dataset, 
+        tokenizer=tokenizer_obj, 
+        n=n, 
+        smoothing_method=smoothing,
+        storage_type=storage_type
+    )
     print(f"Model trained successfully: {trained_model.trained_model_name}")
 
 @ngram.command()
