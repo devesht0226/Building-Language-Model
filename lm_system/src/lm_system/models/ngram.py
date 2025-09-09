@@ -29,6 +29,9 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Any, List
 import numpy as np
 import torch
+import time
+import psutil
+import os
 import lm_system.settings as cfg
 from lm_system.dataset import Dataset, data_preparation
 from lm_system.tokenizer import Tokenizer
@@ -442,62 +445,181 @@ class NgramModel(Model):
         log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
         return -np.sum(log_probs)
 
-    @classmethod
-    def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
-        """Train the model on the provided dataset.
+    # @classmethod
+    # def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE):
+    #     """Train the model on the provided dataset.
         
-        :param dataset_name: The identifier of the dataset to train on 
-        :type dataset_name: str
-        :param tokenizer: An instance of the Tokenizer class to use for tokenization
-        :type tokenizer: Tokenizer
-        :param n: N-gram size (e.g. 2 for bigram, 3 for trigram)
-        :type n: int
-        :param smoothing_method: Method for smoothing probabilities
-        :type smoothing_method: str
-        :param max_vocab_size: Maximum vocabulary size to keep
-        :type max_vocab_size: int, optional
-        :return: Trained model instance
-        :rtype: NgramModel
-        """
-        # Create a new instance of the model
-        model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
+    #     :param dataset_name: The identifier of the dataset to train on 
+    #     :type dataset_name: str
+    #     :param tokenizer: An instance of the Tokenizer class to use for tokenization
+    #     :type tokenizer: Tokenizer
+    #     :param n: N-gram size (e.g. 2 for bigram, 3 for trigram)
+    #     :type n: int
+    #     :param smoothing_method: Method for smoothing probabilities
+    #     :type smoothing_method: str
+    #     :param max_vocab_size: Maximum vocabulary size to keep
+    #     :type max_vocab_size: int, optional
+    #     :return: Trained model instance
+    #     :rtype: NgramModel
+    #     """
+    #     # Create a new instance of the model
+    #     model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
         
-        logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
+    #     logger.info(f"Training {model.n}-gram model on dataset '{dataset_name}'...")
         
-        # Store the trained tokenizer name if available
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+    #     # Store the trained tokenizer name if available
+    #     model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
         
-        # Use the centralized data preparation function
-        all_token_ids, vocab_size, vocab = data_preparation(
-            dataset_name=dataset_name,
-            tokenizer=tokenizer,
-            model_type="ngram",
-            max_vocab_size=max_vocab_size
-        )
+    #     # Use the centralized data preparation function
+    #     all_token_ids, vocab_size, vocab = data_preparation(
+    #         dataset_name=dataset_name,
+    #         tokenizer=tokenizer,
+    #         model_type="ngram",
+    #         max_vocab_size=max_vocab_size
+    #     )
         
-        # Use the tokenizer's vocabulary
-        model.vocab = vocab
-        # Initialize storage for training
-        storage_path = Path(cfg.MODEL_PATH) / model.model_name / f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}" / "ngrams.mmap"
-        model.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
-        # Count n-grams using the processed tokens
-        for i, token_id in enumerate(all_token_ids):
+    #     # Use the tokenizer's vocabulary
+    #     model.vocab = vocab
+    #     # Initialize storage for training
+    #     storage_path = Path(cfg.MODEL_PATH) / model.model_name / f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}" / "ngrams.mmap"
+    #     model.storage = MemoryMappedNgramStorage(storage_path, max_entries=1_000_000)
+    #     # Count n-grams using the processed tokens
+    #     for i, token_id in enumerate(all_token_ids):
+    #         # Update unigram count
+    #         model._update_ngram_count((token_id,))
+            
+    #         # Update higher-order n-gram counts
+    #         for order in range(2, model.n + 1):
+    #             if i >= order - 1:
+    #                 ngram = tuple(all_token_ids[i-(order-1):i+1])
+    #                 model._update_ngram_count(ngram)
+        
+    #     # Generate a trained model name with the requested format
+    #     model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
+        
+    #     logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
+    #     model._save()
+        
+    #     return model
+    
+    
+@classmethod
+def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: str = "laplace", 
+          max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE, storage_type: str = "mmap"):
+    """Train the model on the provided dataset with timing instrumentation.
+    
+    :param storage_type: "mmap" for memory-mapped storage, "memory" for in-memory storage
+    """
+    
+    # Get process for memory monitoring
+    process = psutil.Process(os.getpid())
+    
+    # Overall training start time
+    training_start_time = time.time()
+    initial_memory = process.memory_info().rss / 1024 / 1024  # MB
+    
+    logger.info(f"=== TRAINING BENCHMARK START ===")
+    logger.info(f"Dataset: {dataset_name}, N-gram: {n}, Storage: {storage_type}")
+    logger.info(f"Initial memory usage: {initial_memory:.1f} MB")
+    
+    # Create model instance
+    model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, dataset_name=dataset_name)
+    model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+    
+    # DATA PREPARATION PHASE
+    data_prep_start = time.time()
+    logger.info(f"Starting data preparation...")
+    
+    all_token_ids, vocab_size, vocab = data_preparation(
+        dataset_name=dataset_name,
+        tokenizer=tokenizer,
+        model_type="ngram",
+        max_vocab_size=max_vocab_size
+    )
+    
+    data_prep_time = time.time() - data_prep_start
+    data_prep_memory = process.memory_info().rss / 1024 / 1024
+    logger.info(f"Data preparation completed in {data_prep_time:.2f} seconds")
+    logger.info(f"Memory after data prep: {data_prep_memory:.1f} MB (+{data_prep_memory-initial_memory:.1f} MB)")
+    
+    model.vocab = vocab
+    
+    # STORAGE INITIALIZATION PHASE
+    storage_init_start = time.time()
+    model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
+    
+    if storage_type == "mmap":
+        # Memory-mapped storage
+        storage_path = Path(cfg.MODEL_PATH) / model.model_name / model.trained_model_name / "ngrams.mmap"
+        # Dynamic capacity based on dataset size
+        capacity = max(1_000_000, len(all_token_ids) // 10)  # Rough heuristic
+        model.storage = MemoryMappedNgramStorage(storage_path, max_entries=capacity)
+    else:
+        # In-memory storage (traditional dictionaries)
+        model.ngram_counts = [defaultdict(int) for _ in range(n)]
+        model.storage = None
+    
+    storage_init_time = time.time() - storage_init_start
+    storage_init_memory = process.memory_info().rss / 1024 / 1024
+    logger.info(f"Storage initialization completed in {storage_init_time:.2f} seconds")
+    logger.info(f"Memory after storage init: {storage_init_memory:.1f} MB")
+    
+    # N-GRAM COUNTING PHASE
+    counting_start = time.time()
+    logger.info(f"Starting n-gram counting for {len(all_token_ids):,} tokens...")
+    
+    for i, token_id in enumerate(all_token_ids):
+        # Progress logging every 100k tokens
+        if i % 100000 == 0 and i > 0:
+            current_memory = process.memory_info().rss / 1024 / 1024
+            elapsed = time.time() - counting_start
+            rate = i / elapsed if elapsed > 0 else 0
+            logger.info(f"Processed {i:,}/{len(all_token_ids):,} tokens ({rate:.0f} tok/sec), Memory: {current_memory:.1f} MB")
+        
+        # Update counts based on storage type
+        if storage_type == "mmap":
             # Update unigram count
             model._update_ngram_count((token_id,))
-            
             # Update higher-order n-gram counts
             for order in range(2, model.n + 1):
                 if i >= order - 1:
                     ngram = tuple(all_token_ids[i-(order-1):i+1])
                     model._update_ngram_count(ngram)
-        
-        # Generate a trained model name with the requested format
-        model.trained_model_name = f"{model.model_name}-{model.n}-{dataset_name}-{model.tokenizer_type}-{model.smoothing_method}-{len(model.vocab)}"
-        
-        logger.info(f"Training completed with {model.n}-gram model. Vocabulary size: {len(model.vocab)}")
+        else:
+            # In-memory counting
+            model.ngram_counts[0][token_id] += 1  # Unigrams
+            for order in range(2, model.n + 1):
+                if i >= order - 1:
+                    ngram = tuple(all_token_ids[i-(order-1):i+1])
+                    model.ngram_counts[order-1][ngram] += 1
+    
+    counting_time = time.time() - counting_start
+    counting_memory = process.memory_info().rss / 1024 / 1024
+    logger.info(f"N-gram counting completed in {counting_time:.2f} seconds")
+    logger.info(f"Memory after counting: {counting_memory:.1f} MB")
+    
+    # MODEL SAVING PHASE
+    saving_start = time.time()
+    if storage_type == "mmap":
         model._save()
-        
-        return model
+    else:
+        model._save_memory_format()  # You'd need to implement this
+    
+    saving_time = time.time() - saving_start
+    final_memory = process.memory_info().rss / 1024 / 1024
+    
+    # FINAL TIMING REPORT
+    total_time = time.time() - training_start_time
+    logger.info(f"Model saving completed in {saving_time:.2f} seconds")
+    logger.info(f"=== TRAINING BENCHMARK COMPLETE ===")
+    logger.info(f"Total training time: {total_time:.2f} seconds")
+    logger.info(f"  - Data preparation: {data_prep_time:.2f}s ({data_prep_time/total_time*100:.1f}%)")
+    logger.info(f"  - Storage init: {storage_init_time:.2f}s ({storage_init_time/total_time*100:.1f}%)")
+    logger.info(f"  - N-gram counting: {counting_time:.2f}s ({counting_time/total_time*100:.1f}%)")
+    logger.info(f"  - Model saving: {saving_time:.2f}s ({saving_time/total_time*100:.1f}%)")
+    logger.info(f"Peak memory usage: {final_memory:.1f} MB (+{final_memory-initial_memory:.1f} MB from start)")
+    
+    return model
 
     def save(self, path: Optional[str] = None):
         """Public method to save the model, as required by the Model base class."""
