@@ -296,7 +296,7 @@ def main():
                        default=["all"],
                        help="Models to benchmark")
     
-    parser.add_argument("--output", type=str, default="inference_results.json",
+    parser.add_argument("--output", type=str, default="../inference_results.json",
                        help="Output file for results")
     
     args = parser.parse_args()
