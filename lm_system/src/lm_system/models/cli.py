@@ -6,11 +6,16 @@ Currently, only the ngram model is implemented, but additional models can be add
 """
 
 import click
+import time
+from pathlib import Path
+import lm_system.settings as cfg
 from lm_system.models.ngram import NgramModel
 from lm_system.models.FFNN import FFNNModel
 from lm_system.models.RNN import RNNModel
 from lm_system.models.model import Model
 from lm_system.tokenizer import Tokenizer
+from lm_system.generate import TextGenerationPipeline
+from lm_system.decoding import GenerationConfig
 
 @click.group()
 def cli():
@@ -198,6 +203,68 @@ def evaluate(dataset, model_name):
             print(f"  {metric}: {value:.4f}")
         else:
             print(f"  {metric}: {value}")
+
+@cli.group()
+def profile():
+    """Commands for profiling model performance."""
+    pass
+
+@profile.command()
+@click.argument('model_name', required=True)
+@click.argument('prompt', required=True)
+@click.option('--max-length', type=int, default=20, help='Maximum number of tokens to generate')
+@click.option('--strategy', default='greedy', help='Decoding strategy (greedy, ancestral, beam_search, contrastive)')
+@click.option('--save', is_flag=True, help='Save timing data to JSON files')
+def generate(model_name, prompt, max_length, strategy, save):
+    """Profile model generation performance.
+    
+    MODEL_NAME: Name of the trained model to profile
+    PROMPT: Text prompt for generation
+    """
+    # Create the timing directory if it doesn't exist
+    if save:
+        timing_dir = Path(cfg.DATA_PATH) / "timing"
+        timing_dir.mkdir(parents=True, exist_ok=True)
+    
+    click.echo(f"Profiling model: {model_name}")
+    click.echo(f"Prompt: '{prompt}'")
+    click.echo(f"Strategy: {strategy}")
+    click.echo(f"Max length: {max_length}")
+    click.echo(f"Save timing data: {'Yes' if save else 'No'}")
+    click.echo("\nInitializing pipeline...")
+    
+    # Create pipeline with timing enabled
+    pipeline = TextGenerationPipeline(
+        model_name, 
+        enable_timing=True,
+        save_timing_to_file=save
+    )
+    
+    # Create generation config
+    generation_config = GenerationConfig(
+        max_length=max_length,
+        strategy=strategy
+    )
+    
+    click.echo("Starting text generation...")
+    start_time = time.time()
+    
+    # Generate text
+    generated_text = pipeline(prompt, generation_config)
+    
+    end_time = time.time()
+    total_time = end_time - start_time
+    
+    click.echo("\nGenerated text:")
+    click.echo("=" * 40)
+    click.echo(generated_text)
+    click.echo("=" * 40)
+    
+    click.echo(f"\nTotal execution time: {total_time:.4f} seconds")
+    
+    if save:
+        click.echo("\nDetailed timing data was saved to JSON files in the data/timing directory.")
+        click.echo("You can use these files for further analysis or visualization.")
 
 if __name__ == "__main__":
     cli() 

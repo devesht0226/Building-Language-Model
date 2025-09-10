@@ -26,6 +26,7 @@ Discovery methods:
 from typing import List, Dict, Any, Optional, Union, AsyncGenerator
 import torch
 import asyncio
+import time
 
 from lm_system.models.model import Model
 from lm_system.preprocessor import Preprocessor
@@ -40,6 +41,7 @@ from lm_system.decoding import (
     ScoringMethod
     ) 
 from lm_system.settings import get_logger
+from lm_system.timing import ModelTimer
 
 
 # Use centralized logging
@@ -47,50 +49,155 @@ logger = get_logger(__name__)
 
 
 class TextGenerationPipeline():
-    """Pipeline for text generation tasks.
+    """Pipeline for text generation tasks with performance timing.
     
     This pipeline takes a text prompt and generates additional text using the model.
     It handles tokenization and text generation in a single call with category-based
-    decoding strategy selection.
+    decoding strategy selection, and can measure performance of different components.
     """
-    def __init__(self, trained_model_name: str):
-        """Initialize the pipeline with a model.
+    def __init__(self, trained_model_name: str, enable_timing=True, save_timing_to_file=False):
+        """Initialize the pipeline with a model and timing configuration.
         
-        :param model: A language model instance that knows its tokenizer
-        :type model: Model
+        Args:
+            trained_model_name: Name of the pretrained model to use
+            enable_timing: Whether to enable performance timing
+            save_timing_to_file: Whether to save timing data to JSON files
         """
         self.model = Model.from_pretrained(trained_model_name)
         self.preprocessor = Preprocessor.get("input")
+        
+        # Configure timing
+        self.enable_timing = enable_timing
+        
+        # Defensive check: ensure model has a timer attribute
+        if not hasattr(self.model, 'timer'):
+            from lm_system.timing import ModelTimer
+            self.model.timer = ModelTimer()
+            
+        # Configure model timer
+        self.model.timer.save_to_file = save_timing_to_file
+        self.model.timer.filename_prefix = f"model_{trained_model_name}"
+        
+        # Create pipeline timer
+        self.timer = ModelTimer(
+            save_to_file=save_timing_to_file,
+            filename_prefix=f"pipeline_{trained_model_name}"
+        )
     
     def __call__(self, 
                  prompt: str, 
                  generation_config: GenerationConfig,
-                 embeddings: Optional[torch.Tensor] = None,
-                 **kwargs) -> str:
-        """Generate text based on the provided prompt.
+                 embeddings: Optional[torch.Tensor] = None) -> str:
+        """Generate text based on the provided prompt with performance timing.
         
-        :param text: The text prompt to continue from
-        :param category: Decoding category ('sampling', 'scoring', 'beam_search', 'contrastive', 'hybrid')
-        :param strategy: Strategy within the category 
-                        - sampling: 'greedy'
-                        - scoring: 'temperature', 'top_k', 'top_p'  
-                        - beam_search: 'beam_search'
-                        - contrastive: 'contrastive'
-                        - hybrid: 'adaptive_greedy_contrastive'
-        :param embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
-        :return: The generated text including the original prompt
-        """ 
+        Args:
+            prompt: The text prompt to continue from
+            generation_config: Configuration for text generation
+            embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
+            
+        Returns:
+            The generated text including the original prompt
+        """
+        if not self.enable_timing:
+            # Skip timing if disabled
+            return self._generate_without_timing(prompt, generation_config, embeddings)
+        
+        # Start overall timing
+        self.timer.start("total_generation")
+        
+        # Preprocessing & tokenization
+        self.timer.start("preprocessing")
         prompt = self.preprocessor(prompt)
-
-        # Tokenize the prompt without special tokens (consistent with training)
         logger.info(prompt)
         tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
         history = DecodingHistory(encodings=tokenized_text)
+        self.timer.stop("preprocessing")
 
-        # TODO Textbook says we alwyas start and end with one of these special tokens. 
-        # No special tokens added - use the prompt tokens directly
-        # This ensures training-inference consistency since models were trained without [START]/[END]
-        # prompt_length = len(tokenized_text['input_ids'][0])
+        # Get smoothing parameters from generation config if available
+        smoothing_method = getattr(generation_config, 'smoothing_method', None)
+        smoothing_params = getattr(generation_config, 'smoothing_params', {})
+        
+        # Setup sampler based on strategy
+        self.timer.start("sampler_setup")
+        if generation_config.strategy == 'beam_search':
+            sampler = BeamSearch(
+                model=self.model, 
+                generation_config=generation_config)
+        elif generation_config.strategy == 'contrastive':
+            history.init_embeddings(self.model.tokenizer)
+            sampler = ContrastiveSearch(
+                model=self.model, 
+                generation_config=generation_config)
+        elif generation_config.strategy == 'hybrid':
+            sampler = AdaptiveGreedyContrastive(
+                repetition_window=generation_config.repetition_window,
+                repetition_threshold=generation_config.repetition_threshold,
+                contrastive_duration=generation_config.contrastive_duration,
+                return_patience=generation_config.return_patience,
+                alpha=generation_config.alpha,
+                history_size=generation_config.history_size,
+                embeddings=embeddings
+            )
+        elif generation_config.strategy == 'ancestral':
+            logger.info("ancestral sampling")
+            sampler = AncestralSampling(
+                model=self.model, 
+                generation_config=generation_config)
+        else:
+            sampler = GreedySampling(
+                model=self.model, 
+                generation_config=generation_config
+            )
+        self.timer.stop("sampler_setup")
+        
+        # Generate tokens
+        self.timer.start("token_generation")
+        output: DecodingHistory = sampler(history)
+        self.timer.stop("token_generation")
+        
+        # Decode output
+        self.timer.start("decoding")
+        out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])
+        final_text = " ".join(out_tokens)
+        self.timer.stop("decoding")
+        
+        # Calculate total time and tokens generated
+        total_time = self.timer.stop("total_generation")
+        tokens_generated = len(output.encodings["input_ids"][0]) - len(tokenized_text["input_ids"][0])
+        
+        # Store tokens_generated for access by API endpoints
+        self.tokens_generated = tokens_generated
+        
+        # Get model name
+        model_name = getattr(self.model, "trained_model_name", type(self.model).__name__)
+        
+        # Log performance reports to console
+        self.timer.log_report(
+            model_name=model_name, 
+            tokens_generated=tokens_generated
+        )
+        
+        # Log model-specific report to console
+        self.model.timer.log_report(
+            model_name=model_name,
+            tokens_generated=tokens_generated
+        )
+        
+        # If file saving is enabled, save a combined report
+        if self.timer.save_to_file:
+            self.timer.save_combined_report(
+                model_timer=self.model.timer,
+                model_name=model_name
+            )
+        
+        return final_text
+    
+    def _generate_without_timing(self, prompt: str, generation_config: GenerationConfig, embeddings: Optional[torch.Tensor] = None) -> str:
+        """Original generation method without timing."""
+        prompt = self.preprocessor(prompt)
+        logger.info(prompt)
+        tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
+        history = DecodingHistory(encodings=tokenized_text)
 
         # Get smoothing parameters from generation config if available
         smoothing_method = getattr(generation_config, 'smoothing_method', None)
@@ -106,7 +213,6 @@ class TextGenerationPipeline():
                 model=self.model, 
                 generation_config=generation_config)
         elif generation_config.strategy == 'hybrid':
-            # TODO
             sampler = AdaptiveGreedyContrastive(
                 repetition_window=generation_config.repetition_window,
                 repetition_threshold=generation_config.repetition_threshold,
@@ -117,21 +223,18 @@ class TextGenerationPipeline():
                 embeddings=embeddings
             )
         elif generation_config.strategy == 'ancestral':
-            logger.info("greedy sampling")
+            logger.info("ancestral sampling")
             sampler = AncestralSampling(
                 model=self.model, 
                 generation_config=generation_config)
         else:
             sampler = GreedySampling(
                 model=self.model, 
-                generation_config=generation_config,
-                smoothing_method=smoothing_method,  # Pass smoothing method
-                smoothing_params=smoothing_params   # Pass smoothing params
-                )
+                generation_config=generation_config
+            )
         
         output: DecodingHistory = sampler(history)
         out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])
-        # logger.info(f"OUTPUT: {output}")
         return " ".join(out_tokens)
         
     async def generate_tokens(self, 

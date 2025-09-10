@@ -19,6 +19,10 @@ MODEL_PATH.mkdir(exist_ok=True, parents=True)
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
 TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
 
+# Path for storing timing data
+TIMING_PATH = BASE_PATH / 'generated' / 'timings'
+TIMING_PATH.mkdir(exist_ok=True, parents=True)
+
 # Centralized Logging Configuration
 LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)

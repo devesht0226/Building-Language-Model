@@ -277,7 +277,7 @@ class RNNModel(Model):
                    f"hidden_dim={hidden_dim}, num_layers={num_layers}, rnn_type={rnn_type}, device={self.device}")
     
     def forward(self, inputs, hidden=None) -> Tuple[torch.Tensor, Any]:
-        """Main forward pass of the model with RNN-specific functionality.
+        """Main forward pass of the model with performance timing.
         
         Args:
             inputs: Input can be str (text) or torch.Tensor (token IDs)
@@ -288,7 +288,10 @@ class RNNModel(Model):
             - logits: Tensor of shape (batch_size, vocab_size) for next token prediction
             - final_hidden_state: Hidden state for continued generation
         """
+        self.timer.start("forward_total")
+        
         # Input preprocessing - handle both string and tensor inputs
+        self.timer.start("input_preprocessing")
         if isinstance(inputs, str):
             # Convert text input to token IDs using the model's tokenizer
             tokenized = self.tokenizer(inputs)
@@ -304,20 +307,41 @@ class RNNModel(Model):
             input_ids = input_ids.unsqueeze(0)  # [seq_length] -> [1, seq_length]
         elif input_ids.dim() != 2:
             raise ValueError(f"Expected 1D or 2D tensor, got {input_ids.dim()}D")
+        self.timer.stop("input_preprocessing")
         
         # Model validation
         if self.network is None:
             raise RuntimeError("Model must be trained before inference")
         
         # Process through network
+        self.timer.start("network_computation")
         with torch.no_grad():
             self.network.eval()
-            logits, final_hidden = self.network(input_ids, hidden)
+            
+            # Time embedding lookup
+            self.timer.start("embedding_lookup")
+            embeddings = self.network.embedding(input_ids)
+            embeddings = self.network.dropout(embeddings)
+            self.timer.stop("embedding_lookup")
+            
+            # Time RNN computation
+            self.timer.start("rnn_computation")
+            rnn_output, final_hidden = self.network.rnn(embeddings, hidden)
+            rnn_output = self.network.dropout(rnn_output)
+            self.timer.stop("rnn_computation")
+            
+            # Time output projection
+            self.timer.start("output_projection")
+            logits = self.network.output_layer(rnn_output)
+            self.timer.stop("output_projection")
+        self.timer.stop("network_computation")
         
         # For compatibility with other models, only return logits for the last token
-        # This matches the behavior in the _get_token_probability method
+        self.timer.start("final_processing")
         last_token_logits = logits[:, -1, :]
+        self.timer.stop("final_processing")
         
+        self.timer.stop("forward_total")
         return last_token_logits, final_hidden
     
     def __call__(self, inputs) -> torch.Tensor:

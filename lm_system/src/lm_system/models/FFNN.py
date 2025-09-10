@@ -265,7 +265,7 @@ class FFNNModel(Model):
                    f"embedding_dim={embedding_dim}, hidden_dim={hidden_dim}, device={self.device}")
     
     def forward(self, inputs) -> torch.Tensor:
-        """Main forward pass of the model.
+        """Main forward pass of the model with performance timing.
         
         Args:
             inputs: Input can be str (text) or torch.Tensor (token IDs)
@@ -273,7 +273,10 @@ class FFNNModel(Model):
         Returns:
             Logits tensor of shape (batch_size, vocab_size) for next token prediction
         """
+        self.timer.start("forward_total")
+        
         # Input preprocessing - handle both string and tensor inputs
+        self.timer.start("input_preprocessing")
         if isinstance(inputs, str):
             # Convert text input to token IDs using the model's tokenizer
             tokenized = self.tokenizer(inputs)
@@ -289,6 +292,7 @@ class FFNNModel(Model):
             input_ids = input_ids.unsqueeze(0)  # [seq_length] -> [1, seq_length]
         elif input_ids.dim() != 2:
             raise ValueError(f"Expected 1D or 2D tensor, got {input_ids.dim()}D")
+        self.timer.stop("input_preprocessing")
         
         # Model validation
         if self.network is None:
@@ -296,6 +300,8 @@ class FFNNModel(Model):
         
         batch_size, seq_length = input_ids.shape
         
+        # Context preparation
+        self.timer.start("context_preparation")
         # Handle sequences shorter than context_size using PyTorch F.pad
         if seq_length < self.context_size:
             # Get [PAD] token ID, fallback to 0 if not available
@@ -309,12 +315,36 @@ class FFNNModel(Model):
         
         # Extract the last context_size tokens from each sequence
         contexts = input_ids[:, -self.context_size:]  # (batch_size, context_size)
+        self.timer.stop("context_preparation")
         
-        # Predict next token for each context
+        # Network execution
+        self.timer.start("network_computation")
         with torch.no_grad():
             self.network.eval()
-            logits = self.network(contexts)  # (batch_size, vocab_size)
+            
+            # Time embedding lookup
+            self.timer.start("embedding_lookup")
+            embeddings = self.network.embedding(contexts)
+            input_vector = embeddings.view(batch_size, -1)
+            input_vector = self.network.dropout(input_vector)
+            self.timer.stop("embedding_lookup")
+            
+            # Time hidden layer computation
+            self.timer.start("hidden_layers_computation")
+            x = input_vector
+            for layer in self.network.hidden_layers:
+                x = layer(x)
+                x = self.network.activation(x)
+                x = self.network.dropout(x)
+            self.timer.stop("hidden_layers_computation")
+            
+            # Time output projection
+            self.timer.start("output_projection")
+            logits = self.network.output_layer(x)
+            self.timer.stop("output_projection")
+        self.timer.stop("network_computation")
         
+        self.timer.stop("forward_total")
         return logits
     
     def __call__(self, inputs) -> torch.Tensor:

@@ -30,6 +30,7 @@ from lm_system.dataset import Dataset, get_document_split
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 import torch.nn.functional as F
+from lm_system.timing import ModelTimer
 
 # Use centralized logging
 logger = get_logger(__name__)
@@ -45,6 +46,20 @@ class Model(ABC):
     To add a new model, create a new class that inherits from `Model`,
     set the `model_name` property, and implement the required methods.
     """
+    
+    def __init__(self, *args, **kwargs):
+        # Initialize the timer for performance tracking
+        self.timer = ModelTimer()
+    
+    def configure_timer(self, save_to_file, filename_prefix):
+        """Configure the model's timer.
+        
+        Args:
+            save_to_file: Whether to save timing data to JSON files
+            filename_prefix: Prefix for JSON output filenames
+        """
+        self.timer.save_to_file = save_to_file
+        self.timer.filename_prefix = filename_prefix
     
     # Class Methods
     @classmethod

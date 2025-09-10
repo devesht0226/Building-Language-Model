@@ -81,14 +81,19 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
     try:
         logger.debug(f"Generating with '{trained_model_name}'")
         
-        # Create pipeline (model contains its own tokenizer)
-        pipeline = TextGenerationPipeline(trained_model_name)
+        
+        pipeline = TextGenerationPipeline(
+            trained_model_name, 
+            enable_timing=True,
+            save_timing_to_file=True
+        )
         
         # Generate text
         generated_text = pipeline(prompt, generation_config)
         
+        
         return {
-            "output": generated_text,
+            "output": generated_text
         }
 
     except ValueError as e:
@@ -176,13 +181,18 @@ async def websocket_generate(websocket: WebSocket):
         
         logger.debug(f"WebSocket generation with '{trained_model_name}'")
         
-        # Create pipeline
-        pipeline = TextGenerationPipeline(trained_model_name)
+        
+        pipeline = TextGenerationPipeline(
+            trained_model_name, 
+            enable_timing=True,
+            save_timing_to_file=True
+        )
         
         # Generate tokens one by one
         async for token in pipeline.generate_tokens(prompt, generation_config):
             await websocket.send_json({"token": token})
-            
+        
+        
         # Send completion signal
         await websocket.send_json({"done": True})
             
