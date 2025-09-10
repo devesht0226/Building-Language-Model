@@ -43,8 +43,10 @@ class ModelInferenceBenchmark:
     
     def get_file_sizes(self, model_name: str) -> Dict[str, float]:
         """Get file sizes for saved model."""
-        model_dir = Path("generated/models/ngram") / model_name
-        config_file = Path("generated/models/config") / f"{model_name}.yaml"
+        # Use absolute paths based on your project structure
+        base_path = Path("/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25")
+        model_dir = base_path / "generated/models/ngram" / model_name
+        config_file = base_path / "generated/models/config" / f"{model_name}.yaml"
         
         sizes = {}
         
@@ -296,7 +298,7 @@ def main():
                        default=["all"],
                        help="Models to benchmark")
     
-    parser.add_argument("--output", type=str, default="../inference_results.json",
+    parser.add_argument("--output", type=str, default="/mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/inference_results.json",
                        help="Output file for results")
     
     args = parser.parse_args()
