@@ -277,12 +277,31 @@ libraries to look at for rule tokenization:
 
 
 # Week 37
-- Absent: Aditya
+- Absent: Aditya, Hevin
+
+### TODOs 
+-[x] check generation speed - use numpy/torch when possible. Check why it's slow (loading, generation loop, ...)
+-n-gram smoothing/backoff as selectable parameter
+-[x] memory/n-gram storage speed test + unit tests
+-Good-Turin smoothing
+-[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
+-[ ] start and end tokens
 
 
 # Week 38
 - Absent: Apoorva, Aditya
 
+### TODOs 
+- memory/n-gram storage unit tests, check storage size, train 20GB model
+-[ ] n-gram smoothing/backoff as selectable parameter
+-[ ] Good-Turin smoothing
+-[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
 
 # Week 39
 - Absent: Apoorva, Aditya
+
+
+# Ideas for next project
+
+-[ ] Performance benchmarking and visualization
+-[ ] Reduce model load time?
