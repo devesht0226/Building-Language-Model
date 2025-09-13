@@ -243,29 +243,128 @@ class TextGenerationPipeline():
                        embeddings: Optional[torch.Tensor] = None) -> AsyncGenerator[str, None]:
         """Generate text token by token based on the provided prompt.
         
-        This is an async generator that yields tokens as they are generated.
+        This is an async generator that yields tokens as they are generated in real-time.
         
         :param prompt: The text prompt to continue from
         :param generation_config: Configuration for generation
         :param embeddings: Optional pre-computed token embeddings for contrastive/hybrid strategies
         :yield: Tokens one by one as they are generated
         """
-        # First, generate the complete text using the standard method
-        full_text = self(prompt, generation_config, embeddings)
+        # Check for beam search strategy first - use simulated streaming
+        if generation_config.strategy == 'beam_search':
+            # Use non-streaming approach for beam search
+            full_text = self(prompt, generation_config, embeddings)
+            
+            # Stream the entire text character by character with 2ms delay
+            for char in full_text:
+                yield char
+                await asyncio.sleep(0.002)  # 2ms delay
+            
+            return
         
-        # Split the text into words for a more natural typing effect
-        words = full_text.split()
+        # Preprocessing & tokenization
+        prompt = self.preprocessor(prompt)
+        logger.info(prompt)
+        tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
+        history = DecodingHistory(encodings=tokenized_text)
         
-        # Yield each word followed by a space
-        for i, word in enumerate(words):
-            # Add appropriate spacing and punctuation
-            if i < len(words) - 1 and word[-1] not in ['.', ',', '!', '?', ';', ':', '"', "'", ')', ']', '}']:
-                yield word + " "
+        # Setup sampler based on strategy
+        if generation_config.strategy == 'contrastive':
+            history.init_embeddings(self.model.tokenizer)
+            sampler = ContrastiveSearch(
+                model=self.model, 
+                generation_config=generation_config)
+        elif generation_config.strategy == 'hybrid':
+            sampler = AdaptiveGreedyContrastive(
+                repetition_window=generation_config.repetition_window,
+                repetition_threshold=generation_config.repetition_threshold,
+                contrastive_duration=generation_config.contrastive_duration,
+                return_patience=generation_config.return_patience,
+                alpha=generation_config.alpha,
+                history_size=generation_config.history_size,
+                embeddings=embeddings
+            )
+        elif generation_config.strategy == 'ancestral':
+            logger.info("ancestral sampling")
+            sampler = AncestralSampling(
+                model=self.model, 
+                generation_config=generation_config)
+        else:
+            sampler = GreedySampling(
+                model=self.model, 
+                generation_config=generation_config
+            )
+        
+        # Track the initial length to calculate generated tokens
+        initial_length = history.encodings['input_ids'].shape[1]
+        
+        # Keep track of all tokens (prompt + generated) to handle spacing consistently
+        # Start with prompt tokens to match non-streaming behavior
+        prompt_tokens = self.model.tokenizer.decode(tokenized_text["input_ids"][0])
+        tokens_generated_so_far = prompt_tokens.copy()
+        
+        # Yield the entire prompt first before starting token generation
+        prompt_text = " ".join(tokens_generated_so_far)
+        yield prompt_text
+        previous_text = prompt_text
+        
+        # Generate tokens one by one
+        for _ in range(generation_config.max_length):
+            # Get logits for next token
+            with torch.no_grad():
+                # Check if this is an NGramModel that can use smoothing parameters
+                if hasattr(self.model, 'smoothing_method'):
+                    # Pass smoothing parameters from generation config to model
+                    smoothing_method = getattr(generation_config, 'smoothing_method', None)
+                    smoothing_params = getattr(generation_config, 'smoothing_params', {})
+                    outputs = self.model(history.encodings['input_ids'], 
+                                       smoothing_method=smoothing_method,
+                                       smoothing_params=smoothing_params)
+                else:
+                    # For other models (FFNN, RNN, etc.) that don't use smoothing
+                    outputs = self.model(history.encodings['input_ids'])
+
+            # Handle different output formats
+            if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
+                next_token_logits = outputs[0, -1, :]
+            else:  # [batch, vocab]
+                next_token_logits = outputs[0, :]
+
+            scored_logits = ScoringMethod.score(
+                next_token_logits, 
+                generation_config=generation_config)
+            
+            # Sample next token
+            next_token_id = sampler._next(scored_logits)
+            history.add_token_id(next_token_id)
+            
+            # Decode the new token with safe access
+            token_tensor = torch.tensor([next_token_id.item()])
+            decoded_tokens = self.model.tokenizer.decode(token_tensor)
+            new_token = decoded_tokens[0] if decoded_tokens else ""  # Safe access with default
+            tokens_generated_so_far.append(new_token)
+            
+            # Get the text with proper spacing as it would appear in non-streaming mode
+            current_text = " ".join(tokens_generated_so_far)
+            
+            # Yield just the new part (the difference from the previous state)
+            if previous_text:
+                new_part = current_text[len(previous_text):]
+                yield new_part
             else:
-                yield word
+                yield new_token
                 
-            # Add a small delay between words to simulate typing
-            await asyncio.sleep(0.05)
+            previous_text = current_text
+            
+            # Calculate how many tokens we've generated so far
+            current_length = history.encodings['input_ids'].shape[1]
+            generated_tokens = current_length - initial_length
+                        
+            # Check for EOS token or other stopping criteria
+            # Only allow stopping if we've reached the minimum length
+            if (next_token_id == self.model.tokenizer.eos_token_id and 
+                generated_tokens >= generation_config.min_length):
+                break
     
 
 if __name__ == "__main__":

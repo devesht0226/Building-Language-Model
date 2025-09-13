@@ -556,6 +556,13 @@ class BeamSearch(SamplingMethod):
         best_beams = sorted(self.finished_beams, 
                             key=lambda x: x[1], 
                             reverse=True)
+        
+        # Safety check: ensure we have at least one beam
+        if not best_beams:
+            # If no beams were generated, return the original history
+            logger.warning("No beams generated in beam search, returning original prompt")
+            return decoding_history
+            
         # Fix: Wrap the best beam in a dictionary with "input_ids" key and add a batch dimension
         decoding_history.encodings = {"input_ids": best_beams[0][0].unsqueeze(0)}
         return decoding_history

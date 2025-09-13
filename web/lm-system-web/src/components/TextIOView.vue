@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Parameter } from '../configurationTypes'
 import { server } from '../settings'
 
@@ -13,7 +13,9 @@ const spinnerVisible = ref(false)
 const isGenerating = ref(false)
 const inputText = ref('It was a bright cold day in April, and the clocks were striking thirteen.')
 const outputText = ref('')
-let socket: WebSocket | null = null
+
+// Add ref for the output textarea to avoid fragile querySelector
+const outputTextarea = ref<HTMLTextAreaElement>()
 
 const inputTextareaHeight = computed(() => {
   // 82 is the max for the last line to not have clipping. 100 for all following
@@ -27,65 +29,10 @@ const outputTextareaHeight = computed(() => {
   return lines * 23 + 25
 })
 
-// Create WebSocket connection
-function createWebSocket() {
-  const wsUrl = server ? server.replace(/^http/, 'ws') + '/ws/generate' : null
-  if (!wsUrl) {
-    console.error('Server URL is not defined.')
-    return null
-  }
-  
-  const ws = new WebSocket(wsUrl)
-  
-  ws.onopen = () => {
-    console.log('WebSocket connection established')
-  }
-  
-  ws.onmessage = (event) => {
-    const data = JSON.parse(event.data)
-    
-    if (data.token) {
-      // Append the new token to the output
-      outputText.value += data.token
-      
-      // Auto-scroll the output textarea to the bottom
-      const textarea = document.querySelector('textarea[v-model="outputText"]')
-      if (textarea) {
-        setTimeout(() => {
-          textarea.scrollTop = textarea.scrollHeight
-        }, 0)
-      }
-    } else if (data.done) {
-      // Generation is complete
-      isGenerating.value = false
-      spinnerVisible.value = false
-    } else if (data.error) {
-      // Handle error
-      outputText.value = 'Error: ' + data.error
-      isGenerating.value = false
-      spinnerVisible.value = false
-    }
-  }
-  
-  ws.onclose = () => {
-    console.log('WebSocket connection closed')
-    socket = null
-  }
-  
-  ws.onerror = (error) => {
-    console.error('WebSocket error:', error)
-    isGenerating.value = false
-    spinnerVisible.value = false
-  }
-  
-  return ws
-}
 
-// Clean up WebSocket on component unmount
+// Clean up on component unmount
 onBeforeUnmount(() => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.close()
-  }
+  // No specific cleanup needed for fetch-based streaming
 })
 
 async function submit() {
@@ -94,18 +41,12 @@ async function submit() {
   spinnerVisible.value = true
   isGenerating.value = true
   
-  // Close any existing WebSocket connection
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.close()
-    socket = null
-  }
-  
   try {
-    // Try WebSocket first (for token-by-token generation)
-    if (await useWebSocket()) {
-      // WebSocket generation handled in useWebSocket()
+    // Try SSE streaming first (for token-by-token generation)
+    if (await useSSEStreaming()) {
+      // SSE streaming handled in useSSEStreaming()
     } else {
-      // Fallback to regular API if WebSocket fails
+      // Fallback to regular API if SSE fails
       await useFetchAPI()
     }
   } catch (error: any) {
@@ -115,57 +56,110 @@ async function submit() {
   }
 }
 
-async function useWebSocket(): Promise<boolean> {
+async function useSSEStreaming(): Promise<boolean> {
   if (!server) {
     console.error('Server URL is not defined.')
     return false
   }
   
-  // Create WebSocket if it doesn't exist or is closed
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    socket = createWebSocket()
-    
-    // Wait for connection to establish
-    if (socket) {
-      try {
-        await new Promise<void>((resolve, reject) => {
-          if (!socket) {
-            reject(new Error('No socket available'))
-            return
-          }
-          
-          if (socket.readyState === WebSocket.OPEN) {
-            resolve()
-          } else {
-            socket.onopen = () => resolve()
-            socket.onerror = (e) => reject(e)
-            
-            // Timeout if connection takes too long
-            setTimeout(() => reject(new Error('WebSocket connection timeout')), 5000)
-          }
-        })
-      } catch (error) {
-        console.error('Failed to establish WebSocket connection:', error)
-        return false
-      }
-    }
-  }
-  
-  if (socket && socket.readyState === WebSocket.OPEN) {
+  try {
+    // Prepare the request body
     const param = props.parameters.map((param) => [param.name, param.value])
     param.push(['strategy', props.selectedStrategy])
     
-    const message = {
-      prompt: inputText.value,
-      trained_model_name: props.selectedConfiguration,
-      generation_config: Object.fromEntries(param)
+    const body = {
+      generate: {
+        trained_model_name: props.selectedConfiguration,
+        prompt: inputText.value,
+      },
+      generation_config: Object.fromEntries(param),
     }
     
-    socket.send(JSON.stringify(message))
+    // Send POST request to initiate streaming
+    const response = await fetch(server + '/stream/generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`)
+    }
+    
+    // Process the streaming response
+    const reader = response.body?.getReader()
+    if (!reader) {
+      throw new Error('No response body reader available')
+    }
+    
+    const decoder = new TextDecoder()
+    let buffer = ''
+    
+    // Process the stream
+    const processStream = async () => {
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          
+          if (done) {
+            isGenerating.value = false
+            spinnerVisible.value = false
+            break
+          }
+          
+          // Decode the chunk and add to buffer
+          buffer += decoder.decode(value, { stream: true })
+          
+          // Process complete SSE messages
+          const lines = buffer.split('\n\n')
+          buffer = lines.pop() || '' // Keep incomplete message in buffer
+          
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              try {
+                const data = JSON.parse(line.substring(6))
+                
+                if (data.token) {
+                  outputText.value += data.token
+                  
+                  // Auto-scroll using Vue ref instead of fragile querySelector
+                  await nextTick() // Wait for DOM update
+                  if (outputTextarea.value) {
+                    outputTextarea.value.scrollTop = outputTextarea.value.scrollHeight
+                  }
+                } else if (data.done) {
+                  isGenerating.value = false
+                  spinnerVisible.value = false
+                  return
+                } else if (data.error) {
+                  outputText.value = 'Error: ' + data.error
+                  isGenerating.value = false
+                  spinnerVisible.value = false
+                  return
+                }
+              } catch (parseError) {
+                console.error('Error parsing SSE data:', parseError)
+              }
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error processing stream:', error)
+        isGenerating.value = false
+        spinnerVisible.value = false
+      }
+    }
+    
+    // Start processing the stream
+    processStream()
     return true
+    
+  } catch (error) {
+    console.error('Failed to establish SSE connection:', error)
+    return false
   }
-  
-  return false
 }
 
 async function useFetchAPI() {
@@ -219,6 +213,7 @@ async function useFetchAPI() {
   </div>
   <div class="uk-margin" uk-margin>
     <textarea
+      ref="outputTextarea"
       class="uk-textarea"
       v-model="outputText"
       :style="{ height: outputTextareaHeight + 'px' }"

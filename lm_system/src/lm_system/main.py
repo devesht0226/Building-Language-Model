@@ -5,8 +5,9 @@ The API allows for text generation with various parameters and models.
 
 Main endpoints:
 1. /generate - Generate text from a prompt with configurable parameters
-2. /config - Get available models, tokenizers, and generation options
-3. / - Root endpoint with API information
+2. /stream/generate - Stream text generation token-by-token using Server-Sent Events
+3. /config - Get available models, tokenizers, and generation options
+4. / - Root endpoint with API information
 
 Usage example:
 1. Run the server:
@@ -18,9 +19,11 @@ Usage example:
 
 from pathlib import Path
 from typing import Dict, Any, Optional, List
+import json
 
-from fastapi import FastAPI, Query, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from lm_system.generate import TextGenerationPipeline, GenerationConfig
@@ -84,8 +87,8 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
         
         pipeline = TextGenerationPipeline(
             trained_model_name, 
-            enable_timing=True,
-            save_timing_to_file=True
+            enable_timing=False,     # Change to False to disable timing
+            save_timing_to_file=False  # Change to False to disable saving timing to file
         )
         
         # Generate text
@@ -103,7 +106,58 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
     except Exception as e:
         logger.error(e)
         raise HTTPException(status_code=500, detail=e)
+
+
+@app.post("/stream/generate")
+async def stream_generate(generate: GenerationRequest, generation_config: GenerationConfig):
+    """Stream text generation token by token as they are generated.
     
+    This endpoint provides real-time streaming of text generation using Server-Sent Events (SSE).
+    Tokens are sent to the client as they are generated, providing immediate feedback.
+    
+    :param generate: Generation request containing model name and prompt
+    :param generation_config: Configuration for text generation
+    :return: Streaming response with tokens as Server-Sent Events
+    :rtype: StreamingResponse
+    """
+    async def token_generator():
+        try:
+            logger.debug(f"Streaming generation with '{generate.trained_model_name}'")
+            
+            pipeline = TextGenerationPipeline(
+                generate.trained_model_name, 
+                enable_timing=False,
+                save_timing_to_file=False
+            )
+            
+            # Stream tokens as they are generated
+            async for token in pipeline.generate_tokens(generate.prompt, generation_config):
+                # Format as Server-Sent Event
+                yield f"data: {json.dumps({'token': token})}\n\n"
+                
+            # Send completion signal
+            yield f"data: {json.dumps({'done': True})}\n\n"
+            
+        except ValueError as e:
+            logger.error(f"Value error in streaming generation: {str(e)}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        except FileNotFoundError as e:
+            logger.error(f"File not found in streaming generation: {str(e)}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        except Exception as e:
+            logger.error(f"Error in streaming generation: {str(e)}")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+    
+    return StreamingResponse(
+        token_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "Content-Type": "text/event-stream"
+        }
+    )
+
 
 @app.get("/config")
 async def config():
@@ -131,81 +185,6 @@ async def config():
     return options
 
 
-@app.websocket("/ws/generate")
-async def websocket_generate(websocket: WebSocket):
-    """WebSocket endpoint for token-by-token text generation.
-    
-    This endpoint accepts a WebSocket connection and generates text tokens
-    one by one, sending each token to the client as it's generated.
-    
-    The client should send a JSON message with the following structure:
-    {
-        "prompt": "Text to continue from",
-        "trained_model_name": "Name of the pre-trained model to use",
-        "generation_config": {
-            "strategy": "greedy",
-            "max_length": 20,
-            "min_length": 0,
-            "temperature": 1.0,
-            ...
-        }
-    }
-    
-    The server will respond with a series of JSON messages, each containing a token:
-    {"token": "the"}
-    {"token": " generated"}
-    {"token": " token"}
-    
-    When generation is complete, the server will send:
-    {"done": true}
-    
-    If an error occurs, the server will send:
-    {"error": "Error message"}
-    """
-    await websocket.accept()
-    try:
-        # Receive generation parameters
-        data = await websocket.receive_json()
-        
-        # Extract parameters
-        prompt = data.get("prompt", "")
-        trained_model_name = data.get("trained_model_name", "")
-        generation_config_data = data.get("generation_config", {})
-        
-        if not trained_model_name:
-            await websocket.send_json({"error": "No model specified"})
-            return
-            
-        # Create generation config
-        generation_config = GenerationConfig(**generation_config_data)
-        
-        logger.debug(f"WebSocket generation with '{trained_model_name}'")
-        
-        
-        pipeline = TextGenerationPipeline(
-            trained_model_name, 
-            enable_timing=True,
-            save_timing_to_file=True
-        )
-        
-        # Generate tokens one by one
-        async for token in pipeline.generate_tokens(prompt, generation_config):
-            await websocket.send_json({"token": token})
-        
-        
-        # Send completion signal
-        await websocket.send_json({"done": True})
-            
-    except WebSocketDisconnect:
-        logger.info("Client disconnected")
-    except Exception as e:
-        logger.error(f"Error in WebSocket generation: {str(e)}")
-        try:
-            await websocket.send_json({"error": str(e)})
-        except:
-            pass  # Client might have disconnected
-
-
 @app.get("/")
 async def root():
     """Root endpoint with API information.
@@ -223,8 +202,7 @@ async def root():
         "endpoints": [
             {"path": "/", "method": "GET", "description": "This information"},
             {"path": "/generate", "method": "POST", "description": "Generate text from a prompt"},
-            {"path": "/ws/generate", "method": "WebSocket", "description": "Generate text token-by-token in real-time"},
+            {"path": "/stream/generate", "method": "POST", "description": "Stream text generation token-by-token using Server-Sent Events"},
             {"path": "/config", "method": "GET", "description": "Get available models and generation options"}
         ]
     }
-
