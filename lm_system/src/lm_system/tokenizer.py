@@ -22,6 +22,7 @@ from lm_system.settings import SettingX
 from pathlib import Path
 import torch
 from lm_system.dataset import Dataset
+from lm_system.preprocessor import Preprocessor
 from collections import UserDict
 from typing import List, Optional, Dict, Any
 from lm_system.settings import TOKENIZER_PATH
@@ -168,10 +169,9 @@ class WhitespaceTokenizer(Tokenizer):
             except Exception as e:
                 logger.warning(f"Error loading config for {self.trained_tok_name}: {str(e)}")
 
-    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
+    def __call__(self, text: str) -> BatchEncoding:
         """
         Tokenize text and return BatchEncoding with input_ids and attention_mask.
-        If add_special_tokens is True, adds [START] and [END] markers (defaults to False for training-inference consistency).
         """
         # text_path = Path(text)
         # if text_path.is_file():
@@ -186,17 +186,6 @@ class WhitespaceTokenizer(Tokenizer):
                 pass
 
         tokens = self._tokenize(text)
-        if add_special_tokens:
-            for special_token in [BOS_TOKEN, EOS_TOKEN]:
-                if special_token in self.token_to_id:
-                    continue
-                    # Only add special tokens if they don't exist
-                    # This is acceptable since special tokens are part of the standard interface
-                self.vocab.append(special_token)
-                idx = len(self.token_to_id)
-                self.token_to_id[special_token] = idx
-                self.id_to_token[idx] = special_token
-            tokens = [BOS_TOKEN] + tokens + [EOS_TOKEN]
 
         ids = [
             self.token_to_id[tok] 
@@ -230,17 +219,27 @@ class WhitespaceTokenizer(Tokenizer):
         # define variables for the tokenizer we train
         trained_tok_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
 
-        # Count the tokens in the dataset
+        # Initialize unified preprocessor to ensure vocabulary includes special tokens
+        unified_preprocessor = Preprocessor.get("unified")
+        logger.info(f"Using UnifiedPreprocessor for tokenizer training on dataset '{dataset}'")
+
+        # Count the tokens in the dataset using preprocessed text
         freq: Dict[str, int] = {}
 
         for text in ds:
-            for tok in cls._tokenize(cls, text):
+            # Preprocess text with complete preprocessing pipeline
+            processed_text = unified_preprocessor(text)
+            for tok in cls._tokenize(cls, processed_text):
                 freq[tok] = freq.get(tok, 0) + 1
 
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True) # Sort tokens by frequency
-        # Prune the vocabulary to the max size
-        top_tokens = [tok for tok, _ in sorted_tokens[:max_size - 1]]
-        vocabulary = [BOS_TOKEN, UNK_TOKEN] + top_tokens + [EOS_TOKEN] # Start with [UNK] token
+        
+        # Filter out special tokens from regular token list (they get reserved positions)
+        regular_tokens = [tok for tok, _ in sorted_tokens 
+                          if tok not in [BOS_TOKEN, EOS_TOKEN]]
+        
+        # Build vocabulary with reserved positions for special tokens
+        vocabulary = [BOS_TOKEN, UNK_TOKEN] + regular_tokens[:max_size - 3] + [EOS_TOKEN]
         (TOKENIZER_PATH / trained_tok_name).mkdir(parents=True, exist_ok=True)
         (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
         
@@ -269,10 +268,10 @@ class WhitespaceTokenizer(Tokenizer):
         # If input is a list of ints, decode directly
         if not isinstance(encoding, torch.Tensor):
             raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
-        tokens = [self.id_to_token.get(i, '[UNK]') 
+        tokens = [self.id_to_token.get(i, UNK_TOKEN) 
                   for i in encoding.tolist()]
         # Filter out special tokens if they exist
-        filtered_tokens = [tok for tok in tokens if tok not in ['[START]', '[END]']]
+        filtered_tokens = [tok for tok in tokens if tok not in [BOS_TOKEN, EOS_TOKEN]]
         return filtered_tokens
 
     @classmethod
@@ -449,24 +448,13 @@ class RuleBasedTokenizer(Tokenizer):
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
-    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
+    def __call__(self, text: str) -> BatchEncoding:
         # load from file if path given
         path = Path(text)
         if path.is_file():
             text = path.read_text(encoding='utf-8')
 
         tokens = self._tokenize(text)
-
-        if add_special_tokens:
-            for special in ["[START]", "[END]"]:
-                if special not in self.token_to_id:
-                    # Only add special tokens if they don't exist
-                    # This is acceptable since special tokens are part of the standard interface
-                    idx = len(self.token_to_id)
-                    self.token_to_id[special] = idx
-                    self.id_to_token[idx] = special
-                    self.vocab.append(special)
-            tokens = [BOS_TOKEN] + tokens + [EOS_TOKEN]
 
         # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
         # This maintains vocabulary stability which is critical for ML models
@@ -489,7 +477,7 @@ class RuleBasedTokenizer(Tokenizer):
         if not isinstance(encoding, torch.Tensor):
             raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
         
-        tokens = [self.id_to_token.get(i, 'UNK_TOKEN') 
+        tokens = [self.id_to_token.get(i, UNK_TOKEN) 
                   for i in encoding.tolist()]
         # Filter out special tokens if they exist
         filtered_tokens = [tok for tok in tokens if tok not in [BOS_TOKEN, EOS_TOKEN]]
@@ -521,18 +509,28 @@ class RuleBasedTokenizer(Tokenizer):
         # 1) Pull your dataset
         ds = Dataset.get(dataset)
 
-        # 2) Count rule-based tokens
+        # Initialize unified preprocessor to ensure vocabulary includes special tokens
+        unified_preprocessor = Preprocessor.get("unified")
+        logger.info(f"Using UnifiedPreprocessor for RuleBasedTokenizer vocabulary building on dataset '{dataset}'")
+
+        # 2) Count rule-based tokens using preprocessed text
         freq: Dict[str, int] = {}
         tmp = cls()  # no trained_tok_name -> uses only rules
         for line in ds:
-            for tok in tmp._tokenize(line):
+            # Preprocess text with complete preprocessing pipeline
+            processed_line = unified_preprocessor(line)
+            for tok in tmp._tokenize(processed_line):
                 freq[tok] = freq.get(tok, 0) + 1
 
         # 3) Sort & prune
         sorted_tokens = sorted(freq.items(), key=lambda x: x[1], reverse=True)
-        # leave room for [UNK]
-        top = [t for t,_ in sorted_tokens[: max_size-1]]
-        vocab = [BOS_TOKEN, UNK_TOKEN] + top + [EOS_TOKEN]
+        
+        # Filter out special tokens from regular token list (they get reserved positions)
+        regular_tokens = [tok for tok, _ in sorted_tokens 
+                          if tok not in [BOS_TOKEN, EOS_TOKEN]]
+        
+        # Build vocabulary with reserved positions for special tokens
+        vocab = [BOS_TOKEN, UNK_TOKEN] + regular_tokens[:max_size - 3] + [EOS_TOKEN]
 
         # 4) Write out into TOKENIZER_PATH/<trained_name>/
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -619,12 +617,18 @@ class BpeTokenizer(Tokenizer):
         # Load raw text lines from the Dataset
         ds = Dataset.get(dataset)
 
+        # Initialize unified preprocessor to ensure vocabulary includes special tokens
+        unified_preprocessor = Preprocessor.get("unified")
+        logger.info(f"Using UnifiedPreprocessor for BpeTokenizer training on dataset '{dataset}'")
+
         # 1) Build initial word-frequency dictionary, where each word is represented
         #    as a tuple of symbols: characters + an end-of-word marker '</w>'.
         #    E.g. "cat" -> ['c','a','t','</w>'].
         word_freq = {}
         for line in ds:
-            for word in re.split(r"\s+", line.strip()):
+            # Preprocess text with complete preprocessing pipeline
+            processed_line = unified_preprocessor(line)
+            for word in re.split(r"\s+", processed_line.strip()):
                 if not word:
                     continue
                 symbols = list(word) + ["</w>"]
@@ -672,16 +676,12 @@ class BpeTokenizer(Tokenizer):
             subword_set.update(symbols)
         subword_list = sorted(list(subword_set))
 
-        # Ensure [UNK] is first token
-        if UNK_TOKEN not in subword_list:
-            subword_list.insert(0, UNK_TOKEN)
-        else:
-            # Move existing "[UNK]" to front
-            subword_list.remove(UNK_TOKEN)
-            subword_list.insert(0, UNK_TOKEN)
-
-        subword_list.insert(0, BOS_TOKEN)
-        subword_list.append(EOS_TOKEN)
+        # Filter out special tokens from subword list (they get reserved positions)
+        regular_subwords = [sw for sw in subword_list 
+                            if sw not in [BOS_TOKEN, EOS_TOKEN, UNK_TOKEN]]
+        
+        # Build vocabulary with reserved positions for special tokens
+        subword_list = [BOS_TOKEN, UNK_TOKEN] + regular_subwords + [EOS_TOKEN]
 
         # 4) Save vocab & merges to disk
         trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
@@ -788,23 +788,13 @@ class BpeTokenizer(Tokenizer):
             tokens.extend(subwords)
         return tokens
 
-    def __call__(self, text: str, add_special_tokens: bool = False) -> BatchEncoding:
+    def __call__(self, text: str) -> BatchEncoding:
         """Tokenize input string into BPE subword IDs + attention mask."""
         text_path = Path(text)
         if text_path.is_file():
             text = text_path.read_text(encoding="utf-8")
 
         subword_tokens = self._tokenize(text)
-        if add_special_tokens:
-            for special in [BOS_TOKEN, EOS_TOKEN]:
-                if special not in self.token_to_id:
-                    # Only add special tokens if they don't exist
-                    # This is acceptable since special tokens are part of the standard interface
-                    idx = len(self.token_to_id)
-                    self.token_to_id[special] = idx
-                    self.id_to_token[idx] = special
-                    self.vocab.append(special)
-            subword_tokens = [BOS_TOKEN] + subword_tokens + [EOS_TOKEN]
 
         # FIXED: Use [UNK] for unknown tokens instead of dynamic expansion
         # This maintains vocabulary stability which is critical for ML models

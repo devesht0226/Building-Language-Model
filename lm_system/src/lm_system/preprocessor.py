@@ -55,61 +55,80 @@ class VerbatimPreprocessor(Preprocessor):
         return True
 
 
-class InputPreprocessor(Preprocessor):
-    """This is the general-purpose preprocessor meant to normalize the model input given by the user. 
+class UnifiedPreprocessor(Preprocessor):
+    """Unified preprocessor that combines character normalization and sentence-level special tokens.
     
-    Performs the following normalization steps:
-    1. Special character handling (replace/normalize symbols)
-    2. Whitespace normalization (consistent spacing)
-    3. Case normalization (lowercase all text)
-    4. Punctuation handling (separate punctuation from words)
-    5. Number normalization (replace digits with [NUM] token)
+    This preprocessor handles all text preprocessing for both training and inference,
+    ensuring complete consistency across the entire pipeline.
+    
+    Performs the following steps:
+    1. Handle special characters (currency, emojis, HTML entities, quotes)
+    2. Normalize whitespace (tabs, newlines, multiple spaces)
+    3. Split document into sentences using boundary detection
+    4. Add [START] token at the beginning of each sentence
+    5. Add [END] token at the end of each sentence
+    6. Return unified string with all preprocessing applied
     """
-    preprocessor_name = "input"
+    preprocessor_name = "unified"
 
-    def __init__(self):
+    def __init__(self): 
         super().__init__()
         # Common punctuation characters to separate from words
         self.punctuation = r'([.,!?;:()[\]{}"\'-])'
         # Regex for detecting sentence boundaries
         self.sentence_boundary = re.compile(r'(?<=[.!?])\s+')
 
-    def __call__(self, text: str) -> str:
-        """Preprocess and normalize text
+        # Special tokens for sentence boundaries
+        self.BOS_TOKEN = "[START]"
+        self.EOS_TOKEN = "[END]"
+
+    def __call__(self, document: str) -> str:
+        """Complete preprocessing pipeline for text normalization and special token addition.
         
         Args:
-            text: Input text
+            document: Raw document text
             
         Returns:
-            Normalized text
+            Preprocessed string with normalized characters and sentence-level special tokens
         """
-        if not text:
-            return text
-            
-        # 1. Handle special characters
-        text = self._handle_special_chars(text)
+        if not document:
+            return ""
         
-        # 2. Normalize whitespace
-        text = self._normalize_whitespace(text)
+        # 1. Handle special characters (from InputPreprocessor)
+        document = self._handle_special_chars(document)
+        
+        # 2. Normalize whitespace (from InputPreprocessor)
+        document = self._normalize_whitespace(document)
         
         # 3. Convert to lowercase. NOTE: should be model-dependent
-        # text = text.lower()
+        # document = document.lower()
         
         # 4. Handle punctuation (add spaces around punctuation) NOTE: Let tokenizer do this
-        # text = self._handle_punctuation(text)
+        # document = self._handle_punctuation(document)
         
         # 5. Normalize numbers. NOTE: Let tokenizer do this
-        # text = self._normalize_numbers(text)
+        # document = self._normalize_numbers(document)
         
-        # Note: We don't add [START] and [END] tokens here because:
-        # - They are not used in this system for next-word prediction tasks
-        # - Models were trained without special tokens (training-inference consistency)
-        # - Only technical tokens like [PAD] and [UNK] are used when needed
+        # Note: We add [START] and [END] tokens here because:
+        # - They are used in this system for sentence boundary learning
+        # - Models are trained with special tokens for training-inference consistency
+        # - This ensures models learn proper sentence structure
         
-        return text
+        # 6. Split into sentences (from TrainingPreprocessor)
+        sentences = self._split_into_sentences(document)
         
+        # 4. Add special tokens to each sentence (from TrainingPreprocessor)
+        processed_sentences = []
+        for sentence in sentences:
+            if sentence.strip():  # Skip empty sentences
+                processed_sentence = f"{self.BOS_TOKEN} {sentence.strip()} {self.EOS_TOKEN}"
+                processed_sentences.append(processed_sentence)
+        
+        # 5. Join all sentences into a single string
+        return " ".join(processed_sentences)
+
     def _handle_special_chars(self, text: str) -> str:
-        """Replace or normalize special characters
+        """Replace or normalize special characters (from InputPreprocessor).
         
         Args:
             text: Input text
@@ -117,11 +136,12 @@ class InputPreprocessor(Preprocessor):
         Returns:
             Text with normalized special characters
         """
-        # Replace common currency symbols with [CURRENCY]
+        # Replace common currency symbols with $
+        # Alternative: Replace with [CURRENCY] token
         # text = re.sub(r'[$€¥£]', ' [CURRENCY] ', text)
         text = re.sub(r'[$€¥£]', ' $ ', text)
         
-        # Replace common emoji patterns with [EMOJI]
+        # Replace common emoji patterns with spaces
         emoji_pattern = re.compile(
             "["
             "\U0001F600-\U0001F64F"  # emoticons
@@ -136,6 +156,7 @@ class InputPreprocessor(Preprocessor):
             "\u2702-\u27B0"          # Dingbats
             "]+"
         )
+        # Alternative: Replace with [EMOJI] token
         # text = emoji_pattern.sub(' [EMOJI] ', text)
         text = emoji_pattern.sub(' ', text)
         
@@ -146,9 +167,9 @@ class InputPreprocessor(Preprocessor):
         text = re.sub(r'["\'`]', '"', text)
         
         return text
-        
+
     def _normalize_whitespace(self, text: str) -> str:
-        """Normalize whitespace in text
+        """Normalize whitespace in text (from InputPreprocessor).
         
         Args:
             text: Input text
@@ -166,9 +187,23 @@ class InputPreprocessor(Preprocessor):
         text = text.strip()
         
         return text
+
+    def _split_into_sentences(self, text: str) -> List[str]:
+        """Split text into sentences using boundary detection (from TrainingPreprocessor)."""
+        # Use the existing sentence boundary regex
+        sentences = self.sentence_boundary.split(text)
         
+        # Filter out empty sentences and clean up
+        cleaned_sentences = []
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if sentence:
+                cleaned_sentences.append(sentence)
+        
+        return cleaned_sentences
+
     def _handle_punctuation(self, text: str) -> str:
-        """Handle punctuation by adding spaces around it
+        """Handle punctuation by adding spaces around it (commented out - let tokenizer handle this).
         
         Args:
             text: Input text
@@ -185,7 +220,7 @@ class InputPreprocessor(Preprocessor):
         return text.strip()
         
     def _normalize_numbers(self, text: str) -> str:
-        """Normalize numbers in text
+        """Normalize numbers in text (commented out - let tokenizer handle this).
         
         Args:
             text: Input text
@@ -199,14 +234,22 @@ class InputPreprocessor(Preprocessor):
         # Handle common number formats (with commas, decimals, etc.)
         text = re.sub(r'\b\d+[.,]\d+\b', '[NUM]', text)
         
-        return text 
-    
+        return text
+
     @classmethod
     def is_available(cls) -> bool:
-        """ Check if the static/prepared resources to load this dataset are available """
+        """Check if the static/prepared resources to load this dataset are available"""
         return True
+
+
+
 
 
 if __name__ == "__main__":
     print('Available Preprocessors: ')
     print(Preprocessor.available())
+
+
+
+
+    

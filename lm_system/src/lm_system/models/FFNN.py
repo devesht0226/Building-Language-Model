@@ -247,7 +247,11 @@ class FFNNModel(Model):
             return
         
         # For new models, set up tokenizer first
-        tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+        if tokenizer is None:
+            if tokenizer_type is not None:
+                tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+            else:
+                raise ValueError("A tokenizer or tokenizer_type must be provided!")
         
         # Set all attributes for new model
         self.context_size = context_size

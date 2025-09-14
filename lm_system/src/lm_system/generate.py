@@ -64,7 +64,7 @@ class TextGenerationPipeline():
             save_timing_to_file: Whether to save timing data to JSON files
         """
         self.model = Model.from_pretrained(trained_model_name)
-        self.preprocessor = Preprocessor.get("input")
+        self.preprocessor = Preprocessor.get("unified")
         
         # Configure timing
         self.enable_timing = enable_timing
@@ -109,7 +109,7 @@ class TextGenerationPipeline():
         self.timer.start("preprocessing")
         prompt = self.preprocessor(prompt)
         logger.info(prompt)
-        tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
+        tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
         self.timer.stop("preprocessing")
 
@@ -196,7 +196,7 @@ class TextGenerationPipeline():
         """Original generation method without timing."""
         prompt = self.preprocessor(prompt)
         logger.info(prompt)
-        tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
+        tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
 
         # Get smoothing parameters from generation config if available
@@ -265,7 +265,7 @@ class TextGenerationPipeline():
         # Preprocessing & tokenization
         prompt = self.preprocessor(prompt)
         logger.info(prompt)
-        tokenized_text = self.model.tokenizer(prompt, add_special_tokens=False)
+        tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
         
         # Setup sampler based on strategy

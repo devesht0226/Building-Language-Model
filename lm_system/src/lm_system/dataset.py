@@ -16,6 +16,7 @@ import re
 import torch
 from torch.utils.data import DataLoader
 import hashlib
+from lm_system.preprocessor import Preprocessor
 
 
 logger = get_logger(__name__)
@@ -163,8 +164,12 @@ class StreamingDataset(torch.utils.data.IterableDataset):
 
     def __iter__(self):
         dataset = Dataset.get(self.dataset_name)
+        unified_preprocessor = Preprocessor.get("unified")
+        
         for document in dataset:
-            encoding = self.tokenizer(document)
+            # Preprocess document with complete preprocessing pipeline
+            processed_doc = unified_preprocessor(document)
+            encoding = self.tokenizer(processed_doc)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
 
@@ -236,6 +241,10 @@ def data_preparation(
     
     logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size}, split={split})")
     
+    # Initialize unified preprocessor for complete text processing
+    unified_preprocessor = Preprocessor.get("unified")
+    logger.info("Using UnifiedPreprocessor for complete text preprocessing with special tokens")
+    
     # Helper function to get token IDs from dataset with split filtering
     def get_token_ids():
         all_token_ids = []
@@ -257,7 +266,9 @@ def data_preparation(
                 # Process this chunk of documents
                 chunk_token_ids = []  # Temporary list for this chunk
                 for doc in current_chunk:
-                    encoding = tokenizer(doc, add_special_tokens=False)
+                    # Preprocess document with complete preprocessing pipeline
+                    processed_doc = unified_preprocessor(doc)
+                    encoding = tokenizer(processed_doc)
                     ids = encoding['input_ids'].tolist()
                     tokens = ids[0] if isinstance(ids[0], list) else ids
                     chunk_token_ids.extend(tokens)
@@ -279,7 +290,7 @@ def data_preparation(
         if current_chunk:
             chunk_token_ids = []  # Temporary list for final chunk
             for doc in current_chunk:
-                encoding = tokenizer(doc, add_special_tokens=False)
+                encoding = tokenizer(doc)
                 ids = encoding['input_ids'].tolist()
                 tokens = ids[0] if isinstance(ids[0], list) else ids
                 chunk_token_ids.extend(tokens)
@@ -303,7 +314,7 @@ def data_preparation(
                     doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
                     
                     if doc_split == split:
-                        encoding = tokenizer(document, add_special_tokens=False)
+                        encoding = tokenizer(document)
                         ids = encoding['input_ids'].tolist()
                         tokens = ids[0] if isinstance(ids[0], list) else ids
                         yield tokens
@@ -377,12 +388,16 @@ def data_preparation(
                 
                     def __iter__(self):
                         dataset = Dataset.get(self.dataset_name)
+                        unified_preprocessor = Preprocessor.get("unified")
+                        
                         for doc_id, document in enumerate(dataset):
                             # Check if document belongs to requested split
                             doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
                             
                             if doc_split == self.split:
-                                encoding = self.tokenizer(document)
+                                # Preprocess document with complete preprocessing pipeline
+                                processed_doc = unified_preprocessor(document)
+                                encoding = self.tokenizer(processed_doc)
                                 ids = encoding['input_ids'].tolist()
                                 tokens = ids[0] if isinstance(ids[0], list) else ids
                                 
