@@ -16,17 +16,19 @@ import re
 import torch
 from torch.utils.data import DataLoader
 import hashlib
+import random
 from lm_system.preprocessor import Preprocessor
 
 
 logger = get_logger(__name__)
 
 
-def get_document_split(doc_id, train_ratio=0.8, val_ratio=0.1, seed=42):
-    """Determine which split a document belongs to using hash.
+def get_deterministic_split(doc_id, total_docs, train_ratio, val_ratio, seed):
+    """Deterministic splitting using random shuffling for small datasets.
     
     Args:
         doc_id: Document identifier (integer)
+        total_docs: Total number of documents
         train_ratio: Proportion for training set
         val_ratio: Proportion for validation set
         seed: Random seed for reproducibility
@@ -34,7 +36,43 @@ def get_document_split(doc_id, train_ratio=0.8, val_ratio=0.1, seed=42):
     Returns:
         String indicating the split: 'train', 'val', or 'test'
     """
-    # Create a hash based on document ID and seed
+    # Create list of indices and shuffle
+    indices = list(range(total_docs))
+    random.Random(seed).shuffle(indices)
+    
+    # Calculate split points
+    train_size = int(total_docs * train_ratio)
+    val_size = int(total_docs * val_ratio)
+    
+    # Find position of current doc_id in shuffled list
+    position = indices.index(doc_id)
+    
+    if position < train_size:
+        return 'train'
+    elif position < train_size + val_size:
+        return 'val'
+    else:
+        return 'test'
+
+def get_document_split(doc_id, total_docs=None, train_ratio=0.8, val_ratio=0.1, seed=42):
+    """Determine which split a document belongs to.
+    Uses deterministic shuffling for small datasets (<=100 docs)
+    and hash-based approach for larger datasets.
+    
+    Args:
+        doc_id: Document identifier (integer)
+        total_docs: Total number of documents (optional for backward compatibility)
+        train_ratio: Proportion for training set
+        val_ratio: Proportion for validation set
+        seed: Random seed for reproducibility
+        
+    Returns:
+        String indicating the split: 'train', 'val', or 'test'
+    """
+    if total_docs is not None and total_docs <= 100:
+        return get_deterministic_split(doc_id, total_docs, train_ratio, val_ratio, seed)
+    
+    # Hash-based approach for larger datasets
     hash_input = f"{seed}_{doc_id}".encode()
     hash_value = int(hashlib.md5(hash_input).hexdigest(), 16)
     normalized = hash_value / (2**128)
@@ -252,10 +290,15 @@ def data_preparation(
         document_count = 0
         split_doc_count = 0
         
+        # First count total documents
+        dataset = Dataset.get(dataset_name)
+        total_docs = sum(1 for _ in dataset)
+        
+        # Reset dataset for actual processing
         dataset = Dataset.get(dataset_name)
         for doc_id, document in enumerate(dataset):
             # Check if document belongs to requested split
-            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
             
             if doc_split == split:
                 current_chunk.append(document)
@@ -309,9 +352,12 @@ def data_preparation(
             # Return generator instead of loading all data
             def token_stream():
                 dataset = Dataset.get(dataset_name)
+                total_docs = sum(1 for _ in dataset)
+                
+                dataset = Dataset.get(dataset_name)
                 for doc_id, document in enumerate(dataset):
                     # Check if document belongs to requested split
-                    doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+                    doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
                     
                     if doc_split == split:
                         encoding = tokenizer(document)
@@ -354,9 +400,12 @@ def data_preparation(
                 
                     def __iter__(self):
                         dataset = Dataset.get(self.dataset_name)
+                        total_docs = sum(1 for _ in dataset)
+                        
+                        dataset = Dataset.get(self.dataset_name)
                         for doc_id, document in enumerate(dataset):
                             # Check if document belongs to requested split
-                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            doc_split = get_document_split(doc_id, total_docs, self.train_ratio, self.val_ratio, self.seed)
                             
                             if doc_split == self.split:
                                 encoding = self.tokenizer(document)
@@ -388,11 +437,14 @@ def data_preparation(
                 
                     def __iter__(self):
                         dataset = Dataset.get(self.dataset_name)
+                        total_docs = sum(1 for _ in dataset)
+                        
+                        dataset = Dataset.get(self.dataset_name)
                         unified_preprocessor = Preprocessor.get("unified")
                         
                         for doc_id, document in enumerate(dataset):
                             # Check if document belongs to requested split
-                            doc_split = get_document_split(doc_id, self.train_ratio, self.val_ratio, self.seed)
+                            doc_split = get_document_split(doc_id, total_docs, self.train_ratio, self.val_ratio, self.seed)
                             
                             if doc_split == self.split:
                                 # Preprocess document with complete preprocessing pipeline
@@ -676,21 +728,41 @@ class GutenbergSampleDataset(Dataset):
 
 
 class HarryPotterDataset(Dataset):
-    """ The 7 Harry Potter books by J.K. Rowling.
+    """ The 7 Harry Potter books by J.K. Rowling, split by chapters (including preamble before first chapter heading as first document).
     Size: 7 MB
     Genre: Fiction
-    Source: A privat backup.
+    Source: A private backup.
     """
     dataset_name = "harry-potter"
 
     def __init__(self):
         super().__init__()
         self.documents = []
-        # Path to the file in shared storage
+        # Regex for chapter headings (e.g., CHAPTER TWO, CHAPTER THREE, etc.)
+        chapter_pattern = re.compile(r"\n{2,}CHAPTER [A-Z0-9' ]+\n", re.MULTILINE)
+
         for text_file in (cfg.DATA_PATH / self.dataset_name).glob("*.txt"):
             text = open(text_file, encoding='utf-8', errors='replace').read()
-            self.documents.append(text)
-            self.current_index = 0
+            chapter_matches = list(chapter_pattern.finditer(text))
+            starts = [m.start() for m in chapter_matches]
+            chapters = []
+            if starts:
+                # Add preamble (from start to first chapter heading)
+                first_chapter_start = starts[0]
+                preamble = text[:first_chapter_start].strip()
+                if preamble:
+                    chapters.append(preamble)
+                # Split each chapter (from heading to next heading/end of file)
+                for i, start in enumerate(starts):
+                    end = starts[i + 1] if i + 1 < len(starts) else len(text)
+                    chapter_text = text[start:end].strip()
+                    if chapter_text:
+                        chapters.append(chapter_text)
+            else:
+                # If no chapter headings found, treat whole text as one document
+                chapters = [text.strip()]
+            self.documents.extend(chapters)
+        self.current_index = 0
 
     def __iter__(self):
         """Make the dataset iterable"""
@@ -698,7 +770,7 @@ class HarryPotterDataset(Dataset):
         return self
 
     def __next__(self):
-        """Return the next document"""
+        """Return the next document (chapter)"""
         if self.current_index < len(self.documents):
             document = self.documents[self.current_index]
             self.current_index += 1
@@ -709,7 +781,7 @@ class HarryPotterDataset(Dataset):
     @classmethod
     def is_available(cls):
         """Check if the dataset file exists in shared storage"""
-        return (cfg.DATA_PATH / cls.dataset_name / "00-harrypotter-combined.txt").exists()
+        return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
     
 
 # def count_gutenberg_docs():

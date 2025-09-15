@@ -71,7 +71,6 @@ class TextGenerationPipeline():
         
         # Defensive check: ensure model has a timer attribute
         if not hasattr(self.model, 'timer'):
-            from lm_system.timing import ModelTimer
             self.model.timer = ModelTimer()
             
         # Configure model timer
@@ -261,6 +260,7 @@ class TextGenerationPipeline():
                 await asyncio.sleep(0.002)  # 2ms delay
             
             return
+        
         
         # Preprocessing & tokenization
         prompt = self.preprocessor(prompt)

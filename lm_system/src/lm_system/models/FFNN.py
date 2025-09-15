@@ -210,6 +210,9 @@ class FFNNModel(Model):
             trained_model_name: Name of pre-trained model
             dataset_name: Name of dataset used for training
         """
+        # Initialize parent class (sets up timer)
+        super().__init__()
+        
         # Set basic attributes first
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
@@ -554,7 +557,7 @@ class FFNNModel(Model):
             
             # Validation phase
             model.network.eval()
-            val_metrics = self.validate(val_loader, model_type='ffnn')
+            val_metrics = model.validate(val_loader, model_type='ffnn')
             avg_val_loss = val_metrics["val_loss"]
             logger.info(f"Validation loss: {avg_val_loss:.4f}, Perplexity: {val_metrics['val_perplexity']:.4f}")
             

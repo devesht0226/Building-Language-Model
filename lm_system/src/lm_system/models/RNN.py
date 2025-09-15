@@ -218,6 +218,9 @@ class RNNModel(Model):
             trained_model_name: Name of pre-trained model
             dataset_name: Name of dataset used for training
         """
+        # Initialize parent class (sets up timer)
+        super().__init__()
+        
         # Set basic attributes first
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
