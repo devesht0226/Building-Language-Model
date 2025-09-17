@@ -145,6 +145,7 @@ class Decoder(ABC):
         all_decoder_classes = []
         all_decoder_classes.extend(SamplingMethod.__subclasses__())
         all_decoder_classes.extend(ScoringMethod.__subclasses__())
+        all_decoder_classes.extend(SmoothingMethod.__subclasses__())
 
         for decoder_class in all_decoder_classes:
             if hasattr(decoder_class, 'name') and method_name == decoder_class.name:
@@ -161,6 +162,7 @@ class Decoder(ABC):
         return {
             "strategies": SamplingMethod.available(),
             "scoring": ScoringMethod.available(),
+            "smoothing": SmoothingMethod.available(),
         }
 
     @abstractmethod
@@ -190,6 +192,22 @@ class SamplingMethod(Decoder):
             {"name": subclass.name, "description": subclass.__doc__, 'parameters': subclass.parameters}
             for subclass in cls.__subclasses__()
             if subclass.name != "contrastive"  # Hide contrastive search from UI
+        ]
+
+
+class SmoothingMethod(Decoder):
+    """Base class for n-gram smoothing strategies."""
+    @classmethod
+    def available(cls) -> List[Dict[str, Any]]:
+        """Get all available smoothing methods.
+
+        Returns:
+            List of dictionaries with smoothing method names and descriptions
+        """
+        return [
+            {"name": subclass.name, 
+             "description": subclass.__doc__, 'parameters': subclass.parameters}
+                for subclass in cls.__subclasses__()
         ]
 
 
@@ -330,6 +348,50 @@ class TopPScoring(ScoringMethod):
         logits = logits * mask.to(dtype=logits.dtype)
         logits[~mask] = -inf
         return logits
+
+
+# SMOOTHING METHODS
+class LaplaceSmoothing(SmoothingMethod):
+    """Laplace smoothing for n-gram language models.
+    
+    Adds a small constant (alpha) to all n-gram counts to handle unseen n-grams.
+    """
+    name = "laplace"
+    parameters = [
+        {"name": "alpha", "default": 0.1, "min": 0.001, "max": 1.0, "dtype": "FLOAT"},
+    ]
+
+
+class StupidBackoffSmoothing(SmoothingMethod):
+    """Stupid backoff smoothing for n-gram language models.
+    
+    Uses a simple backoff strategy with a discount factor (lambda) when higher-order
+    n-grams are not available.
+    """
+    name = "stupid_backoff"
+    parameters = [
+        {"name": "lambda", "default": 0.4, "min": 0.0, "max": 1.0, "dtype": "FLOAT"},
+    ]
+
+
+class GoodTuringSmoothing(SmoothingMethod):
+    """Good-Turing smoothing for n-gram language models.
+    
+    Uses frequency-of-frequencies to estimate probabilities for rare n-grams.
+    """
+    name = "good_turing"
+    parameters = [
+        {"name": "threshold", "default": 5, "min": 1, "max": 20, "dtype": "INT"},
+    ]
+
+
+class NoSmoothing(SmoothingMethod):
+    """No smoothing - uses raw n-gram counts.
+    
+    No smoothing applied, uses maximum likelihood estimation.
+    """
+    name = "none"
+    parameters = []
 
 
 # SAMPLING METHODS

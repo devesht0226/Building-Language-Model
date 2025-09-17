@@ -635,22 +635,32 @@ class NgramModel(Model):
         """
         return True
 
-    def get_token_probabilities_for_document(self, tokens: list) -> list:
+    def get_token_probabilities_for_document(self, tokens: list, 
+                                           smoothing_method: Optional[str] = None,
+                                           smoothing_params: Optional[Dict[str, Any]] = None) -> list:
         """Return a list of probabilities for each token position in the document (ngram logic)."""
         probs = []
         for position in range(1, len(tokens)):
             context_start = max(0, position - (self.n - 1))
             context = tuple(tokens[context_start:position])
             target = tokens[position]
-            prob = self.get_probability(context, target)
+            prob = self.get_probability(context, target, 
+                                      smoothing_method=smoothing_method,
+                                      smoothing_params=smoothing_params)
             probs.append(prob)
         return probs
 
-    def score_sentence(self, input_ids: torch.Tensor) -> float:
+    def score_sentence(self, input_ids: torch.Tensor, 
+                      smoothing_method: Optional[str] = None,
+                      smoothing_params: Optional[Dict[str, Any]] = None) -> float:
         """Score a complete sentence or document.
         
         :param input_ids: Tensor of token IDs
         :type input_ids: torch.Tensor
+        :param smoothing_method: Optional smoothing method to use
+        :type smoothing_method: Optional[str]
+        :param smoothing_params: Optional smoothing parameters
+        :type smoothing_params: Optional[Dict[str, Any]]
         :return: Score (negative log likelihood) of the sentence
         :rtype: float
         """
@@ -660,7 +670,15 @@ class NgramModel(Model):
         if len(input_ids) < self.n:
             return float('inf')  # Not enough context to score
         
-        probs = self.get_token_probabilities_for_document(input_ids)
+        # Use provided smoothing parameters or fall back to model defaults
+        effective_method = smoothing_method if smoothing_method is not None else self.smoothing_method
+        effective_params = dict(self.smoothing_params)
+        if smoothing_params:
+            effective_params.update(smoothing_params)
+        
+        probs = self.get_token_probabilities_for_document(input_ids, 
+                                                        smoothing_method=effective_method,
+                                                        smoothing_params=effective_params)
         log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
         return -np.sum(log_probs)
 
