@@ -15,7 +15,12 @@ import type {
   LLMElements,
 } from '../configurationTypes'
 
-const emit = defineEmits(['newParameters', 'newSelectedConfiguration', 'newSelectedStrategy'])
+const emit = defineEmits([
+  'newParameters',
+  'newSelectedConfiguration',
+  'newSelectedStrategy',
+  'newSelectedSmoothing',
+])
 
 const llmElements: Ref<LLMElements> = ref({
   models: [],
@@ -23,6 +28,7 @@ const llmElements: Ref<LLMElements> = ref({
   datasets: [],
   strategies: [],
   scoring: [],
+  smoothing: [],
   model_configuration: [],
   tokenizer_configuration: [],
 })
@@ -72,6 +78,16 @@ async function updateConfiguration() {
       : []
     return scoring
   })
+  llmElements.value.smoothing = json.generation_options?.smoothing || []
+  llmElements.value.smoothing = llmElements.value.smoothing.map((smoothing: Element) => {
+    smoothing.parameters = Array.isArray(smoothing.parameters)
+      ? smoothing.parameters.map((param: Parameter) => {
+          param.value = param.default
+          return param
+        })
+      : []
+    return smoothing
+  })
   llmElements.value.model_configuration =
     json.configurations?.models.map((config: ModelConfiguration) => config) || []
   llmElements.value.tokenizer_configuration =
@@ -80,6 +96,7 @@ async function updateConfiguration() {
   parameters.value = llmElements.value.scoring
     .flatMap((score: Element) => score.parameters)
     .concat(llmElements.value.strategies.flatMap((strategy: Element) => strategy.parameters))
+    .concat(llmElements.value.smoothing.flatMap((smoothing: Element) => smoothing.parameters))
     .filter((param): param is Parameter => param !== undefined)
 
   emit('newParameters', parameters.value)
@@ -95,6 +112,8 @@ async function updateConfiguration() {
     llmElements.value.strategies,
     ' \nScoring: ',
     llmElements.value.scoring,
+    ' \nSmoothing: ',
+    llmElements.value.smoothing,
     ' \nModelConfiguration: ',
     llmElements.value.model_configuration,
   )
@@ -119,6 +138,7 @@ const availableTokenizers = computed(() => {
   return availableConfigurations.value.map((config) => config.tokenizer_type)
 })
 const selectedStrategy = ref<string>('none')
+const selectedSmoothing = ref<string>('none')
 
 const selectedConfiguration = ref<string>('none') // TODO
 const availableConfigurations = computed(() => {
@@ -176,6 +196,10 @@ watch(selectedConfiguration, async (newSelectedConfiguration, _) => {
 
 watch(selectedStrategy, async (newSelectedStrategy, _) => {
   emit('newSelectedStrategy', newSelectedStrategy)
+})
+
+watch(selectedSmoothing, async (newSelectedSmoothing, _) => {
+  emit('newSelectedSmoothing', newSelectedSmoothing)
 })
 </script>
 
@@ -258,6 +282,21 @@ watch(selectedStrategy, async (newSelectedStrategy, _) => {
         @changed="
           (parameter_name: string, value: number) => updateParameters(parameter_name, value)
         "
+      />
+    </div>
+    <div class="uk-child-width-expand">
+      <h3>Smoothing</h3>
+      <ParameterizedElementSelector
+        v-for="smoothing in llmElements.smoothing"
+        :title="title(smoothing.name, 'smoothing')"
+        :id="smoothing.name"
+        :description="smoothing.description"
+        :state="selectedSmoothing === smoothing.name ? 'selected' : 'available'"
+        :parameters="smoothing.parameters || []"
+        @changed="
+          (parameter_name: string, value: number) => updateParameters(parameter_name, value)
+        "
+        @selected="selectedSmoothing = smoothing.name"
       />
     </div>
   </div>

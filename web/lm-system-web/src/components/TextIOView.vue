@@ -7,6 +7,7 @@ const props = defineProps<{
   parameters: Parameter[]
   selectedConfiguration: string
   selectedStrategy: string
+  selectedSmoothing: string
 }>()
 
 const spinnerVisible = ref(false)
@@ -29,7 +30,6 @@ const outputTextareaHeight = computed(() => {
   return lines * 23 + 25
 })
 
-
 // Clean up on component unmount
 onBeforeUnmount(() => {
   // No specific cleanup needed for fetch-based streaming
@@ -40,7 +40,7 @@ async function submit() {
   outputText.value = ''
   spinnerVisible.value = true
   isGenerating.value = true
-  
+
   try {
     // Try SSE streaming first (for token-by-token generation)
     if (await useSSEStreaming()) {
@@ -61,12 +61,15 @@ async function useSSEStreaming(): Promise<boolean> {
     console.error('Server URL is not defined.')
     return false
   }
-  
+
   try {
     // Prepare the request body
     const param = props.parameters.map((param) => [param.name, param.value])
     param.push(['strategy', props.selectedStrategy])
-    
+    if (props.selectedSmoothing !== 'none') {
+      param.push(['smoothing_method', props.selectedSmoothing])
+    }
+
     const body = {
       generate: {
         trained_model_name: props.selectedConfiguration,
@@ -74,7 +77,7 @@ async function useSSEStreaming(): Promise<boolean> {
       },
       generation_config: Object.fromEntries(param),
     }
-    
+
     // Send POST request to initiate streaming
     const response = await fetch(server + '/stream/generate', {
       method: 'POST',
@@ -83,47 +86,47 @@ async function useSSEStreaming(): Promise<boolean> {
       },
       body: JSON.stringify(body),
     })
-    
+
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`)
     }
-    
+
     // Process the streaming response
     const reader = response.body?.getReader()
     if (!reader) {
       throw new Error('No response body reader available')
     }
-    
+
     const decoder = new TextDecoder()
     let buffer = ''
-    
+
     // Process the stream
     const processStream = async () => {
       try {
         while (true) {
           const { done, value } = await reader.read()
-          
+
           if (done) {
             isGenerating.value = false
             spinnerVisible.value = false
             break
           }
-          
+
           // Decode the chunk and add to buffer
           buffer += decoder.decode(value, { stream: true })
-          
+
           // Process complete SSE messages
           const lines = buffer.split('\n\n')
           buffer = lines.pop() || '' // Keep incomplete message in buffer
-          
+
           for (const line of lines) {
             if (line.startsWith('data: ')) {
               try {
                 const data = JSON.parse(line.substring(6))
-                
+
                 if (data.token) {
                   outputText.value += data.token
-                  
+
                   // Auto-scroll using Vue ref instead of fragile querySelector
                   await nextTick() // Wait for DOM update
                   if (outputTextarea.value) {
@@ -151,11 +154,10 @@ async function useSSEStreaming(): Promise<boolean> {
         spinnerVisible.value = false
       }
     }
-    
+
     // Start processing the stream
     processStream()
     return true
-    
   } catch (error) {
     console.error('Failed to establish SSE connection:', error)
     return false
@@ -168,10 +170,13 @@ async function useFetchAPI() {
     console.error('Server URL is not defined.')
     return
   }
-  
+
   const url = new URL('\generate', server)
   const param = props.parameters.map((param) => [param.name, param.value])
   param.push(['strategy', props.selectedStrategy])
+  if (props.selectedSmoothing !== 'none') {
+    param.push(['smoothing_method', props.selectedSmoothing])
+  }
   const body = {
     generate: {
       trained_model_name: props.selectedConfiguration,

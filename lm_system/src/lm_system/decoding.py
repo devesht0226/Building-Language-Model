@@ -69,11 +69,12 @@ class GenerationConfig(BaseModel):
     repetition_threshold: int = 2
     contrastive_duration: int = 5 
     return_patience: int = 3
-    """ Parameters for ngram smoothing methods, e.g. Laplace
-    added to support passing smoothing configuration through the generation pipeline
-    """
+    
+    # N-gram smoothing parameters (optional, can be toggled on/off)
     smoothing_method: Optional[str] = None
-    smoothing_params: Dict[str, Any] = {}
+    smoothing_alpha: float = 0.1  # Laplace smoothing parameter
+    smoothing_lambda: float = 0.4  # Stupid backoff parameter
+    smoothing_threshold: int = 5  # Good-Turing threshold
 
 
 @dataclass
@@ -421,7 +422,14 @@ class GreedySampling(SamplingMethod):
                 if hasattr(self.model, 'smoothing_method'):
                     # Pass smoothing parameters from generation config to model
                     smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-                    smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                    smoothing_params = {}
+                    if smoothing_method:
+                        if smoothing_method == "laplace":
+                            smoothing_params = {"alpha": self.generation_config.smoothing_alpha}
+                        elif smoothing_method == "stupid_backoff":
+                            smoothing_params = {"lambda": self.generation_config.smoothing_lambda}
+                        elif smoothing_method == "good_turing":
+                            smoothing_params = {"threshold": self.generation_config.smoothing_threshold}
                     outputs = self.model(decoding_history.encodings['input_ids'], 
                                        smoothing_method=smoothing_method,
                                        smoothing_params=smoothing_params)

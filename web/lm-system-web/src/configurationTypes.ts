@@ -46,6 +46,7 @@ export interface LLMElements {
   datasets: Element[]
   strategies: Element[]
   scoring: Element[]
+  smoothing: Element[]
   model_configuration: ModelConfiguration[]
   tokenizer_configuration: TokenizerConfiguration[]
 }

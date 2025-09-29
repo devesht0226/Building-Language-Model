@@ -114,7 +114,14 @@ class TextGenerationPipeline():
 
         # Get smoothing parameters from generation config if available
         smoothing_method = getattr(generation_config, 'smoothing_method', None)
-        smoothing_params = getattr(generation_config, 'smoothing_params', {})
+        smoothing_params = {}
+        if smoothing_method:
+            if smoothing_method == "laplace":
+                smoothing_params = {"alpha": generation_config.smoothing_alpha}
+            elif smoothing_method == "stupid_backoff":
+                smoothing_params = {"lambda": generation_config.smoothing_lambda}
+            elif smoothing_method == "good_turing":
+                smoothing_params = {"threshold": generation_config.smoothing_threshold}
         
         # Setup sampler based on strategy
         self.timer.start("sampler_setup")
@@ -200,8 +207,15 @@ class TextGenerationPipeline():
 
         # Get smoothing parameters from generation config if available
         smoothing_method = getattr(generation_config, 'smoothing_method', None)
-        smoothing_params = getattr(generation_config, 'smoothing_params', {})
-
+        smoothing_params = {}
+        if smoothing_method:
+            if smoothing_method == "laplace":
+                smoothing_params = {"alpha": generation_config.smoothing_alpha}
+            elif smoothing_method == "stupid_backoff":
+                smoothing_params = {"lambda": generation_config.smoothing_lambda}
+            elif smoothing_method == "good_turing":
+                smoothing_params = {"threshold": generation_config.smoothing_threshold}
+                
         if generation_config.strategy == 'beam_search':
             sampler = BeamSearch(
                 model=self.model, 

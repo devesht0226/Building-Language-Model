@@ -19,6 +19,7 @@ import type {
 
 const selectedConfiguration = ref('')
 const selectedStrategy = ref('')
+const selectedSmoothing = ref('')
 const parameters: Ref<Parameter[]> = ref([])
 </script>
 
@@ -64,11 +65,15 @@ const parameters: Ref<Parameter[]> = ref([])
             (newSelectedConfiguration) => (selectedConfiguration = newSelectedConfiguration)
           "
           @newSelectedStrategy="(newSelectedStrategy) => (selectedStrategy = newSelectedStrategy)"
+          @newSelectedSmoothing="
+            (newSelectedSmoothing) => (selectedSmoothing = newSelectedSmoothing)
+          "
         />
         <TextIOView
           :parameters="parameters"
           :selectedConfiguration="selectedConfiguration"
           :selectedStrategy="selectedStrategy"
+          :selectedSmoothing="selectedSmoothing"
         />
       </div>
     </main>
