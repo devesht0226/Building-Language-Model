@@ -546,7 +546,14 @@ class BeamSearch(SamplingMethod):
         if hasattr(self.model, 'smoothing_method'):
             # Pass smoothing parameters from generation config to model
             smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-            smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+            smoothing_params = {}
+            if smoothing_method:
+                if smoothing_method == "laplace":
+                    smoothing_params = {"alpha": self.generation_config.smoothing_alpha}
+                elif smoothing_method == "stupid_backoff":
+                    smoothing_params = {"lambda": self.generation_config.smoothing_lambda}
+                elif smoothing_method == "good_turing":
+                    smoothing_params = {"threshold": self.generation_config.smoothing_threshold}
             return self.model.score_sentence(text, smoothing_method, smoothing_params)
         else:
             # For other models that don't use smoothing
@@ -558,7 +565,14 @@ class BeamSearch(SamplingMethod):
             if hasattr(self.model, 'smoothing_method'):
                 # Pass smoothing parameters from generation config to model
                 smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-                smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                smoothing_params = {}
+                if smoothing_method:
+                    if smoothing_method == "laplace":
+                        smoothing_params = {"alpha": self.generation_config.smoothing_alpha}
+                    elif smoothing_method == "stupid_backoff":
+                        smoothing_params = {"lambda": self.generation_config.smoothing_lambda}
+                    elif smoothing_method == "good_turing":
+                        smoothing_params = {"threshold": self.generation_config.smoothing_threshold}
                 outputs = self.model(beam[0], 
                                    smoothing_method=smoothing_method,
                                    smoothing_params=smoothing_params)
@@ -696,7 +710,14 @@ class ContrastiveSearch(SamplingMethod):
                 if hasattr(self.model, 'smoothing_method'):
                     # Pass smoothing parameters from generation config to model
                     smoothing_method = getattr(self.generation_config, 'smoothing_method', None)
-                    smoothing_params = getattr(self.generation_config, 'smoothing_params', {})
+                    smoothing_params = {}
+                    if smoothing_method:
+                        if smoothing_method == "laplace":
+                            smoothing_params = {"alpha": self.generation_config.smoothing_alpha}
+                        elif smoothing_method == "stupid_backoff":
+                            smoothing_params = {"lambda": self.generation_config.smoothing_lambda}
+                        elif smoothing_method == "good_turing":
+                            smoothing_params = {"threshold": self.generation_config.smoothing_threshold}
                     outputs = self.model(self.decoding_history.encodings['input_ids'],
                                        smoothing_method=smoothing_method,
                                        smoothing_params=smoothing_params)
