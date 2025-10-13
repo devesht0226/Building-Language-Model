@@ -289,7 +289,7 @@ libraries to look at for rule tokenization:
 
 
 # Week 38
-- Absent: Apoorva, Aditya
+- Absent: Apoorva, Aditya, Hevin
 
 ### TODOs 
 - memory/n-gram storage unit tests, check storage size, train 20GB model
@@ -298,7 +298,13 @@ libraries to look at for rule tokenization:
 -[ ] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
 
 # Week 39
-- Absent: Apoorva, Aditya
+- Absent: Apoorva, Aditya, Asker
+
+### TODOs 
+-[ ] memory/n-gram storage unit tests, check storage size, train 20GB model
+-[ ] n-gram smoothing/backoff as selectable parameter
+-[ ] Good-Turin smoothing
+-[x] do generation token-wise - change api to return tokens individually (or in small batch) to have the "model is typing" metaphor
 
 
 # Ideas for next project
