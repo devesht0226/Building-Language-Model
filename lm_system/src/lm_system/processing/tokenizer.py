@@ -26,14 +26,12 @@ from collections import UserDict
 from typing import List, Optional, Dict, Any
 from lm_system.settings import TOKENIZER_PATH, TOKENIZER_CONFIG_PATH
 from abc import ABC
-import click
 import re
 import yaml
 import json
 
-# Use centralized logging from settings
-from lm_system.settings import get_logger
-logger = get_logger(__name__)
+
+logger = cfg.MODULE_LOG
 
 # TODO make enum, dataclass, or dict?
 UNK_TOKEN = "[UNK]"
@@ -845,59 +843,5 @@ class BpeTokenizer(Tokenizer):
         )
 
 
-@click.group()
-def cli():
-    pass
-
-
-@cli.command()
-@click.option('--dataset', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.`')
-@click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
-@click.option("--min-freq", type=int, default=1, help="Keep tokens seen ≥ this many times")
-@click.argument('name')  # Remove the help parameter as it's not supported for arguments
-def train(dataset: str, max_size: int, min_freq: int, name: str):
-    """ Train the tokenizer identified by `name`, 
-    using the given dataset and the provided parameters 
-    Example:
-      C
-    >>> tokenizer.py train [-- OPTIONS] name
-    """
-    tokenizer_cls = Tokenizer.get(name)
-    # Pass through the pattern so we can save a dataset-specific config
-    print(dataset, max_size, min_freq)
-    if hasattr(tokenizer_cls, 'train'):
-        tokenizer_cls.train(dataset, max_size)
-
-@cli.command(name='build-vocab')
-@click.argument('name', type=str)
-@click.option('--dataset', '-d', type=str, default='dev', help='The identifier of the dataset. Check `dataset.Dataset.available() to see which are available.`')
-@click.option('--max-size', '-m', type=int, default=50000, help='The maximum size of the vocabulary')
-def build_vocab(name: str, dataset: str, max_size: int):
-    """
-    Build a static vocabulary for a rule-based tokenizer.
-
-    Example:
-      python -m lm_system.tokenizer build-vocab rulebased --dataset harry-potter --max-size 200
-    """
-    tokenizer_cls = Tokenizer.get(name)
-    if not hasattr(tokenizer_cls, 'build_ptb_vocab'):
-        raise click.UsageError(f"Tokenizer '{name}' does not support build-vocab")
-    tokenizer_cls.build_ptb_vocab(dataset, max_size)
-
-# Decode a piece of text using a trained tokenizer.
-@cli.command()
-@click.argument("name", type=str, metavar="TOKENIZER")
-@click.argument("text", type=str, metavar="TEXT")
-def decode(name: str, text: str):
-    """
-    Example:
-      python -m lm_system.tokenizer decode bpe-shakespeare-20000 "The quick brown fox"
-    """
-    tok = Tokenizer.from_pretrained(name)
-    enc = tok(text)
-    print(tok.decode(enc))
-
-
 if __name__ == "__main__":
     logger.info(f"Available Tokenizers: {Tokenizer.available()}")
-    cli()

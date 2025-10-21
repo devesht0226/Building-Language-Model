@@ -32,10 +32,9 @@ from lm_system.processing.tokenizer import Tokenizer
 from lm_system.processing.dataset import Dataset
 from lm_system.processing.decoding import Decoder
 import lm_system.settings as cfg
-from lm_system.settings import get_logger
 
 # Use centralized logging
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 app = FastAPI(title="Language Model System API", 
               description="API for text generation using various language models")
@@ -74,8 +73,6 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
         
         pipeline = TextGenerationPipeline(
             trained_model_name, 
-            enable_timing=False,     # Change to False to disable timing
-            save_timing_to_file=False  # Change to False to disable saving timing to file
         )
         
         # Generate text
@@ -111,9 +108,7 @@ async def stream_generate(generate: GenerationRequest, generation_config: Genera
             logger.debug(f"Streaming generation with '{generate.trained_model_name}'")
             
             pipeline = TextGenerationPipeline(
-                generate.trained_model_name, 
-                enable_timing=False,
-                save_timing_to_file=False
+                generate.trained_model_name
             )
             
             # Stream tokens as they are generated

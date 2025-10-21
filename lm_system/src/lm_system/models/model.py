@@ -25,15 +25,13 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import torch
 import lm_system.settings as cfg
-from lm_system.settings import MODEL_PATH
 from lm_system.processing.dataset import Dataset, get_document_split
 from lm_system.processing.tokenizer import Tokenizer
-from lm_system.settings import get_logger
 import torch.nn.functional as F
 from lm_system.utility.timing import ModelTimer
 
 # Use centralized logging
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 # Small value to avoid log(0) - same as used in ngram.py
 EPSILON = 1e-10
@@ -106,7 +104,7 @@ class Model(ABC):
         
         configurations = [
             yaml.load(open(settings_file), yaml.Loader)
-            for settings_file in (MODEL_PATH / "config").glob("*.yaml")
+            for settings_file in (cfg.MODEL_PATH / "config").glob("*.yaml")
         ]
 
         # normalize the "name" parameter across all `configurations()` methods

@@ -38,10 +38,9 @@ import lm_system.settings as cfg
 from lm_system.processing.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
-from lm_system.settings import get_logger
 
 # Use centralized logging
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 # Constants
 DEFAULT_EMBEDDING_DIM = 128

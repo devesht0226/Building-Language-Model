@@ -26,10 +26,10 @@ from lm_system.processing.tokenizer import Tokenizer
 from dataclasses import dataclass
 import fasttext
 import fasttext.util
+import lm_system.settings as cfg
 
-from lm_system.settings import get_logger, RESOURCE_PATH, FASTTEXT_MODEL
 
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 
 class GenerationConfig(BaseModel):
@@ -101,7 +101,7 @@ class DecodingHistory():
         self.tokenizer = tokenizer
         self.uses_embedding = True
         fasttext.util.download_model('en', if_exists='ignore')
-        self.ft = fasttext.load_model(FASTTEXT_MODEL)
+        self.ft = fasttext.load_model(cfg.FASTTEXT_MODEL)
         
         self.embeddings = torch.cat([
             self.get_embedding(token=token)

@@ -7,9 +7,10 @@ import time
 from typing import Tuple, List, Dict
 from pathlib import Path
 from collections import defaultdict
-from lm_system.settings import get_logger
+import lm_system.settings as cfg
 
-logger = get_logger(__name__)
+
+logger = cfg.MODULE_LOG
 
 
 class MemoryMappedNgramStorage:

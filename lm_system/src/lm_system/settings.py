@@ -5,12 +5,12 @@ import sys
 
 settings = yaml.load(open(Path(__file__).parent / "settings.yaml"), yaml.Loader)
 
-BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[2]))
+BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[3]))
 
 # This directory should contain one directory for every dataset, and nothing else
-DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[2] / "datasets"))
+DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[3] / "datasets"))
 DATA_PATH.mkdir(exist_ok=True, parents=True)
-RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[2])) / "resources"
+RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[3])) / "resources"
 RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
 FASTTEXT_MODEL = settings.get('fasttext', 'cc.en.300.bin')
 
@@ -27,18 +27,14 @@ LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)
 
 # Path for storing timing data
-TIMING_PATH = LOG_DIR / 'times'
-TIMING_PATH.mkdir(exist_ok=True, parents=True)
+TIMING_DIR = LOG_DIR / 'times'
+TIMING_DIR.mkdir(exist_ok=True, parents=True)
 
 DEBUG = settings.get('debug', False)
 
 # Networking
 origins = settings.get('origins', ['*'])  # Allow all origins by default, can be overridden in production
 
-<<<<<<< HEAD
-=======
-
->>>>>>> 042da66 (end of semester refactor)
 # Logging
 def setup_logging():
     """Set up centralized logging configuration for the entire lm_system package."""
@@ -71,7 +67,6 @@ def setup_logging():
     modules_logger = logging.getLogger("modules")
     modules_logger.addHandler(file_handler)
 
-    
     # Log the initialization
     logger = logging.getLogger("modules")
     logger.info(f"Logging initialized. \nSystem logs saved to: {system_log_file}\nModule logs saved to: {module_log_file}")
@@ -79,16 +74,3 @@ def setup_logging():
 
 
 MODULE_LOG = setup_logging()
-
-
-
-def get_logger(name):
-    """Get a configured logger for any module.
-    
-    Args:
-        name (str): The name for the logger, typically __name__ from the calling module
-        
-    Returns:
-        logging.Logger: A configured logger instance
-    """
-    return logging.getLogger(name)

@@ -22,9 +22,9 @@ import json
 
 from lm_system.models.ngram import NgramModel
 from lm_system.processing.tokenizer import Tokenizer
-from lm_system.settings import get_logger
+import lm_system.settings as cfg
 
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 
 class ModelInferenceBenchmark:

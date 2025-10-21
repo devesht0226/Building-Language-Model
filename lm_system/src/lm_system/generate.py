@@ -51,31 +51,24 @@ class TextGenerationPipeline():
     It handles tokenization and text generation in a single call with category-based
     decoding strategy selection, and can measure performance of different components.
     """
-    def __init__(self, trained_model_name: str, enable_timing=True, save_timing_to_file=False):
+    def __init__(self, trained_model_name: str):
         """Initialize the pipeline with a model and timing configuration.
         
         Args:
             trained_model_name: Name of the pretrained model to use
-            enable_timing: Whether to enable performance timing
-            save_timing_to_file: Whether to save timing data to JSON files
         """
         self.model = Model.from_pretrained(trained_model_name)
         self.preprocessor = Preprocessor.get("unified")
-        
-        # Configure timing
-        self.enable_timing = enable_timing
         
         # Defensive check: ensure model has a timer attribute
         if not hasattr(self.model, 'timer'):
             self.model.timer = ModelTimer()
             
         # Configure model timer
-        self.model.timer.save_to_file = save_timing_to_file
         self.model.timer.filename_prefix = f"model_{trained_model_name}"
         
         # Create pipeline timer
         self.timer = ModelTimer(
-            save_to_file=save_timing_to_file,
             filename_prefix=f"pipeline_{trained_model_name}"
         )
     
@@ -92,11 +85,7 @@ class TextGenerationPipeline():
             
         Returns:
             The generated text including the original prompt
-        """
-        if not self.enable_timing:
-            # Skip timing if disabled
-            return self._generate_without_timing(prompt, generation_config, embeddings)
-        
+        """        
         # Start overall timing
         self.timer.start("total_generation")
         

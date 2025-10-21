@@ -8,10 +8,6 @@ Usage:
 """
 import lm_system.settings as cfg
 from abc import ABC
-from pathlib import Path
-from lm_system.settings import get_logger
-import json
-import gzip
 import re
 import torch
 from torch.utils.data import DataLoader
@@ -19,8 +15,7 @@ import hashlib
 import random
 from lm_system.processing.preprocessor import Preprocessor
 
-
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 
 def get_deterministic_split(doc_id, total_docs, train_ratio, val_ratio, seed):
@@ -53,6 +48,7 @@ def get_deterministic_split(doc_id, total_docs, train_ratio, val_ratio, seed):
         return 'val'
     else:
         return 'test'
+
 
 def get_document_split(doc_id, total_docs=None, train_ratio=0.8, val_ratio=0.1, seed=42):
     """Determine which split a document belongs to.
@@ -273,7 +269,7 @@ def data_preparation(
     """
     # Get vocabulary from tokenizer or use provided vocab
     if vocab is None:
-     vocab = set(tokenizer.token_to_id.values())
+        vocab = set(tokenizer.token_to_id.values())
     vocab_size = len(vocab)
     logger.info(f"Using vocabulary of size {vocab_size}")
     
@@ -533,13 +529,13 @@ class ShakespeareDataset(Dataset):
         return file_path.exists()
 
 
-class DevDataset(Dataset):
+class LoremIpsumDataset(Dataset):
     """A small test dataset of lorem ipsum text.
     Size: 29K
     Genre: Lorem Ipsum
     Source: https://www.lipsum.com/
     """
-    dataset_name = "dev"
+    dataset_name = "loremipsum"
 
     def __init__(self):
         super().__init__()
@@ -567,6 +563,8 @@ class DevDataset(Dataset):
     def is_available(cls):
         """ Check if the static/prepared resources to load this dataset are available """
         return (cfg.DATA_PATH / cls.dataset_name / "lorem-ipsum.txt").exists()
+    
+
 class WikiSampleDataset(Dataset):
     dataset_name = "wikipedia"
 
@@ -601,6 +599,8 @@ class WikiSampleDataset(Dataset):
     def is_available(cls):
         file_path = cfg.DATA_PATH / cls.dataset_name / "wikipedia_sample.txt"
         return file_path.exists()
+    
+
 class WikiSampleCleanedDataset(Dataset):
     dataset_name = "sample"
 
@@ -726,7 +726,6 @@ class GutenbergSampleDataset(Dataset):
         return file_path.exists()
 
 
-
 class HarryPotterDataset(Dataset):
     """ The 7 Harry Potter books by J.K. Rowling, split by chapters (including preamble before first chapter heading as first document).
     Size: 7 MB
@@ -782,32 +781,8 @@ class HarryPotterDataset(Dataset):
     def is_available(cls):
         """Check if the dataset file exists in shared storage"""
         return (cfg.DATA_PATH / cls.dataset_name / "01-sorcers-stone.txt").exists()
-    
-
-# def count_gutenberg_docs():
-#     file_path = cfg.DATA_PATH / "gutenberg" / "gutenberg-corpus-09-2020.jsonl.gz"
-#     count = 0
-#     try:
-#         with gzip.open(file_path, 'rt', encoding='utf-8', errors='ignore') as f:
-#             for _ in f:
-#                 count += 1
-#         print(f"Gutenberg corpus contains {count} documents.")
-#     except Exception as e:
-#         print(f"Filed to count documents: {e}")
 
 
 if __name__ == "__main__":
     print('Available Datasets: ')
     print(Dataset.available())
-
-    # count_gutenberg_docs()
-
-    logger.info("Starting Gutenberg dataset processing")
-
-    dataset = Dataset.get("gutenberg")
-
-    if dataset.documents:
-        dataset.save_to_json()
-        dataset.save_to_text()
-    else:
-        logger.warning("No documents loaded. Skipping save.")

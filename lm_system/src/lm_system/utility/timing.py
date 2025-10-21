@@ -10,9 +10,10 @@ from datetime import datetime
 from typing import Dict, List, Any
 from pathlib import Path
 import lm_system.settings as cfg
-from lm_system.settings import get_logger
 
-logger = get_logger("timing")
+
+logger = cfg.MODULE_LOG
+
 
 
 class ModelTimer:
@@ -142,7 +143,7 @@ class ModelTimer:
                 filename = f"unknown_model_{timestamp}.json"
             
             # Use pathlib for path handling
-            timing_dir = Path(cfg.TIMING_PATH)
+            timing_dir = Path(cfg.TIMING_DIR)
             timing_dir.mkdir(exist_ok=True, parents=True)
             
             filepath = timing_dir / filename

@@ -3,10 +3,10 @@ from lm_system.settings import TOKENIZER_PATH
 import pytest
 import torch
 import json
+import lm_system.settings as cfg
 
 
-from lm_system.settings import get_logger
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 
 @pytest.fixture(scope="session", autouse=True)

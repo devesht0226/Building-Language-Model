@@ -39,11 +39,10 @@ import lm_system.settings as cfg
 from lm_system.processing.dataset import Dataset, data_preparation
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
-from lm_system.settings import get_logger
 from lm_system.models.ngram_mmap import MemoryMappedNgramStorage
 
 # Use centralized logging
-logger = get_logger(__name__)
+logger = cfg.MODULE_LOG
 
 # Constants
 LAPLACE_SMOOTHING = "laplace"
@@ -87,7 +86,6 @@ class NgramModel(Model):
         tokenizer: Optional[Tokenizer] = None,
         tokenizer_type: Optional[str] = None,
         trained_tokenizer_name: Optional[str] = None,
-        smoothing_method: Optional[str] = None,
         trained_model_name: Optional[str] = None,
         dataset_name: Optional[str] = None,
         storage_type: str = "mmap"  # "mmap" for memory-mapped, "memory" for in-memory
@@ -104,25 +102,9 @@ class NgramModel(Model):
         self.n = n
         self.tokenizer = tokenizer
         self.tokenizer_type = tokenizer.tokenizer_name
-        self.smoothing_method = smoothing_method
         self.trained_model_name = trained_model_name
         self.dataset_name = dataset_name
         self.storage_type = storage_type 
-        
-        # Default smoothing params (can be overridden at call time)
-        self.smoothing_params: Dict[str, Any] = {}
-        if smoothing_method == LAPLACE_SMOOTHING:
-            self.smoothing_params = {"alpha": DEFAULT_LAPLACE_ALPHA}
-        elif smoothing_method == STUPID_BACKOFF:
-            self.smoothing_params = {"lambda": DEFAULT_BACKOFF_LAMBDA}
-        elif smoothing_method in (NO_SMOOTHING, None):
-            self.smoothing_params = {}
-        elif smoothing_method == GOOD_TURING:
-            # Good-Turing: uses frequency-of-frequencies up to a threshold
-            self.smoothing_params = {"threshold": DEFAULT_GOOD_TURING_THRESHOLD}
-        else:
-            raise ValueError(f"Unknown smoothing method: {smoothing_method}. "
-                                f"Supported methods: {LAPLACE_SMOOTHING}, {STUPID_BACKOFF}, {GOOD_TURING}")
         
         # Initialize storage based on type
         self.vocab = set()
@@ -185,10 +167,7 @@ class NgramModel(Model):
         smoothing_method: Optional[str] = None,
         smoothing_params: Optional[Dict[str, Any]] = None,
     ) -> torch.Tensor:
-        effective_method = smoothing_method if smoothing_method is not None else self.smoothing_method
-        effective_method_params = dict(self.smoothing_params)
-        if smoothing_params:
-            effective_method_params.update(smoothing_params)
+        smoothing_method = smoothing_method
 
         batch_size, seq_length = input_ids.shape
         device = input_ids.device
@@ -203,8 +182,8 @@ class NgramModel(Model):
             context_start = max(0, pos_idx - (self.n - 1))
             context = tuple(sequence[context_start:pos_idx].tolist())
 
-            if effective_method == LAPLACE_SMOOTHING:
-                alpha = effective_method_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
+            if smoothing_method == LAPLACE_SMOOTHING:
+                alpha = smoothing_params.get("alpha", DEFAULT_LAPLACE_ALPHA)
                 ngram_counts = torch.tensor(
                     [self._get_ngram_count(context + (token_id,)) for token_id in vocab_list],
                     dtype=torch.float32, device=device
@@ -214,18 +193,18 @@ class NgramModel(Model):
                 probs = (ngram_counts + alpha) / (denom if denom > 0 else EPSILON)
                 logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
 
-            elif effective_method == STUPID_BACKOFF:
-                probs = [self._stupid_backoff(context, token_id, params=effective_method_params)
+            elif smoothing_method == STUPID_BACKOFF:
+                probs = [self._stupid_backoff(context, token_id, params=smoothing_params)
                         for token_id in vocab_list]
                 probs = np.array(probs, dtype=np.float32)
                 logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(probs + EPSILON)).to(device)
 
-            elif effective_method == GOOD_TURING:
-                threshold = max(1, int(effective_method_params.get("threshold", DEFAULT_GOOD_TURING_THRESHOLD)))
+            elif smoothing_method == GOOD_TURING:
+                threshold = max(1, int(smoothing_params.get("threshold", DEFAULT_GOOD_TURING_THRESHOLD)))
                 probs = self._good_turing_probs(context, threshold, vocab_list)
                 logits[batch_idx, pos_idx, :] = torch.from_numpy(np.log(probs + EPSILON)).to(device)
 
-            elif effective_method in (NO_SMOOTHING, None):
+            elif smoothing_method in (NO_SMOOTHING, None):
                 ngram_counts = torch.tensor(
                     [self._get_ngram_count(context + (token_id,)) for token_id in vocab_list],
                     dtype=torch.float32, device=device
@@ -235,7 +214,7 @@ class NgramModel(Model):
                 logits[batch_idx, pos_idx, :] = torch.log(probs + EPSILON)
 
             else:
-                raise ValueError(f"Unknown smoothing method: {effective_method}")
+                raise ValueError(f"Unknown smoothing method: {smoothing_method}")
 
         return logits
     
@@ -247,17 +226,13 @@ class NgramModel(Model):
         smoothing_method: Optional[str] = None,
         smoothing_params: Optional[Dict[str, Any]] = None
     ) -> float:
-        effective_method = smoothing_method if smoothing_method is not None else self.smoothing_method
-        effective_params = dict(self.smoothing_params)
-        if smoothing_params:
-            effective_params.update(smoothing_params)
 
-        if effective_method == LAPLACE_SMOOTHING:
-            return self._laplace_smoothing(context, next_token_id, params=effective_params)
-        elif effective_method == STUPID_BACKOFF:
-            return self._stupid_backoff(context, next_token_id, params=effective_params)
-        elif effective_method == GOOD_TURING:
-            threshold = int(effective_params.get("threshold", DEFAULT_GOOD_TURING_THRESHOLD))
+        if smoothing_method == LAPLACE_SMOOTHING:
+            return self._laplace_smoothing(context, next_token_id, params=smoothing_params)
+        elif smoothing_method == STUPID_BACKOFF:
+            return self._stupid_backoff(context, next_token_id, params=smoothing_params)
+        elif smoothing_method == GOOD_TURING:
+            threshold = int(smoothing_params.get("threshold", DEFAULT_GOOD_TURING_THRESHOLD))
             vocab_list = sorted(list(self.vocab))
             probs = self._good_turing_probs(context, threshold, vocab_list)
             try:
@@ -266,12 +241,12 @@ class NgramModel(Model):
                 # if token somehow not in vocab, give it the minimum prob
                 return float(probs.min())
             return float(probs[idx])
-        elif effective_method in (NO_SMOOTHING, None):
+        elif smoothing_method in (NO_SMOOTHING, None):
             ngram_count = self._get_ngram_count(tuple(context) + (next_token_id,))
             context_count = self._get_ngram_count(tuple(context))
             return ngram_count / max(context_count, EPSILON)
         else:
-            raise ValueError(f"Unknown smoothing method: {effective_method}")
+            raise ValueError(f"Unknown smoothing method: {smoothing_method}")
     
     def _laplace_smoothing(self, context: Tuple[int, ...], next_token_id: int, *, params: Optional[Dict[str, Any]] = None) -> float:
         """Implement Laplace (additive) smoothing.
@@ -650,9 +625,10 @@ class NgramModel(Model):
             probs.append(prob)
         return probs
 
-    def score_sentence(self, input_ids: torch.Tensor, 
-                      smoothing_method: Optional[str] = None,
-                      smoothing_params: Optional[Dict[str, Any]] = None) -> float:
+    def score_sentence(self, 
+                       input_ids: torch.Tensor, 
+                       smoothing_method: Optional[str] = None,
+                       smoothing_params: Optional[Dict[str, Any]] = None) -> float:
         """Score a complete sentence or document.
         
         :param input_ids: Tensor of token IDs
@@ -670,19 +646,12 @@ class NgramModel(Model):
         if len(input_ids) < self.n:
             return float('inf')  # Not enough context to score
         
-        # Use provided smoothing parameters or fall back to model defaults
-        effective_method = smoothing_method if smoothing_method is not None else self.smoothing_method
-        effective_params = dict(self.smoothing_params)
-        if smoothing_params:
-            effective_params.update(smoothing_params)
-        
         probs = self.get_token_probabilities_for_document(input_ids, 
-                                                        smoothing_method=effective_method,
-                                                        smoothing_params=effective_params)
+                                                          smoothing_method=smoothing_method,
+                                                          smoothing_params=smoothing_params)
         log_probs = np.asarray([np.log(prob + EPSILON) for prob in probs])
         return -np.sum(log_probs)
 
-    
     
     @classmethod
     def train(cls, dataset_name: str, tokenizer: Tokenizer, n: int, smoothing_method: Optional[str] = None, 
