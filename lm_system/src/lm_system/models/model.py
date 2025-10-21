@@ -26,8 +26,8 @@ import numpy as np
 import torch
 import lm_system.settings as cfg
 from lm_system.settings import MODEL_PATH
-from lm_system.dataset import Dataset, get_document_split
-from lm_system.tokenizer import Tokenizer
+from lm_system.processing.dataset import Dataset, get_document_split
+from lm_system.processing.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 import torch.nn.functional as F
 from lm_system.utility.timing import ModelTimer

@@ -29,8 +29,8 @@ import asyncio
 import time
 
 from lm_system.models.model import Model
-from lm_system.preprocessor import Preprocessor
-from lm_system.decoding import (
+from lm_system.processing.preprocessor import Preprocessor
+from lm_system.processing.decoding import (
     GenerationConfig,
     DecodingHistory,
     GreedySampling, 
@@ -40,12 +40,8 @@ from lm_system.decoding import (
     AdaptiveGreedyContrastive,
     ScoringMethod
     ) 
-from lm_system.settings import get_logger
+from lm_system.settings import MODULE_LOG
 from lm_system.utility.timing import ModelTimer
-
-
-# Use centralized logging
-logger = get_logger(__name__)
 
 
 class TextGenerationPipeline():
@@ -107,7 +103,7 @@ class TextGenerationPipeline():
         # Preprocessing & tokenization
         self.timer.start("preprocessing")
         prompt = self.preprocessor(prompt)
-        logger.info(prompt)
+        MODULE_LOG.info(prompt)
         tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
         self.timer.stop("preprocessing")
@@ -134,7 +130,7 @@ class TextGenerationPipeline():
                 embeddings=embeddings
             )
         elif generation_config.strategy == 'ancestral':
-            logger.info("ancestral sampling")
+            MODULE_LOG.info("ancestral sampling")
             sampler = AncestralSampling(
                 model=self.model, 
                 generation_config=generation_config)
@@ -190,7 +186,7 @@ class TextGenerationPipeline():
     def _generate_without_timing(self, prompt: str, generation_config: GenerationConfig, embeddings: Optional[torch.Tensor] = None) -> str:
         """Original generation method without timing."""
         prompt = self.preprocessor(prompt)
-        logger.info(prompt)
+        MODULE_LOG.info(prompt)
         tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
 
@@ -225,7 +221,7 @@ class TextGenerationPipeline():
                 embeddings=embeddings
             )
         elif generation_config.strategy == 'ancestral':
-            logger.info("ancestral sampling")
+            MODULE_LOG.info("ancestral sampling")
             sampler = AncestralSampling(
                 model=self.model, 
                 generation_config=generation_config)
@@ -267,7 +263,7 @@ class TextGenerationPipeline():
         
         # Preprocessing & tokenization
         prompt = self.preprocessor(prompt)
-        logger.info(prompt)
+        MODULE_LOG.info(prompt)
         tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
         
@@ -288,7 +284,7 @@ class TextGenerationPipeline():
                 embeddings=embeddings
             )
         elif generation_config.strategy == 'ancestral':
-            logger.info("ancestral sampling")
+            MODULE_LOG.info("ancestral sampling")
             sampler = AncestralSampling(
                 model=self.model, 
                 generation_config=generation_config)

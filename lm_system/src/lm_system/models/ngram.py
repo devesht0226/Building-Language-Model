@@ -36,11 +36,11 @@ import time
 import psutil
 import os
 import lm_system.settings as cfg
-from lm_system.dataset import Dataset, data_preparation
-from lm_system.tokenizer import Tokenizer
+from lm_system.processing.dataset import Dataset, data_preparation
+from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.settings import get_logger
-from lm_system.memory_mapped_ngram_storage import MemoryMappedNgramStorage
+from lm_system.models.ngram_mmap import MemoryMappedNgramStorage
 
 # Use centralized logging
 logger = get_logger(__name__)

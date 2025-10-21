@@ -20,8 +20,8 @@ To train:
 import lm_system.settings as cfg
 from pathlib import Path
 import torch
-from lm_system.dataset import Dataset
-from lm_system.preprocessor import Preprocessor
+from lm_system.processing.dataset import Dataset
+from lm_system.processing.preprocessor import Preprocessor
 from collections import UserDict
 from typing import List, Optional, Dict, Any
 from lm_system.settings import TOKENIZER_PATH, TOKENIZER_CONFIG_PATH

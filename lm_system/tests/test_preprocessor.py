@@ -1,4 +1,4 @@
-from lm_system.preprocessor import Preprocessor
+from lm_system.processing.preprocessor import Preprocessor
 import pytest
 
 

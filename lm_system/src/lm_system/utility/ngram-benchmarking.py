@@ -16,13 +16,12 @@ import time
 import psutil
 import os
 import gc
-import torch
 from pathlib import Path
 from typing import List, Dict, Any
 import json
 
 from lm_system.models.ngram import NgramModel
-from lm_system.tokenizer import Tokenizer
+from lm_system.processing.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 
 logger = get_logger(__name__)

@@ -1,4 +1,4 @@
-from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer, RuleBasedTokenizer, BpeTokenizer
+from lm_system.processing.tokenizer import Tokenizer, WhitespaceTokenizer, RuleBasedTokenizer, BpeTokenizer
 from lm_system.settings import TOKENIZER_PATH
 import pytest
 import torch

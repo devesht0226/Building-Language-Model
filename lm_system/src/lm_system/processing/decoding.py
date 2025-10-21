@@ -20,9 +20,9 @@ import numpy as np
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
-from lm_system.tokenizer import BatchEncoding
+from lm_system.processing.tokenizer import BatchEncoding
 from lm_system.models import Model
-from lm_system.tokenizer import Tokenizer
+from lm_system.processing.tokenizer import Tokenizer
 from dataclasses import dataclass
 import fasttext
 import fasttext.util

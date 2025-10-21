@@ -14,6 +14,7 @@ from lm_system.settings import get_logger
 
 logger = get_logger("timing")
 
+
 class ModelTimer:
     """Timer utility for measuring and logging component performance.
     

@@ -1,8 +1,8 @@
 import pytest
 import torch
-from lm_system.models.RNN import RNNModel
-from lm_system.tokenizer import Tokenizer
-from lm_system.dataset import Dataset
+from lm_system.models.rnn import RNNModel
+from lm_system.processing.tokenizer import Tokenizer
+from lm_system.processing.dataset import Dataset
 
 
 @pytest.fixture(scope="module")

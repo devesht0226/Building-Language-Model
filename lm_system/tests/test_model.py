@@ -4,8 +4,8 @@ import yaml
 from pathlib import Path
 from lm_system.models.model import Model
 from lm_system.models.ngram import NgramModel
-from lm_system.tokenizer import Tokenizer
-from lm_system.dataset import Dataset
+from lm_system.processing.tokenizer import Tokenizer
+from lm_system.processing.dataset import Dataset
 import lm_system.settings as cfg
 
 

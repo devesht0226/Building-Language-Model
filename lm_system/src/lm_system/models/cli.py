@@ -10,12 +10,12 @@ import time
 from pathlib import Path
 import lm_system.settings as cfg
 from lm_system.models.ngram import NgramModel
-from lm_system.models.FFNN import FFNNModel
-from lm_system.models.RNN import RNNModel
+from lm_system.models.ffnn import FFNNModel
+from lm_system.models.rnn import RNNModel
 from lm_system.models.model import Model
-from lm_system.tokenizer import Tokenizer
+from lm_system.processing.tokenizer import Tokenizer
 from lm_system.generate import TextGenerationPipeline
-from lm_system.decoding import GenerationConfig
+from lm_system.processing.decoding import GenerationConfig
 
 @click.group()
 def cli():

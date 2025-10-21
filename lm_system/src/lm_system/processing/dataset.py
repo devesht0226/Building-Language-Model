@@ -17,7 +17,7 @@ import torch
 from torch.utils.data import DataLoader
 import hashlib
 import random
-from lm_system.preprocessor import Preprocessor
+from lm_system.processing.preprocessor import Preprocessor
 
 
 logger = get_logger(__name__)

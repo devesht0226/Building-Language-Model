@@ -28,9 +28,9 @@ from pydantic import BaseModel
 
 from lm_system.generate import TextGenerationPipeline, GenerationConfig
 from lm_system.models import Model
-from lm_system.tokenizer import Tokenizer
-from lm_system.dataset import Dataset
-from lm_system.decoding import Decoder
+from lm_system.processing.tokenizer import Tokenizer
+from lm_system.processing.dataset import Dataset
+from lm_system.processing.decoding import Decoder
 import lm_system.settings as cfg
 from lm_system.settings import get_logger
 
@@ -48,6 +48,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 class GenerationRequest(BaseModel):
     """Configuration model for text generation parameters."""
@@ -70,7 +71,6 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
     prompt = generate.prompt
     try:
         logger.debug(f"Generating with '{trained_model_name}'")
-        
         
         pipeline = TextGenerationPipeline(
             trained_model_name, 

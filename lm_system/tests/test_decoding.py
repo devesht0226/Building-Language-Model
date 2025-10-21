@@ -21,9 +21,9 @@ if src_path not in sys.path:
 
 # Now import the modules with updated import paths
 from lm_system.models import NgramModel, Model
-from lm_system.tokenizer import Tokenizer, WhitespaceTokenizer
+from lm_system.processing.tokenizer import Tokenizer, WhitespaceTokenizer
 from lm_system.generate import TextGenerationPipeline
-from lm_system.decoding import (
+from lm_system.processing.decoding import (
     Decoder, GreedySampling, TemperatureScoring, TopKScoring,  GenerationConfig,
     TopPScoring, BeamSearch, ContrastiveSearch, AdaptiveGreedyContrastive, AncestralSampling
 )

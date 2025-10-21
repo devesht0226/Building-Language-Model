@@ -35,6 +35,10 @@ DEBUG = settings.get('debug', False)
 # Networking
 origins = settings.get('origins', ['*'])  # Allow all origins by default, can be overridden in production
 
+<<<<<<< HEAD
+=======
+
+>>>>>>> 042da66 (end of semester refactor)
 # Logging
 def setup_logging():
     """Set up centralized logging configuration for the entire lm_system package."""
@@ -48,22 +52,34 @@ def setup_logging():
     )
     
     # Create main log file handler for all components
-    main_log_file = LOG_DIR / "lm_system.log"
-    file_handler = logging.FileHandler(main_log_file, mode='a', encoding='utf-8')
-    file_handler.setLevel(logging.DEBUG)
+    system_log_file = LOG_DIR / "system.log"
+    file_handler = logging.FileHandler(system_log_file, mode='a', encoding='utf-8')
+    file_handler.setLevel(logging.DEBUG if DEBUG else logging.WARNING)
+    file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    file_handler.setFormatter(file_formatter)
+
+    root_logger = logging.getLogger()
+    root_logger.addHandler(file_handler)
+    
+    module_log_file = LOG_DIR / "modules.log"
+    file_handler = logging.FileHandler(module_log_file, mode='a', encoding='utf-8')
+    file_handler.setLevel(logging.DEBUG if DEBUG else logging.WARNING)
     file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
     file_handler.setFormatter(file_formatter)
     
     # Add file handler to root logger (all modules log here)
-    root_logger = logging.getLogger()
-    root_logger.addHandler(file_handler)
+    modules_logger = logging.getLogger("modules")
+    modules_logger.addHandler(file_handler)
+
     
     # Log the initialization
-    logger = logging.getLogger(__name__)
-    logger.info(f"Logging initialized. All logs saved to: {main_log_file}")
+    logger = logging.getLogger("modules")
+    logger.info(f"Logging initialized. \nSystem logs saved to: {system_log_file}\nModule logs saved to: {module_log_file}")
+    return logger
 
 
-setup_logging()
+MODULE_LOG = setup_logging()
+
 
 
 def get_logger(name):
@@ -76,28 +92,3 @@ def get_logger(name):
         logging.Logger: A configured logger instance
     """
     return logging.getLogger(name)
-
-
-
-# TODO code that loads all of the configurations in variables
-class SettingX:
-    """Helper for tokenizer file paths and directories."""
-
-    @classmethod
-    def ensure_dirs(cls):
-        # Making sure vocab and config directories exist.
-        # TOKENIZER_PATH.mkdir(parents=True, exist_ok=True)
-        # (TOKENIZER_PATH / "config").mkdir(parents=True, exist_ok=True)
-        pass
-
-    @classmethod
-    def vocab_path(cls, tokenizer_name: str) -> Path:
-        # Path - tokenizer's vocabulary JSON.
-        cls.ensure_dirs()
-        return TOKENIZER_PATH / tokenizer_name / "vocabulary.json"
-
-    @classmethod
-    def config_path(cls, trained_tok_name: str) -> Path:
-        # Path - trained tokenizer's whitespace config (YAML).
-        cls.ensure_dirs()
-        return TOKENIZER_PATH / "config" / f"{trained_tok_name}.yaml"
