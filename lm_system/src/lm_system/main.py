@@ -56,20 +56,7 @@ class GenerationRequest(BaseModel):
 
 
 @app.post("/generate")
-async def generate(generate: GenerationRequest, generation_config: GenerationConfig
-    # trained_model_name: str = Query(..., description="Name of the pre-trained model to use"),
-    # prompt: str = Query(..., description="Text prompt to continue from"),
-    # tokenizer_name: Optional[str] = Query(None, description="Optional tokenizer to use (defaults to model's tokenizer)"),
-    # max_length: int = Query(20, description="Maximum number of tokens to generate"),
-    # temperature: float = Query(1.0, description="Sampling temperature (lower = more deterministic)"),
-    # top_k: Optional[int] = Query(None, description="Top-k sampling parameter"),
-    # top_p: Optional[float] = Query(None, description="Top-p (nucleus) sampling parameter"),
-    # sampling: str = Query("greedy", description="Sampling method (greedy, top_k, top_p, beam)"),
-    # num_beams: Optional[int] = Query(None, description="Number of beams for beam search"),
-    # repetition_penalty: float = Query(1.0, description="Penalty for repeating tokens (1.0 = no penalty)"),
-    # no_repeat_ngram_size: int = Query(0, description="Size of n-grams that should not repeat"),
-    # early_stopping: bool = Query(False, description="Whether to stop beam search early")
-):
+async def generate(generate: GenerationRequest, generation_config: GenerationConfig):
     """Generate text based on the provided configuration and prompt.
     
     This endpoint loads a pre-trained language model and generates text continuation
@@ -93,8 +80,7 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
         
         # Generate text
         generated_text = pipeline(prompt, generation_config)
-        
-        
+           
         return {
             "output": generated_text
         }

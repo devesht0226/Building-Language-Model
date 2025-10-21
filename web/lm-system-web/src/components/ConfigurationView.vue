@@ -205,7 +205,7 @@ watch(selectedSmoothing, async (newSelectedSmoothing, _) => {
 
 <template>
   <div
-    class="uk-grid uk-grid-small uk-child-width-1-5@l uk-background-muted uk-padding-small"
+    class="uk-grid uk-grid-small uk-child-width-1-6@l uk-background-muted uk-padding-small"
     uk-grid
   >
     <div class="uk-child-width-expand">
@@ -272,19 +272,6 @@ watch(selectedSmoothing, async (newSelectedSmoothing, _) => {
       />
     </div>
     <div class="uk-child-width-expand">
-      <h3>Scoring</h3>
-      <ParameterSelector
-        v-for="score in llmElements.scoring"
-        :title="title(score.name, 'scoring')"
-        :id="score.name"
-        :description="score.description"
-        :parameters="score.parameters || []"
-        @changed="
-          (parameter_name: string, value: number) => updateParameters(parameter_name, value)
-        "
-      />
-    </div>
-    <div class="uk-child-width-expand">
       <h3>Smoothing</h3>
       <ParameterizedElementSelector
         v-for="smoothing in llmElements.smoothing"
@@ -297,6 +284,19 @@ watch(selectedSmoothing, async (newSelectedSmoothing, _) => {
           (parameter_name: string, value: number) => updateParameters(parameter_name, value)
         "
         @selected="selectedSmoothing = smoothing.name"
+      />
+    </div>
+    <div class="uk-child-width-expand">
+      <h3>Scoring</h3>
+      <ParameterSelector
+        v-for="score in llmElements.scoring"
+        :title="title(score.name, 'scoring')"
+        :id="score.name"
+        :description="score.description"
+        :parameters="score.parameters || []"
+        @changed="
+          (parameter_name: string, value: number) => updateParameters(parameter_name, value)
+        "
       />
     </div>
   </div>

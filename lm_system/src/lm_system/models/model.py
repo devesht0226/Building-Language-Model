@@ -30,7 +30,7 @@ from lm_system.dataset import Dataset, get_document_split
 from lm_system.tokenizer import Tokenizer
 from lm_system.settings import get_logger
 import torch.nn.functional as F
-from lm_system.timing import ModelTimer
+from lm_system.utility.timing import ModelTimer
 
 # Use centralized logging
 logger = get_logger(__name__)

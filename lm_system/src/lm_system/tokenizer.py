@@ -18,14 +18,13 @@ To train:
 
 """
 import lm_system.settings as cfg
-from lm_system.settings import SettingX
 from pathlib import Path
 import torch
 from lm_system.dataset import Dataset
 from lm_system.preprocessor import Preprocessor
 from collections import UserDict
 from typing import List, Optional, Dict, Any
-from lm_system.settings import TOKENIZER_PATH
+from lm_system.settings import TOKENIZER_PATH, TOKENIZER_CONFIG_PATH
 from abc import ABC
 import click
 import re
@@ -36,7 +35,7 @@ import json
 from lm_system.settings import get_logger
 logger = get_logger(__name__)
 
-# TODO make enum, dataclass, or dict
+# TODO make enum, dataclass, or dict?
 UNK_TOKEN = "[UNK]"
 BOS_TOKEN = "[START]"
 EOS_TOKEN = "[END]"
@@ -146,7 +145,7 @@ class WhitespaceTokenizer(Tokenizer):
 
         # Paths for vocabulary and configuration
         self.vocab_filename = cfg.TOKENIZER_PATH / self.trained_tok_name / f"vocabulary.json"
-        cfg_file = SettingX.config_path(self.trained_tok_name)
+        cfg_file = TOKENIZER_CONFIG_PATH / f"{trained_tok_name}.yaml"
 
         self.vocab = json.loads(open(self.vocab_filename, 'r', encoding='utf-8').read())
         self.token_to_id = {tok: idx for idx, tok in enumerate(self.vocab)}
@@ -251,7 +250,7 @@ class WhitespaceTokenizer(Tokenizer):
         logger.info(f"Tokenizer '{cls.tokenizer_name}' trained with vocab size {len(vocabulary)}")
 
         # YAML under the same run name
-        cfg_file = SettingX.config_path(trained_tok_name)
+        cfg_file = TOKENIZER_CONFIG_PATH / f"{trained_tok_name}.yaml"
 
         cfg_file.write_text(
             yaml.safe_dump({"trained_tok_name": trained_tok_name,
@@ -312,9 +311,10 @@ class RuleBasedTokenizer(Tokenizer):
         if not trained_tok_name:
             self.vocab = [UNK_TOKEN]
         else:
-            vocab_file = Path(TOKENIZER_PATH) / trained_tok_name / "vocabulary.json"
-            if vocab_file.exists():
-                with open(vocab_file, 'r', encoding='utf-8') as f:
+            self.vocab_filename = cfg.TOKENIZER_PATH / trained_tok_name / "vocabulary.json"
+
+            if self.vocab_filename.exists():
+                with open(self.vocab_filename, 'r', encoding='utf-8') as f:
                     self.vocab = json.load(f)
             else:
                 raise FileNotFoundError(f"Vocabulary file not found for '{trained_tok_name}'. The RuleBasedTokenizer requires a vocabulary file when initialized with a trained_tok_name.")
@@ -497,6 +497,7 @@ class RuleBasedTokenizer(Tokenizer):
     def train(cls, dataset: str, max_size: int = 50000, **kwargs) -> None:
         """RuleBasedTokenizer has no trainable vocabulary - it uses fixed rules."""
         raise NotImplementedError("RuleBasedTokenizer has no trainable vocabulary - it uses fixed rules.")
+    
     # Build a vocabulary from Rule-Based tokenization
     @classmethod
     def build_ptb_vocab(cls,
@@ -533,9 +534,8 @@ class RuleBasedTokenizer(Tokenizer):
         vocab = [BOS_TOKEN, UNK_TOKEN] + regular_tokens[:max_size - 3] + [EOS_TOKEN]
 
         # 4) Write out into TOKENIZER_PATH/<trained_name>/
-        trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
-        SettingX.ensure_dirs()
-        td = TOKENIZER_PATH / trained_name
+        trained_tok_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
+        td = TOKENIZER_PATH / trained_tok_name
         td.mkdir(parents=True, exist_ok=True)
 
         (td / "vocabulary.json").write_text(
@@ -544,13 +544,13 @@ class RuleBasedTokenizer(Tokenizer):
         )
 
         # 5) Save a small YAML config alongside
-        cfg_file = SettingX.config_path(trained_name)
+        cfg_file = TOKENIZER_CONFIG_PATH / f"{trained_tok_name}.yaml"
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
         cfg_data = {
-            "trained_tok_name":  trained_name,
-            "tokenizer_name":   cls.tokenizer_name,
-            "dataset_name":     dataset,
-            "max_size":         max_size
+            "trained_tok_name": trained_tok_name,
+            "tokenizer_name": cls.tokenizer_name,
+            "dataset_name": dataset,
+            "max_size": max_size
         }
         cfg_file.write_text(
             yaml.safe_dump(cfg_data, default_flow_style=False, sort_keys=False),
@@ -581,8 +581,8 @@ class BpeTokenizer(Tokenizer):
             return
 
         # Paths for vocab and merges
-        vocab_path = SettingX.vocab_path(self.trained_tok_name)
-        merges_path = vocab_path.parent / "merges.json"
+        vocab_path = cfg.TOKENIZER_PATH / trained_tok_name / "vocabulary.json"
+        merges_path = cfg.TOKENIZER_PATH / trained_tok_name / "merges.json"
 
         # Load vocabulary
         if vocab_path.is_file():
@@ -604,7 +604,6 @@ class BpeTokenizer(Tokenizer):
                 self.bpe_merges = json.load(mf)
         else:
             logger.warning(f"BPE merges not found for '{trained_tok_name}'")
-            #self.bpe_merges = []"""
 
     @classmethod
     def train(cls, dataset: str, max_size: int = 50000, **kwargs) -> None:
@@ -684,20 +683,17 @@ class BpeTokenizer(Tokenizer):
         subword_list = [BOS_TOKEN, UNK_TOKEN] + regular_subwords + [EOS_TOKEN]
 
         # 4) Save vocab & merges to disk
-        trained_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
+        trained_tok_name = f"{cls.tokenizer_name}-{dataset}-{max_size}"
         
         try:
-            # Ensure base directories exist
-            SettingX.ensure_dirs()
-            
             # Create tokenizer directory with parents
-            tokenizer_dir = TOKENIZER_PATH / trained_name
+            tokenizer_dir = TOKENIZER_PATH / trained_tok_name
             tokenizer_dir.mkdir(parents=True, exist_ok=True)
             
             # Define paths
             vocab_path = tokenizer_dir / "vocabulary.json"
             merges_path = tokenizer_dir / "merges.json"
-            cfg_file = SettingX.config_path(trained_name)
+            cfg_file = TOKENIZER_CONFIG_PATH / f"{trained_tok_name}.yaml"
             
             # Save vocabulary
             try:
@@ -719,7 +715,7 @@ class BpeTokenizer(Tokenizer):
 
             # Save config
             cfg_data = {
-                "trained_tok_name": trained_name,
+                "trained_tok_name": trained_tok_name,
                 "tokenizer_name": cls.tokenizer_name,
                 "dataset_name": dataset,
                 "max_size": max_size,

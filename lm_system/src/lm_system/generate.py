@@ -41,7 +41,7 @@ from lm_system.decoding import (
     ScoringMethod
     ) 
 from lm_system.settings import get_logger
-from lm_system.timing import ModelTimer
+from lm_system.utility.timing import ModelTimer
 
 
 # Use centralized logging
@@ -111,17 +111,6 @@ class TextGenerationPipeline():
         tokenized_text = self.model.tokenizer(prompt)
         history = DecodingHistory(encodings=tokenized_text)
         self.timer.stop("preprocessing")
-
-        # Get smoothing parameters from generation config if available
-        smoothing_method = getattr(generation_config, 'smoothing_method', None)
-        smoothing_params = {}
-        if smoothing_method:
-            if smoothing_method == "laplace":
-                smoothing_params = {"alpha": generation_config.smoothing_alpha}
-            elif smoothing_method == "stupid_backoff":
-                smoothing_params = {"lambda": generation_config.smoothing_lambda}
-            elif smoothing_method == "good_turing":
-                smoothing_params = {"threshold": generation_config.smoothing_threshold}
         
         # Setup sampler based on strategy
         self.timer.start("sampler_setup")

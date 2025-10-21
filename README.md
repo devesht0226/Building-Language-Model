@@ -1,4 +1,4 @@
-# project-lm-ss25
+# project-lm-ws25
 
 - **documentation:** Project report, student presentations, and meeting minutes
 - **material:** Papers, presentations, tutorials, ...
@@ -7,9 +7,4 @@
 
 ## Students
 
-- MUHAMMED ASKER (@jide7435)
-- Aditya (rifi9351)
-- Hevin Gül Diken (vixe5132)
-- Shubham Navnath Naik (sago2741)
-- Apoorva Gupta (ceri5098)
-
+- Student Name (@gitlab_handle)

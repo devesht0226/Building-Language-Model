@@ -23,6 +23,7 @@ Dependencies are managed via poetry, see the documentation for installation note
 ### Settings
 
 - Set the appropriate paths in `./src/lm_system/settings.yaml`
+- !Important: When changing the settings file, set `git update-index --assume-unchanged lm_system/src/lm_system/settings.yaml`. Do not commit changes to this file.
 
 ### Tests
 

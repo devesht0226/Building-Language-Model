@@ -6,33 +6,36 @@ import sys
 settings = yaml.load(open(Path(__file__).parent / "settings.yaml"), yaml.Loader)
 
 BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[2]))
-# This directory should containt one directory for every dataset, and nothing else
+
+# This directory should contain one directory for every dataset, and nothing else
 DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[2] / "datasets"))
 DATA_PATH.mkdir(exist_ok=True, parents=True)
 RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[2])) / "resources"
 RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
-FASTTEXT_MODEL = 'cc.en.300.bin'  # TODO move to settings.yaml
+FASTTEXT_MODEL = settings.get('fasttext', 'cc.en.300.bin')
 
 MODEL_PATH = BASE_PATH / 'generated' / 'models'
 MODEL_PATH.mkdir(exist_ok=True, parents=True)
 
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
 TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)
-
-# Path for storing timing data
-TIMING_PATH = BASE_PATH / 'generated' / 'timings'
-TIMING_PATH.mkdir(exist_ok=True, parents=True)
+TOKENIZER_CONFIG_PATH = TOKENIZER_PATH / "config"
+TOKENIZER_CONFIG_PATH.mkdir(exist_ok=True, parents=True)
 
 # Centralized Logging Configuration
 LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)
 
+# Path for storing timing data
+TIMING_PATH = LOG_DIR / 'times'
+TIMING_PATH.mkdir(exist_ok=True, parents=True)
 
-### Networking
+DEBUG = settings.get('debug', False)
+
+# Networking
 origins = settings.get('origins', ['*'])  # Allow all origins by default, can be overridden in production
 
-
-### Logging
+# Logging
 def setup_logging():
     """Set up centralized logging configuration for the entire lm_system package."""
     # Configure root logger with basic settings
@@ -57,9 +60,11 @@ def setup_logging():
     
     # Log the initialization
     logger = logging.getLogger(__name__)
-    logger.info(f"Centralized logging system initialized. All logs saved to: {main_log_file}")
+    logger.info(f"Logging initialized. All logs saved to: {main_log_file}")
+
 
 setup_logging()
+
 
 def get_logger(name):
     """Get a configured logger for any module.
