@@ -7,4 +7,5 @@
 
 ## Students
 
-- Student Name (@gitlab_handle)
+- Brijeshkumar Dholakiya (@voke2971)
+- Ramprabhu Ravichandran (foni2956)

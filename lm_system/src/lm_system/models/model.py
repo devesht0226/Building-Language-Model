@@ -97,14 +97,14 @@ class Model(ABC):
         :return: List of configurations for available models
         :rtype: List[Dict[str, Any]]
         """
-        config_dir = Path(cfg.MODEL_PATH) / "config"
+        config_dir = cfg.MODEL_CONFIG_PATH
         if not config_dir.exists():
             logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / 'config'} not found.")
             return []
         
         configurations = [
             yaml.load(open(settings_file), yaml.Loader)
-            for settings_file in (cfg.MODEL_PATH / "config").glob("*.yaml")
+            for settings_file in (cfg.MODEL_CONFIG_PATH).glob("*.yaml")
         ]
 
         # normalize the "name" parameter across all `configurations()` methods

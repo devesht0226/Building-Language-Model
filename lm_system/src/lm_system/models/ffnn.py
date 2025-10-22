@@ -264,7 +264,7 @@ class FFNNModel(Model):
         self.learning_rate = learning_rate
         self.tokenizer = tokenizer
         self.tokenizer_type = tokenizer.tokenizer_name
-        self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        self.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
         logger.info(f"Initialized new FFNN model with context_size={context_size}, "
                    f"embedding_dim={embedding_dim}, hidden_dim={hidden_dim}, device={self.device}")
@@ -428,7 +428,7 @@ class FFNNModel(Model):
         
         # Store tokenizer information
         model.tokenizer_type = tokenizer.tokenizer_name
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        model.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
         # Prepare training data
         train_loader, vocab_size, vocab = data_preparation(
@@ -464,7 +464,7 @@ class FFNNModel(Model):
         )
         
         # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
-        tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
+        tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
         model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
         
         # Setup checkpoint directory and file

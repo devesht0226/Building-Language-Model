@@ -9,6 +9,7 @@ Usage:
 >>> preprocessed_string = preprocessor(<string>)
 """
 import lm_system.settings as cfg
+from lm_system.utility.types import SpecialTokens
 from typing import List
 from abc import ABC
 import re
@@ -79,8 +80,8 @@ class UnifiedPreprocessor(Preprocessor):
         self.sentence_boundary = re.compile(r'(?<=[.!?])\s+')
 
         # Special tokens for sentence boundaries
-        self.BOS_TOKEN = "[START]"
-        self.EOS_TOKEN = "[END]"
+        self.BOS_TOKEN = SpecialTokens.BOS
+        self.EOS_TOKEN = SpecialTokens.EOS
 
     def __call__(self, document: str) -> str:
         """Complete preprocessing pipeline for text normalization and special token addition.

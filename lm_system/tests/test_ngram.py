@@ -57,7 +57,7 @@ def whitespace_tokenizer():
         from lm_system.tokenizer import WhitespaceTokenizer
         
         tokenizer = WhitespaceTokenizer.__new__(WhitespaceTokenizer)
-        tokenizer.trained_tok_name = "test-tokenizer"
+        tokenizer.tokenizer_name = "test-tokenizer"
         
         # Set up vocabulary matching our test dataset
         words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "cat", "sits", "on", "mat"]

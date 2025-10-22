@@ -20,6 +20,10 @@ Dependencies are managed via poetry, see the documentation for installation note
 
     `fastapi dev src/lm_system/main.py --port 8080`
 
+- Run the cli to train models:
+
+    `python3 train.py --help`
+
 ### Settings
 
 - Set the appropriate paths in `./src/lm_system/settings.yaml`

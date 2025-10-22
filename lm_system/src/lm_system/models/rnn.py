@@ -272,7 +272,7 @@ class RNNModel(Model):
         self.seq_length = seq_length
         self.tokenizer = tokenizer
         self.tokenizer_type = tokenizer.tokenizer_name
-        self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        self.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
         logger.info(f"Initialized new RNN model with embedding_dim={embedding_dim}, "
                    f"hidden_dim={hidden_dim}, num_layers={num_layers}, rnn_type={rnn_type}, device={self.device}")
@@ -427,7 +427,7 @@ class RNNModel(Model):
         
         # Store tokenizer information
         model.tokenizer_type = tokenizer.tokenizer_name
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        model.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
         # Prepare training data
         train_loader, vocab_size, vocab = data_preparation(
@@ -464,7 +464,7 @@ class RNNModel(Model):
         )
         
         # Generate a trained model name following the pattern: model-hidden-dataset-tokenizer-rnntype-vocabsize
-        tokenizer_name = getattr(tokenizer, 'trained_tok_name', None) or tokenizer.tokenizer_name
+        tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
         model.trained_model_name = f"{model.model_name}-{hidden_dim}-{dataset_name}-{tokenizer_name}-{rnn_type}-{vocab_size}"
         
         # Setup checkpoint directory and file
