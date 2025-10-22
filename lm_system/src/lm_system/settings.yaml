@@ -1,19 +1,19 @@
-# Local development configuration
+#  TODO: Change these to where the data is on the local machines
 
 # NOTE: Changes logging and timing. Set to false for live deployment. Default is False
 debug: true
 
 # NOTE: Fasttext is used for word embeddings (i.e. for contrastive decoding). Default is cc.en.300.bin
-# Commenting out fasttext for now due to Windows compilation issues
-# fasttext: 'cc.en.300.bin'
+fasttext: 'cc.en.300.bin'
 
-# Local development paths
-base_path: ./data
-data_path: ./data/datasets
+# NOTE: Use these path when using a nfs mounted ceph on windows
+# base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
+# data_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25\datasets
 
-# CORS origins for local development
-origins:
-  - http://localhost:5173
-  - http://localhost:3000
-  - http://127.0.0.1:5173
-  - http://127.0.0.1:3000
+# NOTE: Use these path when using a natively mounted ceph on linux (i.e. the lab machines)
+# base_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
+# data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
+
+# TODO Change this for live deployment. Default is ["*"]
+# origins:
+#  - http://localhost:5173
