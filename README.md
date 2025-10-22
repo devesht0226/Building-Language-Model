@@ -7,5 +7,7 @@
 
 ## Students
 
-
-- Devesh Thotakura (@roti7914)
+- Brijeshkumar Dholakiya (@voke2971)
+- Ramprabhu Ravichandran (foni2956)
+- Ali Hyder (@sige8641)
+- Satya Siva Sai Abhiram Kotana (@xeqe8791)
