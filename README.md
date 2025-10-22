@@ -7,4 +7,4 @@
 
 ## Students
 
-- Student Name (@gitlab_handle)
+- Brijeshkumar Dholakiya (@voke2971)
