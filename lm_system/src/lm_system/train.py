@@ -99,12 +99,40 @@ def rnn(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epochs
     click.echo(f"Model trained successfully: {trained_model.trained_model_name}")
 
 
-@cli.command()
+@models.command()
+def available():
+    """Print the available model types
+    """
+    click.echo("\nAvailable model types")
+    for model_config in Model.available():
+        click.echo(f"- {model_config["name"]}: {model_config["description"]}")
+    
+
+@cli.group()
+def tokenizers():
+    """Commands to train the language models."""
+    pass
+
+
+@tokenizers.command()
+def available():
+    """Print the available model types
+    """
+    click.echo("\nAvailable Pre-trained tokenizers")
+    for tok_config in Tokenizer.configurations():
+        click.echo(f"- {tok_config["name"]}")
+    
+    click.echo("\nAvailable tokenizer types")
+    for tok_config in Tokenizer.available():
+        click.echo(f"- {tok_config["name"]}: {tok_config["description"]}")
+
+
+@tokenizers.command()
 @click.option('--dataset', type=str, default='dev', help='The identifier of the dataset.')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
 @click.option("--min-freq", type=int, default=1, help="Only keep tokens seen this many times")
 @click.argument('name')
-def tokenizer(dataset: str, max_size: int, min_freq: int, name: str):
+def train(dataset: str, max_size: int, min_freq: int, name: str):
     """ Train the tokenizer identified by `name` (see), 
     using the given dataset and the provided parameters 
     Example:

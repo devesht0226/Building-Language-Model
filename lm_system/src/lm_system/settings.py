@@ -16,6 +16,8 @@ FASTTEXT_MODEL = settings.get('fasttext', 'cc.en.300.bin')
 
 MODEL_PATH = BASE_PATH / 'generated' / 'models'
 MODEL_PATH.mkdir(exist_ok=True, parents=True)
+MODEL_CONFIG_PATH = MODEL_PATH / "config"
+MODEL_CONFIG_PATH.mkdir(exist_ok=True, parents=True)
 
 TOKENIZER_PATH = BASE_PATH / 'generated' / 'tokenizers'
 TOKENIZER_PATH.mkdir(exist_ok=True, parents=True)

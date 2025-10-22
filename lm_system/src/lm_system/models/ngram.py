@@ -124,7 +124,7 @@ class NgramModel(Model):
                 self.storage = None
             self.ngram_counts = None
 
-        self.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        self.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
 
         # If trained_model_name is provided, load the trained model data
         if self.trained_model_name is not None:
@@ -675,7 +675,7 @@ class NgramModel(Model):
         # Create model instance
         model = cls(n=n, tokenizer=tokenizer, smoothing_method=smoothing_method, 
                     dataset_name=dataset_name, storage_type=storage_type)
-        model.trained_tokenizer_name = getattr(tokenizer, 'trained_tok_name', None)
+        model.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
         # DATA PREPARATION PHASE
         data_prep_start = time.time()

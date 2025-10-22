@@ -34,8 +34,8 @@ export interface ModelConfiguration {
 
 export interface TokenizerConfiguration {
   name: string
-  trained_tok_name: string
   tokenizer_name: string
+  tokenizer_type: string
   dataset_name: string
   max_size: number
 }

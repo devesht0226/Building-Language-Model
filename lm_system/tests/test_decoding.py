@@ -46,7 +46,7 @@ def whitespace_tokenizer():
     """Create a simple whitespace tokenizer for testing."""
     try:
         # Try to get a pre-trained tokenizer if available
-        return Tokenizer.get("whitespace", trained_tok_name="whitespace-dev-100")
+        return Tokenizer.get("whitespace", tokenizer_name="whitespace-dev-100")
     except Exception:
         # Fall back to a new instance if no pre-trained tokenizer exists
         return Tokenizer.get("whitespace")
