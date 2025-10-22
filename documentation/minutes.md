@@ -15,8 +15,11 @@
 ### NOTES
 
 - CephFS HowTo: https://kb.webis.de/services/ceph/cephfs-usage.html
+- VPN How To: https://kb.webis.de/services/openvpn/index.html
+- Authentication Server for VPN: https://auth.webis.de/
 - Project storage: `<ceph-mount>/storage/data-in-progress/data-teaching/projects/project-lm-ss25`
 - Poetry: https://python-poetry.org/docs/
+- Discord Invite: https://discord.gg/RmWYHZXD
 - Copy file from ceph to local pc:
 
     ```
@@ -27,11 +30,11 @@
 
 ### TODOs
 
-- Setup Git and clone the repository
-- poetry and run the software
-- VPN and SSH
-- Connect to Lab PC
-- Discord
+-[x] Setup Git and clone the repository
+-[ ] poetry and run the software
+-[ ] VPN and SSH
+-[ ] Connect to Lab PC
+-[ ] Discord
 
 # Week 44
 
