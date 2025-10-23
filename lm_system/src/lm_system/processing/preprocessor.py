@@ -80,8 +80,8 @@ class UnifiedPreprocessor(Preprocessor):
         self.sentence_boundary = re.compile(r'(?<=[.!?])\s+')
 
         # Special tokens for sentence boundaries
-        self.BOS_TOKEN = SpecialTokens.BOS
-        self.EOS_TOKEN = SpecialTokens.EOS
+        self.BOS_TOKEN = SpecialTokens.BOS.value
+        self.EOS_TOKEN = SpecialTokens.EOS.value
 
     def __call__(self, document: str) -> str:
         """Complete preprocessing pipeline for text normalization and special token addition.

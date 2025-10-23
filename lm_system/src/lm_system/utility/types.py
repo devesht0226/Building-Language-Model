@@ -1,4 +1,5 @@
 from enum import Enum
+import re
 
 SpecialTokens = Enum('SpecialTokens', [
     ('UNK', "[UNK]"),
@@ -6,4 +7,8 @@ SpecialTokens = Enum('SpecialTokens', [
     ('EOS', "[EOS]"),
     ('SEP', "[SEP]"),
     ('PAD', "[PAD]"),
+    ('EMO', "[EMO]"),  # Emoticons, Emojis, Kaomojis
+    ('REF', "[REF]"),  # Refernces, like usernames or email addresses
     ])
+
+re_special_tokens = re.compile(r'\[UNK\]|\[EOS\]|\[BOS\]|\[SEP\]|\[PAD\]|\[EMO\]|\[REF\]')
