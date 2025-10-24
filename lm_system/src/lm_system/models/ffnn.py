@@ -167,7 +167,7 @@ class FFNNModel(Model):
     context window to predict the next word based on learned embeddings.
     
     Attributes:
-        model_name: Name of the model ("ffnn")
+        model_type: Name of the model ("ffnn")
         context_size: Size of the context window
         embedding_dim: Dimension of word embeddings
         hidden_dim: Dimension of hidden layers
@@ -175,7 +175,7 @@ class FFNNModel(Model):
         vocab: Vocabulary from training
         device: Computing device (CPU/GPU)
     """
-    model_name = "ffnn"
+    model_type = "ffnn"
     
     def __init__(
         self,
@@ -189,7 +189,7 @@ class FFNNModel(Model):
         tokenizer: Optional[Tokenizer] = None,
         tokenizer_type: Optional[str] = None,
         trained_tokenizer_name: Optional[str] = None,
-        trained_model_name: Optional[str] = None,
+        model_name: Optional[str] = None,
         dataset_name: Optional[str] = None
     ):
         """Initialize the FFNN model.
@@ -205,14 +205,14 @@ class FFNNModel(Model):
             tokenizer: Tokenizer instance
             tokenizer_type: Type of tokenizer to create
             trained_tokenizer_name: Name of pre-trained tokenizer
-            trained_model_name: Name of pre-trained model
+            model_name: Name of pre-trained model
             dataset_name: Name of dataset used for training
         """
         # Initialize parent class (sets up timer)
         super().__init__()
         
         # Set basic attributes first
-        self.trained_model_name = trained_model_name
+        self.model_name = model_name
         self.dataset_name = dataset_name
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
@@ -221,7 +221,7 @@ class FFNNModel(Model):
         self.vocab = set()
         
         # If this is a pre-trained model, load it and return early
-        if trained_model_name is not None:
+        if model_name is not None:
             # Set minimal attributes needed for loading
             self.context_size = context_size
             self.embedding_dim = embedding_dim
@@ -242,7 +242,7 @@ class FFNNModel(Model):
             else:
                 self.tokenizer = tokenizer
                 
-            logger.info(f"Loaded pre-trained FFNN model '{trained_model_name}' with "
+            logger.info(f"Loaded pre-trained FFNN model '{model_name}' with "
                        f"context_size={self.context_size}, embedding_dim={self.embedding_dim}, "
                        f"hidden_dim={self.hidden_dim}, device={self.device}")
             return
@@ -465,12 +465,12 @@ class FFNNModel(Model):
         
         # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
         tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
-        model.trained_model_name = f"{model.model_name}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
+        model.model_name = f"{model.model_type}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
         
         # Setup checkpoint directory and file
-        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_name / "checkpoints"
+        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_type / "checkpoints"
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        checkpoint_path = checkpoint_dir / f"{model.trained_model_name}_latest.pt"
+        checkpoint_path = checkpoint_dir / f"{model.model_name}_latest.pt"
         
         # Variables for training
         start_epoch = 0
@@ -605,7 +605,7 @@ class FFNNModel(Model):
         
         # Save the trained model
         model.save()
-        logger.info(f"Best model saved with name: {model.trained_model_name}")
+        logger.info(f"Best model saved with name: {model.model_name}")
         
         return model
     
@@ -663,13 +663,13 @@ class FFNNModel(Model):
         to the appropriate directories.
         
         Raises:
-            ValueError: If trained_model_name is not set
+            ValueError: If model_name is not set
         """
-        if self.trained_model_name is None:
-            raise ValueError("Cannot save model without a trained_model_name")
+        if self.model_name is None:
+            raise ValueError("Cannot save model without a model_name")
         
         # Create directory structure for model storage
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
         model_dir.mkdir(parents=True, exist_ok=True)
         
         # Save complete model state (needed for full model reconstruction)
@@ -699,11 +699,11 @@ class FFNNModel(Model):
         # This is separate from model_data.pkl because it serves different purposes
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / f"{self.trained_model_name}.yaml"
+        config_path = config_dir / f"{self.model_name}.yaml"
         
         config = {
-            'model_type': self.model_name,
-            'trained_model_name': self.trained_model_name,
+            'model_type': self.model_type,
+            'model_name': self.model_name,
             'context_size': self.context_size,
             'embedding_dim': self.embedding_dim,
             'hidden_dim': self.hidden_dim,
@@ -730,13 +730,13 @@ class FFNNModel(Model):
         and loads the trained weights.
         
         Raises:
-            ValueError: If trained_model_name is not set
+            ValueError: If model_name is not set
             FileNotFoundError: If model directory does not exist
         """
-        if self.trained_model_name is None:
-            raise ValueError("Cannot load model without a trained_model_name")
+        if self.model_name is None:
+            raise ValueError("Cannot load model without a model_name")
         
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
         
         if not model_dir.exists():
             raise FileNotFoundError(f"Model directory not found: {model_dir}")
@@ -805,7 +805,7 @@ class FFNNModel(Model):
             learning_rate=config.get("learning_rate", DEFAULT_LEARNING_RATE),
             tokenizer_type=config.get("tokenizer_type"),
             trained_tokenizer_name=config.get("trained_tokenizer_name"),
-            trained_model_name=config.get("trained_model_name"),
+            model_name=config.get("model_name"),
             dataset_name=config.get("dataset_name")
         )
     

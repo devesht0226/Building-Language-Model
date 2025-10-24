@@ -431,8 +431,8 @@ class GreedySampling(SamplingMethod):
                         elif smoothing_method == "good_turing":
                             smoothing_params = {"threshold": self.generation_config.smoothing_threshold}
                     outputs = self.model(decoding_history.encodings['input_ids'], 
-                                       smoothing_method=smoothing_method,
-                                       smoothing_params=smoothing_params)
+                                         smoothing_method=smoothing_method,
+                                         smoothing_params=smoothing_params)
                 else:
                     # For other models (FFNN, RNN, etc.) that don't use smoothing
                     outputs = self.model(decoding_history.encodings['input_ids'])
@@ -896,7 +896,7 @@ class AdaptiveGreedyContrastive(Decoder):
         if self.current_mode == "greedy":
             # Currently in greedy mode - check if we should switch to contrastive
             if self._detect_repetition():
-                print(f"Repetition detected! Switching to contrastive mode.")
+                logger.info(f"Repetition detected! Switching to contrastive mode.")
                 self.current_mode = "contrastive"
                 self.contrastive_tokens_count = 0
                 self.tokens_since_last_repetition = 0
@@ -904,7 +904,7 @@ class AdaptiveGreedyContrastive(Decoder):
         else:  # Currently in contrastive mode
             # Check if we should return to greedy
             if self._should_return_to_greedy():
-                print(f"Returning to greedy mode after {self.contrastive_tokens_count} contrastive tokens.")
+                logger.info(f"Returning to greedy mode after {self.contrastive_tokens_count} contrastive tokens.")
                 self.current_mode = "greedy"
                 self.contrastive_tokens_count = 0
     

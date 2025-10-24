@@ -174,7 +174,7 @@ class RNNModel(Model):
     processing and hidden state for context.
     
     Attributes:
-        model_name: Name of the model ("rnn")
+        model_type: Name of the model ("rnn")
         embedding_dim: Dimension of word embeddings
         hidden_dim: Dimension of hidden layers
         num_layers: Number of recurrent layers
@@ -183,7 +183,7 @@ class RNNModel(Model):
         vocab: Vocabulary from training
         device: Computing device (CPU/GPU)
     """
-    model_name = "rnn"
+    model_type = "rnn"
     
     def __init__(
         self,
@@ -197,7 +197,7 @@ class RNNModel(Model):
         tokenizer: Optional[Tokenizer] = None,
         tokenizer_type: Optional[str] = None,
         trained_tokenizer_name: Optional[str] = None,
-        trained_model_name: Optional[str] = None,
+        model_name: Optional[str] = None,
         dataset_name: Optional[str] = None
     ):
         """Initialize the RNN model.
@@ -213,14 +213,14 @@ class RNNModel(Model):
             tokenizer: Tokenizer instance
             tokenizer_type: Type of tokenizer to create
             trained_tokenizer_name: Name of pre-trained tokenizer
-            trained_model_name: Name of pre-trained model
+            model_name: Name of pre-trained model
             dataset_name: Name of dataset used for training
         """
         # Initialize parent class (sets up timer)
         super().__init__()
         
         # Set basic attributes first
-        self.trained_model_name = trained_model_name
+        self.model_name = model_name
         self.dataset_name = dataset_name
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         
@@ -229,7 +229,7 @@ class RNNModel(Model):
         self.vocab = set()
         
         # If this is a pre-trained model, load it and return early
-        if trained_model_name is not None:
+        if model_name is not None:
             # Set minimal attributes needed for loading
             self.embedding_dim = embedding_dim
             self.hidden_dim = hidden_dim
@@ -250,7 +250,7 @@ class RNNModel(Model):
             else:
                 self.tokenizer = tokenizer
                 
-            logger.info(f"Loaded pre-trained RNN model '{trained_model_name}' with "
+            logger.info(f"Loaded pre-trained RNN model '{model_name}' with "
                        f"embedding_dim={self.embedding_dim}, hidden_dim={self.hidden_dim}, "
                        f"num_layers={self.num_layers}, rnn_type={self.rnn_type}, device={self.device}")
             return
@@ -465,12 +465,12 @@ class RNNModel(Model):
         
         # Generate a trained model name following the pattern: model-hidden-dataset-tokenizer-rnntype-vocabsize
         tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
-        model.trained_model_name = f"{model.model_name}-{hidden_dim}-{dataset_name}-{tokenizer_name}-{rnn_type}-{vocab_size}"
+        model.model_name = f"{model.model_type}-{hidden_dim}-{dataset_name}-{tokenizer_name}-{rnn_type}-{vocab_size}"
         
         # Setup checkpoint directory and file
-        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_name / "checkpoints"
+        checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_type / "checkpoints"
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        checkpoint_path = checkpoint_dir / f"{model.trained_model_name}_latest.pt"
+        checkpoint_path = checkpoint_dir / f"{model.model_name}_latest.pt"
         
         # Variables for training
         start_epoch = 0
@@ -613,7 +613,7 @@ class RNNModel(Model):
         
         # Save the trained model
         model.save()
-        logger.info(f"Best model saved with name: {model.trained_model_name}")
+        logger.info(f"Best model saved with name: {model.model_name}")
         
         return model
     
@@ -709,13 +709,13 @@ class RNNModel(Model):
         to the appropriate directories.
         
         Raises:
-            ValueError: If trained_model_name is not set
+            ValueError: If model_name is not set
         """
-        if self.trained_model_name is None:
-            raise ValueError("Cannot save model without a trained_model_name")
+        if self.model_name is None:
+            raise ValueError("Cannot save model without a model_name")
         
         # Create directory structure for model storage
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
         model_dir.mkdir(parents=True, exist_ok=True)
         
         # Save complete model state (needed for full model reconstruction)
@@ -743,11 +743,11 @@ class RNNModel(Model):
         # Create lightweight configuration file for model discovery and AutoModel
         config_dir = Path(cfg.MODEL_PATH) / "config"
         config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = config_dir / f"{self.trained_model_name}.yaml"
+        config_path = config_dir / f"{self.model_name}.yaml"
         
         config = {
-            'model_type': self.model_name,
-            'trained_model_name': self.trained_model_name,
+            'model_type': self.model_type,
+            'model_name': self.model_name,
             'embedding_dim': self.embedding_dim,
             'hidden_dim': self.hidden_dim,
             'num_layers': self.num_layers,
@@ -774,13 +774,13 @@ class RNNModel(Model):
         and loads the trained weights.
         
         Raises:
-            ValueError: If trained_model_name is not set
+            ValueError: If model_name is not set
             FileNotFoundError: If model directory does not exist
         """
-        if self.trained_model_name is None:
-            raise ValueError("Cannot load model without a trained_model_name")
+        if self.model_name is None:
+            raise ValueError("Cannot load model without a model_name")
         
-        model_dir = Path(cfg.MODEL_PATH) / self.model_name / self.trained_model_name
+        model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
         
         if not model_dir.exists():
             raise FileNotFoundError(f"Model directory not found: {model_dir}")
@@ -848,7 +848,7 @@ class RNNModel(Model):
             seq_length=config.get("seq_length", DEFAULT_SEQ_LENGTH),
             tokenizer_type=config.get("tokenizer_type"),
             trained_tokenizer_name=config.get("trained_tokenizer_name"),
-            trained_model_name=config.get("trained_model_name"),
+            model_name=config.get("model_name"),
             dataset_name=config.get("dataset_name")
         )
     

@@ -34,33 +34,18 @@ class MemoryMappedNgramStorage:
     MAGIC_NUMBER = b'NGRAM002'  # Updated format identifier
     BATCH_SIZE = 50000    # Process n-grams in batches for better performance
     
-    def __init__(self, storage_path: Path, max_entries: int = 1_000_000, dataset_size_hint: int = 0):
+    def __init__(self, storage_path: Path, capacity: int = 1_000_000):
         """Initialize optimized memory-mapped storage.
         
         Args:
             storage_path: Path to the memory-mapped file
-            max_entries: Maximum number of n-grams this file can store
+            capacity: Maximum number of n-grams this file can store
             dataset_size_hint: Estimated number of tokens to optimize capacity
         """
         self.storage_path = Path(storage_path)
-        
-        # Dynamic capacity calculation based on dataset size
-        if dataset_size_hint > 0:
-            # For large datasets, use more conservative load factor
-            if dataset_size_hint > 100_000_000:  # >100M tokens
-                self.max_entries = max(max_entries, dataset_size_hint // 1)  # Very large buffer
-                logger.info(f"Large dataset detected ({dataset_size_hint:,} tokens), using aggressive capacity")
-            elif dataset_size_hint > 10_000_000:   # >10M tokens  
-                self.max_entries = max(max_entries, dataset_size_hint // 2)  # 50% load factor
-                logger.info(f"Medium dataset detected ({dataset_size_hint:,} tokens), using moderate capacity")
-            else:
-                self.max_entries = max(max_entries, dataset_size_hint)       # 100% load factor for small datasets
-                logger.info(f"Small dataset detected ({dataset_size_hint:,} tokens), using standard capacity")
-        else:
-            self.max_entries = max_entries
-            logger.info(f"No dataset size hint provided, using default capacity: {max_entries:,}")
+        self.max_entries = capacity
             
-        self.file_size = self.HEADER_SIZE + (self.max_entries * self.ENTRY_SIZE)
+        self.file_size = self.HEADER_SIZE + (int(self.max_entries) * self.ENTRY_SIZE)
         
         # Batch processing for better performance
         self._batch_buffer = []
@@ -78,11 +63,6 @@ class MemoryMappedNgramStorage:
         
         logger.info(f"Initialized optimized storage at {storage_path}")
         logger.info(f"Max entries: {self.max_entries:,}, File size: {self.file_size / 1024 / 1024:.1f}MB")
-        if dataset_size_hint > 0:
-            expected_load = (dataset_size_hint / self.max_entries * 100)
-            logger.info(f"Expected load factor: {expected_load:.1f}%")
-            if expected_load > 80:
-                logger.warning(f"High load factor expected - performance may degrade")
     
     def _initialize_file(self):
         """Create and pre-allocate the memory-mapped file if it doesn't exist."""
@@ -153,7 +133,7 @@ class MemoryMappedNgramStorage:
             
             # Verify capacity matches
             if self.max_entries != self.max_entries_stored:
-                logger.warning(f"Capacity mismatch: requested {self.max_entries:,}, file has {self.max_entries_stored:,}")
+                logger.warning(f"Capacity mismatch: requested {self.max_entries}, file has {self.max_entries_stored}")
                 self.max_entries = self.max_entries_stored
             
             logger.debug(f"Opened file with {self.current_entries:,} entries")

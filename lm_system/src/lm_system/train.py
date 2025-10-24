@@ -39,14 +39,12 @@ def ngram(dataset, tokenizer, n, storage_type):
     """Train the Ngram model.
     TODO: storage type should be chosen automatically based on data size
     """
-    tokenizer_obj = Tokenizer.from_pretrained(tokenizer)
-    trained_model = NgramModel.train(
+    NgramModel.train(
         dataset_name=dataset, 
-        tokenizer=tokenizer_obj, 
+        tokenizer_name=tokenizer, 
         n=n, 
         storage_type=storage_type
     )
-    print(f"Model trained successfully: {trained_model.trained_model_name}")
 
 
 @models.command()

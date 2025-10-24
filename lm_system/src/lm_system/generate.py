@@ -171,58 +171,6 @@ class TextGenerationPipeline():
             )
         
         return final_text
-    
-    def _generate_without_timing(self, prompt: str, generation_config: GenerationConfig, embeddings: Optional[torch.Tensor] = None) -> str:
-        """Original generation method without timing."""
-        prompt = self.preprocessor(prompt)
-        MODULE_LOG.info(prompt)
-        tokenized_text = self.model.tokenizer(prompt)
-        history = DecodingHistory(encodings=tokenized_text)
-
-        # Get smoothing parameters from generation config if available
-        smoothing_method = getattr(generation_config, 'smoothing_method', None)
-        smoothing_params = {}
-        if smoothing_method:
-            if smoothing_method == "laplace":
-                smoothing_params = {"alpha": generation_config.smoothing_alpha}
-            elif smoothing_method == "stupid_backoff":
-                smoothing_params = {"lambda": generation_config.smoothing_lambda}
-            elif smoothing_method == "good_turing":
-                smoothing_params = {"threshold": generation_config.smoothing_threshold}
-                
-        if generation_config.strategy == 'beam_search':
-            sampler = BeamSearch(
-                model=self.model, 
-                generation_config=generation_config)
-        elif generation_config.strategy == 'contrastive':
-            history.init_embeddings(self.model.tokenizer)
-            sampler = ContrastiveSearch(
-                model=self.model, 
-                generation_config=generation_config)
-        elif generation_config.strategy == 'hybrid':
-            sampler = AdaptiveGreedyContrastive(
-                repetition_window=generation_config.repetition_window,
-                repetition_threshold=generation_config.repetition_threshold,
-                contrastive_duration=generation_config.contrastive_duration,
-                return_patience=generation_config.return_patience,
-                alpha=generation_config.alpha,
-                history_size=generation_config.history_size,
-                embeddings=embeddings
-            )
-        elif generation_config.strategy == 'ancestral':
-            MODULE_LOG.info("ancestral sampling")
-            sampler = AncestralSampling(
-                model=self.model, 
-                generation_config=generation_config)
-        else:
-            sampler = GreedySampling(
-                model=self.model, 
-                generation_config=generation_config
-            )
-        
-        output: DecodingHistory = sampler(history)
-        out_tokens = self.model.tokenizer.decode(output.encodings["input_ids"][0])
-        return " ".join(out_tokens)
         
     async def generate_tokens(self, 
                        prompt: str, 
@@ -301,18 +249,15 @@ class TextGenerationPipeline():
             # Get logits for next token
             with torch.no_grad():
                 # Check if this is an NGramModel that can use smoothing parameters
-                if hasattr(self.model, 'smoothing_method'):
-                    # Pass smoothing parameters from generation config to model
-                    smoothing_method = getattr(generation_config, 'smoothing_method', None)
-                    smoothing_params = getattr(generation_config, 'smoothing_params', {})
-                    outputs = self.model(history.encodings['input_ids'], 
-                                       smoothing_method=smoothing_method,
-                                       smoothing_params=smoothing_params)
-                else:
-                    # For other models (FFNN, RNN, etc.) that don't use smoothing
-                    outputs = self.model(history.encodings['input_ids'])
+                smoothing_method = getattr(generation_config, 'smoothing_method', None)
+                smoothing_params = getattr(generation_config, 'smoothing_params', {})
+                outputs = self.model(
+                    history.encodings['input_ids'], 
+                    smoothing_method=smoothing_method,
+                    smoothing_params=smoothing_params)
 
             # Handle different output formats
+            # TODO use only one format: [batch, vocab]
             if len(outputs.shape) == 3:  # [batch, seq_len, vocab]
                 next_token_logits = outputs[0, -1, :]
             else:  # [batch, vocab]

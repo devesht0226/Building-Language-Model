@@ -67,15 +67,14 @@ class Tokenizer(ABC):
         """ Load the tokenizer with the provided name. 
         """
         try:
-            config_file = TOKENIZER_PATH / "config" / f"{tokenizer_name}.yaml"
+            config_file = cfg.TOKENIZER_CONFIG_PATH / f"{tokenizer_name}.yaml"
             config = yaml.load(open(config_file), yaml.Loader)
         except FileNotFoundError as e:
             logger.error(f"Config file for {tokenizer_name} not found: {e}")
             raise ValueError(f"No registered tokenizer with the name {tokenizer_name}")
         
-        for tok in cls.__subclasses__():
-            if config["tokenizer_type"] == tok.tokenizer_type: 
-                return tok(**config)
+        tok_class = cls.get(config.get("tokenizer_type"))        
+        return tok_class(**config)
 
     @classmethod
     def get(cls, tokenizer_type) -> type:
@@ -237,6 +236,7 @@ class WhitespaceTokenizer(Tokenizer):
         ds = Dataset.get(dataset)
         
         # Initialize unified preprocessor to ensure vocabulary includes special tokens
+        # TODO the training datasets should be preprocessed before using them for training
         unified_preprocessor = Preprocessor.get("unified")
         logger.info(f"Using UnifiedPreprocessor for tokenizer training on dataset '{dataset}'")
 

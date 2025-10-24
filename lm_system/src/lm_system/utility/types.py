@@ -1,6 +1,8 @@
 from enum import Enum
 import re
 
+EPSILON = 1e-10
+
 SpecialTokens = Enum('SpecialTokens', [
     ('UNK', "[UNK]"),
     ('BOS', "[BOS]"),
