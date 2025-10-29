@@ -31,19 +31,33 @@
 ### TODOs
 
 -[x] Setup Git and clone the repository
--[ ] poetry and run the software
--[ ] VPN and SSH
--[ ] Connect to Lab PC
--[ ] Discord
+-[x] poetry and run the software
+-[x] VPN and SSH
+-[x] Connect to Lab PC
+-[x] Discord
 
 # Week 44
 
 ### NOTES
 
+Absences: Ali Hyder
+
 ### TODOs 
--[ ] Run the server, do requests via command line
--[ ] Presentation datasets and preprocessing: Overview over the implementation, status of the tests
--[ ] Presentation data loading and model training: Overview over the implementation, status of the tests
--[ ] Presentation tokenizers: Overview over the implementation, status of the tests
--[ ] Presentation API and generation (excluding decoding): Overview over the implementation, status of the tests
--[ ] Presentation decoding: Overview over the implementation, status of the tests
+- [x] Run the server, do requests via command line
+- [ ] Presentation datasets and preprocessing: Overview over the implementation, status of the tests
+- [ ] Presentation data loading and model training: Overview over the implementation, status of the tests
+- [x] Presentation tokenizers: Overview over the implementation, status of the tests
+- [x] Presentation API and generation (excluding decoding): Overview over the implementation, status of the tests
+- [ ] Presentation decoding: Overview over the implementation, status of the tests
+
+
+# Week 45
+
+### NOTES
+
+
+### TODOs 
+- [ ] Run the training script, train a tokenizer and a model
+- [ ] Presentation datasets and preprocessing: Overview over the implementation, status of the tests
+- [ ] Presentation data loading and model training: Overview over the implementation, status of the tests
+- [ ] Presentation decoding: Overview over the implementation, status of the tests
