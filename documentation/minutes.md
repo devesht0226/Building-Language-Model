@@ -58,6 +58,16 @@ Absences: Ali Hyder
 
 ### TODOs 
 - [ ] Run the training script, train a tokenizer and a model
-- [ ] Presentation datasets and preprocessing: Overview over the implementation, status of the tests
-- [ ] Presentation data loading and model training: Overview over the implementation, status of the tests
-- [ ] Presentation decoding: Overview over the implementation, status of the tests
+- [x] Presentation datasets and preprocessing: Overview over the implementation, status of the tests
+- [x] Presentation data loading and model training: Overview over the implementation, status of the tests
+- [x] Presentation decoding: Overview over the implementation, status of the tests
+
+
+# Week 46
+
+### NOTES
+
+
+### TODOs 
+- [ ] Run the training script, train a tokenizer and a model
+- [ ] Choose issues
