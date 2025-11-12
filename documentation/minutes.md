@@ -69,5 +69,24 @@ Absences: Ali Hyder
 
 
 ### TODOs 
-- [ ] Run the training script, train a tokenizer and a model
-- [ ] Choose issues
+- [x] Run the training script, train a tokenizer and a model
+- [ ] Setup: minimal examples
+- [ ] Performance Profiling
+- [ ] Datasets: Store preprocessed datasets
+- [ ] Datasets: Only use Streaming Dataset
+- [ ] Datasets: Load large datasets in chunks
+- [ ] Tokenizers: Implement WordPiece
+
+
+# Week 47
+
+### NOTES
+
+
+### TODOs 
+- [x] Setup: minimal examples -> extract, make pull request
+- [ ] Performance Profiling -> make sure implementation works
+- [ ] Datasets: Store preprocessed datasets -> just store preprocessed versions, add to dataset child class
+- [ ] Datasets: Only use Streaming Dataset (make the dataset child classes into torch.Datasets)
+- [ ] Datasets: Load large datasets in chunks
+- [ ] Tokenizers: Implement WordPiece
