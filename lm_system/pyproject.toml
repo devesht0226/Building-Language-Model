@@ -20,6 +20,7 @@ fastapi = {extras = ["standard"], version = "^0.115.14"}
 fasttext = "^0.9.3"
 torch = "^2.7.1"
 psutil = "^7.1.0"
+lorem-text = "^3.0"
 
 
 [build-system]

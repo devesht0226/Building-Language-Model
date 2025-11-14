@@ -66,7 +66,7 @@ def ffnn(dataset, tokenizer, context_size, activation, checkpoint_interval, resu
         checkpoint_interval=checkpoint_interval,
         resume_from_checkpoint=resume
     )
-    print(f"Model trained successfully: {trained_model.trained_model_name}")
+    print(f"Model trained successfully: {trained_model.model_name}")
 
 
 @models.command()
