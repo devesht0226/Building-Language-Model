@@ -2,15 +2,54 @@ from pathlib import Path
 import yaml
 import logging
 import sys
+from lorem_text import lorem
 
 settings = yaml.load(open(Path(__file__).parent / "settings.yaml"), yaml.Loader)
 
-BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[3]))
+# BASE_PATH = Path(settings.get('base_path', Path(__file__).parents[3]))
+# ----------------------------------------------------------------------
+# Determine whether Ceph (lab) path exists; else use local path
+# ----------------------------------------------------------------------
+configured_base = Path(settings.get("base_path", "")).expanduser()
+configured_data = Path(settings.get("data_path", "")).expanduser()
+
+if (
+    configured_base.is_absolute()
+    and configured_data.is_absolute()
+    and configured_base.exists()
+    and configured_data.exists()
+):
+    BASE_PATH = configured_base
+    DATA_PATH = configured_data
+else:
+    # Auto-detecting project root
+    current_file = Path(__file__).resolve()
+    for parent in current_file.parents:
+        # Look specifically for your known project folder name
+        if parent.name == "project-lm-ss25":
+            BASE_PATH = parent
+            break
+    else:
+        # fallback if the folder name changes in future
+        BASE_PATH = current_file.parents[3]
+
+    DATA_PATH = BASE_PATH / "datasets"
+    
+
+# Ensuring local folders exist BEFORE anything else
+DATA_PATH.mkdir(parents=True, exist_ok=True)
+
+# Auto-generating lorem dataset if DATA_PATH is empty
+if not any(DATA_PATH.iterdir()):
+    lorem_dir = DATA_PATH / "loremipsum"
+    lorem_dir.mkdir(parents=True, exist_ok=True)
+    sample_file = lorem_dir / "lorem-ipsum.txt"
+    sentences = [lorem.sentence() for _ in range(1000)]
+    with open(sample_file, "w", encoding="utf-8") as f:
+        f.write("\n".join(sentences))
 
 # This directory should contain one directory for every dataset, and nothing else
-DATA_PATH = Path(settings.get('data_path', Path(__file__).parents[3] / "datasets"))
-DATA_PATH.mkdir(exist_ok=True, parents=True)
-RESOURCE_PATH = Path(settings.get('base_path', Path(__file__).parents[3])) / "resources"
+RESOURCE_PATH = BASE_PATH / "resources"
 RESOURCE_PATH.mkdir(exist_ok=True, parents=True)
 FASTTEXT_MODEL = settings.get('fasttext', 'cc.en.300.bin')
 
