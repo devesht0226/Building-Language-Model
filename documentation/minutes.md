@@ -97,6 +97,20 @@ Absent: Ali Hyder (not excused)
 
 ### NOTES
 
+Absent: Satya, Ramprabhu
+
+### TODOs 
+- [ ] Performance Profiling -> implement the make profiling script, implement cli generation, test which output format is useful, try bigger dataset, try bytepair and model training
+- [ ] Datasets: Store preprocessed datasets, preprocessing specific to dataset, save as chunks (i.e. paragraphs with minimal length)
+- [ ] Datasets: Only use Streaming Dataset (make the dataset child classes into torch.Datasets)
+- [ ] Datasets: Load large datasets in chunks
+- [ ] Tokenizers: Implement WordPiece
+
+
+# Week 49
+
+### NOTES
+
 ### TODOs 
 - [ ] Performance Profiling -> implement the make profiling script, implement cli generation, test which output format is useful, try bigger dataset, try bytepair and model training
 - [ ] Datasets: Store preprocessed datasets, preprocessing specific to dataset, save as chunks (i.e. paragraphs with minimal length)
