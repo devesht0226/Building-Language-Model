@@ -112,8 +112,20 @@ Absent: Satya, Ramprabhu
 ### NOTES
 
 ### TODOs 
-- [ ] Performance Profiling -> implement the make profiling script, implement cli generation, test which output format is useful, try bigger dataset, try bytepair and model training
-- [ ] Datasets: Store preprocessed datasets, preprocessing specific to dataset, save as chunks (i.e. paragraphs with minimal length)
-- [ ] Datasets: Only use Streaming Dataset (make the dataset child classes into torch.Datasets)
+- [x] Performance Profiling -> implement the make profiling script, implement cli generation, test which output format is useful, try bigger dataset, try bytepair and model training
+- [x] Datasets: Store preprocessed datasets, preprocessing specific to dataset, save as chunks (i.e. paragraphs with minimal length)
+- [x] Datasets: Only use Streaming Dataset (make the dataset child classes into torch.Datasets)
+- [x] Datasets: Load large datasets in chunks
+- [x] Tokenizers: Implement WordPiece
+
+
+# Week 50
+
+### NOTES
+
+### TODOs 
+- [ ] Performance Profiling: investigate memory issues. Maybe a different profiler is a good idea for CPU only tasks?
+- [ ] Datasets: Store preprocessed datasets: paragraph length, one paragraph per line, finish 
+- [ ] Datasets: Streaming Dataset: truncation and padding as parameters. If tuncation is set, crop the prefix (input_sequence) to the provided length
 - [ ] Datasets: Load large datasets in chunks
-- [ ] Tokenizers: Implement WordPiece
+- [ ] Tokenizers: Implement WordPiece -> merge rules, check freqency of tokens in the vocabulary
