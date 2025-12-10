@@ -123,9 +123,21 @@ Absent: Satya, Ramprabhu
 
 ### NOTES
 
+Absent: Ali
+
 ### TODOs 
-- [ ] Performance Profiling: investigate memory issues. Maybe a different profiler is a good idea for CPU only tasks?
-- [ ] Datasets: Store preprocessed datasets: paragraph length, one paragraph per line, finish 
-- [ ] Datasets: Streaming Dataset: truncation and padding as parameters. If tuncation is set, crop the prefix (input_sequence) to the provided length
+- [x] Performance Profiling: investigate memory issues. Maybe a different profiler is a good idea for CPU only tasks?
+- [x] Datasets: Store preprocessed datasets: paragraph length, one paragraph per line 
+- [x] Datasets: Streaming Dataset: truncation and padding as parameters. If truncation is set, crop the prefix (input_sequence) to the provided length
 - [ ] Datasets: Load large datasets in chunks
-- [ ] Tokenizers: Implement WordPiece -> merge rules, check freqency of tokens in the vocabulary
+- [ ] Tokenizers: Implement WordPiece -> merge rules, check frequency of tokens in the vocabulary
+
+# Week 51
+
+### NOTES
+
+### TODOs 
+- [ ] Performance Profiling: compare profiles. Find the memory lead with the mmap implementation.
+- [ ] Datasets: Store preprocessed datasets: paragraph length requirements. Preprocess wikipedia. 
+- [ ] Tokenizers: Implement WordPiece -> merge rules, check frequency of tokens in the vocabulary
+- [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
