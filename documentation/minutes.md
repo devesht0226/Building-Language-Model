@@ -134,10 +134,23 @@ Absent: Ali
 
 # Week 51
 
+
 ### NOTES
 
 ### TODOs 
 - [ ] Performance Profiling: compare profiles. Find the memory lead with the mmap implementation.
 - [ ] Datasets: Store preprocessed datasets: paragraph length requirements. Preprocess wikipedia. 
+- [ ] Tokenizers: Implement WordPiece -> merge rules, check frequency of tokens in the vocabulary
+- [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
+
+
+# Week 2
+
+
+### NOTES
+
+### TODOs 
+- [ ] Performance Profiling: Find the memory leak with the mmap implementation in isolation, investigate hash function collisions.
+- [ ] Datasets: Store preprocessed datasets: Preprocess wikipedia and gutenberg. Fix sentence boundary splitting 
 - [ ] Tokenizers: Implement WordPiece -> merge rules, check frequency of tokens in the vocabulary
 - [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
