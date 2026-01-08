@@ -146,11 +146,23 @@ Absent: Ali
 
 # Week 2
 
-
 ### NOTES
+
+Absent: Ramprabhu Ravichandran
 
 ### TODOs 
 - [ ] Performance Profiling: Find the memory leak with the mmap implementation in isolation, investigate hash function collisions.
 - [ ] Datasets: Store preprocessed datasets: Preprocess wikipedia and gutenberg. Fix sentence boundary splitting 
 - [ ] Tokenizers: Implement WordPiece -> merge rules, check frequency of tokens in the vocabulary
+- [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
+
+
+# Week 3
+
+### NOTES
+
+### TODOs 
+- [ ] Performance Profiling: Find the memory leak with the mmap implementation in isolation, investigate hash function collisions.
+- [ ] Datasets: Download FineWiki from Huggingface. How to generate newlines? Guttenberg preprocessing. Consider scraping a more recent copy, see https://www.gutenberg.org/policy/robot_access.html https://www.scrapy.org/
+- [ ] Tokenizers: Tests, Training on large dataset, unigram
 - [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
