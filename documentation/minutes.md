@@ -161,8 +161,27 @@ Absent: Ramprabhu Ravichandran
 
 ### NOTES
 
+Absent: Ali
+- https://aclanthology.org/P18-1007.pdf
+
 ### TODOs 
-- [ ] Performance Profiling: Find the memory leak with the mmap implementation in isolation, investigate hash function collisions.
-- [ ] Datasets: Download FineWiki from Huggingface. How to generate newlines? Guttenberg preprocessing. Consider scraping a more recent copy, see https://www.gutenberg.org/policy/robot_access.html https://www.scrapy.org/
+- [x] Performance Profiling: Find the memory leak with the mmap implementation in isolation, investigate hash function collisions.
+- [x] Datasets: Download FineWiki from Huggingface. How to generate newlines? Guttenberg preprocessing. Consider scraping a more recent copy, see https://www.gutenberg.org/policy/robot_access.html https://www.scrapy.org/
 - [ ] Tokenizers: Tests, Training on large dataset, unigram
 - [ ] Datasets: Streaming Dataset: the streaming dataset should yield the training pairs (prefix, target) instead of a text segment.
+
+
+# Week 4
+
+### NOTES
+Possible alternatives for current mmap implementation. 
+- https://redis.io/docs/latest/develop/clients/redis-py/connect/
+- https://arrow.apache.org/docs/python/index.html
+- https://github.com/allenai/oocmap
+- Google for alternatives
+
+### TODOs 
+- [ ] NgramLM using Storage. Should work like a python dictionary.
+- [ ] Tokenizers: Tests, Training on large dataset, unigram
+- [ ] Datasets: Guttenberg and Finewiki preprocessing. Try to train some models on the preprocessed data. 
+- [ ] Datasets: Test cases, look into RNN implementation
