@@ -181,7 +181,18 @@ Possible alternatives for current mmap implementation.
 - Google for alternatives
 
 ### TODOs 
-- [ ] NgramLM using Storage. Should work like a python dictionary.
-- [ ] Tokenizers: Tests, Training on large dataset, unigram
+- [x] NgramLM using Storage. Should work like a python dictionary.
+- [x] Tokenizers: Tests, Training on large dataset, unigram
 - [ ] Datasets: Guttenberg and Finewiki preprocessing. Try to train some models on the preprocessed data. 
+- [ ] Datasets: Test cases, look into RNN implementation
+
+
+# Week 5
+
+### NOTES
+
+### TODOs 
+- [ ] NgramLM using Storage. Test Cases.
+- [ ] Tokenizers: Larger Datasets. Tests
+- [ ] Datasets: Copy Gutenberg and finewiki raw files to ceph project repository. Prepare to show the differences between preprocessed and raw text. Try to train some models on the preprocessed data. 
 - [ ] Datasets: Test cases, look into RNN implementation
