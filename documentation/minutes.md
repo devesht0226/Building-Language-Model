@@ -189,10 +189,23 @@ Possible alternatives for current mmap implementation.
 
 # Week 5
 
+Absent: Ali, Devesh
+
 ### NOTES
 
 ### TODOs 
-- [ ] NgramLM using Storage. Test Cases.
-- [ ] Tokenizers: Larger Datasets. Tests
+- [x] NgramLM using Storage. Test Cases.
+- [x] Tokenizers: Larger Datasets. Tests
 - [ ] Datasets: Copy Gutenberg and finewiki raw files to ceph project repository. Prepare to show the differences between preprocessed and raw text. Try to train some models on the preprocessed data. 
 - [ ] Datasets: Test cases, look into RNN implementation
+
+
+# Week 6
+
+### NOTES
+
+### TODOs 
+- [x] NgramLM using Storage -> Train model with a large dataset (20GB +)
+- [ ] Datasets Test cases -> Remove redundancy, more minimal tests. Think of a more realistic test dataset: different n-gram counts from 1. EOS and BOS special tokens. 
+- [ ] Adapt Ngram tests to the FFNN
+- [ ] Revise StreamingDataset implementation
