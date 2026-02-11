@@ -203,8 +203,21 @@ Absent: Ali, Devesh
 # Week 6
 
 ### NOTES
+Absent: Ali, Satya, Devesh 
 
 ### TODOs 
+- [ ] NgramLM using Storage -> Train model with a large dataset (20GB +)
+- [ ] Datasets Test cases -> Remove redundancy, more minimal tests. Think of a more realistic test dataset: different n-gram counts from 1. EOS and BOS special tokens. 
+- [ ] Adapt Ngram tests to the FFNN
+- [ ] Revise StreamingDataset implementation
+
+
+# Week 7
+
+### NOTES
+
+### TODOs 
+- [ ] Finalize and merge all of the individual codes to main. 
 - [x] NgramLM using Storage -> Train model with a large dataset (20GB +)
 - [ ] Datasets Test cases -> Remove redundancy, more minimal tests. Think of a more realistic test dataset: different n-gram counts from 1. EOS and BOS special tokens. 
 - [ ] Adapt Ngram tests to the FFNN
