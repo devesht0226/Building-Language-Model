@@ -24,8 +24,13 @@ from lm_system.processing.tokenizer import BatchEncoding
 from lm_system.models import Model
 from lm_system.processing.tokenizer import Tokenizer
 from dataclasses import dataclass
-import fasttext
-import fasttext.util
+try:
+    import fasttext
+    import fasttext.util
+    FASTTEXT_AVAILABLE = True
+except ImportError:
+    FASTTEXT_AVAILABLE = False
+    fasttext = None
 import lm_system.settings as cfg
 
 
@@ -100,6 +105,12 @@ class DecodingHistory():
         """ get embeddings for the history and for the complete vocabulary """
         self.tokenizer = tokenizer
         self.uses_embedding = True
+        if not FASTTEXT_AVAILABLE:
+            logger.warning("fasttext not available, contrastive decoding will not work")
+            self.ft = None
+            self.embeddings = None
+            self.vocabulary_emb = None
+            return
         fasttext.util.download_model('en', if_exists='ignore')
         self.ft = fasttext.load_model(cfg.FASTTEXT_MODEL)
         
@@ -114,6 +125,8 @@ class DecodingHistory():
              for _token in tokenizer.vocab]))
     
     def get_embedding(self, token_id: torch.Tensor | None = None, token: str | None = None):
+        if not FASTTEXT_AVAILABLE or self.ft is None:
+            raise RuntimeError("fasttext not available for embeddings")
         if token:
             embedding = torch.reshape(
                 torch.tensor(self.ft.get_word_vector(token)), (1, -1))
