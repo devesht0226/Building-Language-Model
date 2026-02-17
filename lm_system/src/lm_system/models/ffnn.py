@@ -35,7 +35,11 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
+<<<<<<< HEAD
 from lm_system.processing.dataset import Dataset, StreamingDataset
+=======
+from lm_system.processing.dataset import Dataset, data_preparation, StreamingDataset
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.utility.types import SpecialTokens
@@ -56,7 +60,11 @@ DEFAULT_EPOCHS = 5
 DEFAULT_MAX_VOCAB_SIZE = 50000
 
 
+<<<<<<< HEAD
 # FFNN uses StreamingDataset directly from dataset.py
+=======
+# FFNNDataset is now implemented in dataset.py as StreamingDataset with mode="ffnn" (Issue #6: ChunkedDataset removed)
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 class FFNNNetwork(nn.Module):
@@ -457,6 +465,7 @@ class FFNNModel(Model):
 
         train_stream = StreamingDataset(
             dataset_name=dataset_name,
+<<<<<<< HEAD
             tokenizer=tokenizer,
             split="train",
             train_ratio=train_ratio,
@@ -484,6 +493,50 @@ class FFNNModel(Model):
         # Wrap in DataLoaders for efficient batching
         train_loader = DataLoader(train_stream, batch_size=batch_size, shuffle=False)
         val_loader = DataLoader(val_stream, batch_size=batch_size, shuffle=False)
+=======
+            tokenizer=tokenizer, 
+            model_type="ffnn",
+            context_size=context_size,
+            batch_size=batch_size,
+            max_vocab_size=max_vocab_size,
+            chunk_size=chunk_size,
+            split='train',
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed
+        )
+        
+        # Store vocabulary
+        model.vocab = vocab        
+        
+        # Prepare validation data (using same vocabulary) - only if val_ratio > 0
+        if val_ratio > 0:
+            try:
+                val_loader, _, _ = data_preparation(
+                    dataset_name=dataset_name,
+                    tokenizer=tokenizer, 
+                    model_type="ffnn",
+                    context_size=context_size,
+                    batch_size=batch_size,
+                    max_vocab_size=max_vocab_size,
+                    chunk_size=chunk_size,
+                    split='val',
+                    train_ratio=train_ratio,
+                    val_ratio=val_ratio,
+                    seed=seed,
+                    vocab=vocab  # Use same vocab as training
+                )
+            except ValueError as e:
+                if "num_samples=0" in str(e):
+                    logger.warning(f"No validation data available (val_ratio={val_ratio}), using training data for validation")
+                    val_loader = train_loader
+                else:
+                    raise e
+        else:
+            # For small datasets with no validation data, use training data for validation
+            logger.warning(f"No validation data available (val_ratio={val_ratio}), using training data for validation")
+            val_loader = train_loader
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
         
         # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
         tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
@@ -551,7 +604,11 @@ class FFNNModel(Model):
             # Training phase
             model.network.train()
             epoch_loss = 0
+<<<<<<< HEAD
             num_batches = 0
+=======
+            num_batches = 0  # Count batches as we iterate (IterableDataset doesn't support len())
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
             
             for batch_idx, (contexts, targets) in enumerate(train_loader):
                 contexts = contexts.to(model.device)

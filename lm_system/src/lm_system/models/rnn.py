@@ -35,7 +35,11 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
+<<<<<<< HEAD
 from lm_system.processing.dataset import Dataset, StreamingDataset
+=======
+from lm_system.processing.dataset import Dataset, data_preparation, StreamingDataset
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.utility.types import SpecialTokens
@@ -57,7 +61,11 @@ DEFAULT_MAX_VOCAB_SIZE = 50000
 DEFAULT_RNN_TYPE = "gru"  # Options: "gru", "lstm", "simple"
 
 
+<<<<<<< HEAD
 # RNN uses StreamingDataset directly from dataset.py
+=======
+# RNNDataset is now implemented in dataset.py as StreamingDataset with mode="rnn" (Issue #6: ChunkedDataset removed)
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 class RNNNetwork(nn.Module):
@@ -548,7 +556,11 @@ class RNNModel(Model):
             # Training phase
             model.network.train()
             epoch_loss = 0
+<<<<<<< HEAD
             num_batches = 0
+=======
+            num_batches = 0  # Count batches as we iterate (IterableDataset doesn't support len())
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
             
             for batch_idx, (input_seq, target_seq) in enumerate(train_loader):
                 input_seq = input_seq.to(model.device)

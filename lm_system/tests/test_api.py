@@ -33,12 +33,12 @@ def test_read_generate():
     response = client.post(
         "/generate/",
         json={"generate": {
-                "trained_model_name": "ngram-3-harry-potter-whitespace-laplace-11844",
-                "prompt": "Test test"
+                "trained_model_name": "ngram-2-shakespeare-whitespace-shakespeare-986-laplace-986-mmap",
+                "prompt": "To be or not"
             },
             "generation_config": {
-                "max_length": 30,
-                "temperature": 1
+                "max_length": 20,
+                "min_length": 5
             }},
     )
     assert response.status_code == 200

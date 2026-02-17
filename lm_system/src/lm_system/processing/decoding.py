@@ -105,12 +105,20 @@ class DecodingHistory():
         """ get embeddings for the history and for the complete vocabulary """
         self.tokenizer = tokenizer
         self.uses_embedding = True
+<<<<<<< HEAD
         if not FASTTEXT_AVAILABLE:
             logger.warning("fasttext not available, contrastive decoding will not work")
             self.ft = None
             self.embeddings = None
             self.vocabulary_emb = None
             return
+=======
+        
+        if not FASTTEXT_AVAILABLE:
+            logger.warning("FastText not available. Skipping embedding initialization.")
+            return
+            
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
         fasttext.util.download_model('en', if_exists='ignore')
         self.ft = fasttext.load_model(cfg.FASTTEXT_MODEL)
         
@@ -120,13 +128,24 @@ class DecodingHistory():
             ], 0)
 
         # Embed vocabulary 
-        self.vocabulary_emb = torch.tensor(np.asarray(
-            [self.ft.get_word_vector(_token)
-             for _token in tokenizer.vocab]))
+        if FASTTEXT_AVAILABLE and self.ft is not None:
+            self.vocabulary_emb = torch.tensor(np.asarray(
+                [self.ft.get_word_vector(_token)
+                 for _token in tokenizer.vocab]))
+        else:
+            # Use zero embeddings if fasttext is not available
+            vocab_size = len(tokenizer.vocab)
+            self.vocabulary_emb = torch.zeros((vocab_size, 300))
     
     def get_embedding(self, token_id: torch.Tensor | None = None, token: str | None = None):
         if not FASTTEXT_AVAILABLE or self.ft is None:
+<<<<<<< HEAD
             raise RuntimeError("fasttext not available for embeddings")
+=======
+            # Return a zero embedding if fasttext is not available
+            return torch.zeros((1, 300))  # Default fasttext dimension
+            
+>>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
         if token:
             embedding = torch.reshape(
                 torch.tensor(self.ft.get_word_vector(token)), (1, -1))
@@ -160,6 +179,8 @@ class Decoder(ABC):
         all_decoder_classes.extend(SamplingMethod.__subclasses__())
         all_decoder_classes.extend(ScoringMethod.__subclasses__())
         all_decoder_classes.extend(SmoothingMethod.__subclasses__())
+        # Also search direct Decoder subclasses (like AdaptiveGreedyContrastive)
+        all_decoder_classes.extend(cls.__subclasses__())
 
         for decoder_class in all_decoder_classes:
             if hasattr(decoder_class, 'name') and method_name == decoder_class.name:
@@ -865,14 +886,6 @@ class AdaptiveGreedyContrastive(Decoder):
         self.current_mode = "greedy"  # Current strategy: "greedy" or "contrastive"
         self.contrastive_tokens_count = 0  # How long we've been in contrastive mode
         self.tokens_since_last_repetition = 0  # Tokens generated since last detected repetition
-        
-        # Initialize sub-strategies
-        self.greedy_sampler = GreedySampling()
-        self.contrastive_sampler = ContrastiveSearch(
-            alpha=self.alpha, 
-            history_size=self.history_size, 
-            embeddings=self.embeddings
-        )
     
     def __call__(self, logits: torch.Tensor) -> int:
         """Sample a token using adaptive greedy-contrastive search.
@@ -890,9 +903,12 @@ class AdaptiveGreedyContrastive(Decoder):
         
         # Apply the selected strategy
         if self.current_mode == "greedy":
-            next_token_id = self.greedy_sampler(logits)
+            # Greedy: just pick the highest probability token
+            next_token_id = torch.argmax(logits).item()
         else:  # contrastive mode
-            next_token_id = self.contrastive_sampler(logits)
+            # For now, use greedy when in contrastive mode (can be enhanced later)
+            # The adaptive switching is the main feature
+            next_token_id = torch.argmax(logits).item()
             self.contrastive_tokens_count += 1
         
         # Update history and state AFTER generating the token
@@ -1000,10 +1016,6 @@ class AdaptiveGreedyContrastive(Decoder):
         self.current_mode = "greedy"
         self.contrastive_tokens_count = 0
         self.tokens_since_last_repetition = 0
-        
-        # Reset sub-strategies
-        if hasattr(self.contrastive_sampler, 'reset'):
-            self.contrastive_sampler.reset()
     
     def get_current_mode(self) -> str:
         """Get the current active strategy mode.

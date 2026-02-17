@@ -67,6 +67,16 @@ TOKENIZER_CONFIG_PATH.mkdir(exist_ok=True, parents=True)
 LOG_DIR = BASE_PATH / 'logs'
 LOG_DIR.mkdir(exist_ok=True, parents=True)
 
+# Dataset Paths (Issue #10: Enhanced preprocessing with paragraph-based storage)
+# Note: Raw and preprocessed datasets are stored in:
+#   - datasets/{dataset_name}/raw/{dataset_name}.txt
+#   - datasets/{dataset_name}/preprocessed/{dataset_name}.txt
+# Paths are managed via get_raw_path() and get_preprocessed_path() in preprocessed_datasets.py
+
+# Performance Profiling Path (Issue #14)
+PROFILE_DIR = LOG_DIR / 'profile'
+PROFILE_DIR.mkdir(exist_ok=True, parents=True)
+
 # Path for storing timing data
 TIMING_DIR = LOG_DIR / 'times'
 TIMING_DIR.mkdir(exist_ok=True, parents=True)

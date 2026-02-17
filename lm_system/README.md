@@ -33,6 +33,35 @@ Dependencies are managed via poetry, see the documentation for installation note
 
 - To run the test, go to `./tests` and run `pytest`
 
+#### Test Coverage (Issue #13)
+
+Test coverage is configured using `pytest-cov`. To run tests with coverage:
+
+**Windows:**
+```bash
+run_coverage.bat
+```
+
+**Linux/Mac:**
+```bash
+chmod +x run_coverage.sh
+./run_coverage.sh
+```
+
+**Manual:**
+```bash
+pytest --cov=src --cov-report=html --cov-report=term-missing
+```
+
+**View Coverage Report:**
+- HTML Report: Open `htmlcov/index.html` in your browser
+- Terminal Report: Shown after running tests
+
+**Coverage Configuration:**
+- Coverage settings are in `pyproject.toml` under `[tool.coverage.*]`
+- Source code: `src/`
+- Excluded: tests, venv, generated files, cache files
+
 ### Build container (i.e. for Slurm)
 
 From this directory (`/lm_system`), run:

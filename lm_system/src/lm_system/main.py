@@ -49,14 +49,34 @@ app.add_middleware(
 )
 
 
+class GenerateRequest(BaseModel):
+    """Request model for text generation."""
+    trained_model_name: str
+    prompt: str
+
+class GenerationConfigRequest(BaseModel):
+    """Configuration model for text generation parameters."""
+    max_length: int = 20
+    min_length: int = 0
+    strategy: str = "greedy"
+    temperature: float = 1.0
+    k: int = 50
+    p: float = 0.9
+    num_beams: int = 2
+
+class GenerateRequestBody(BaseModel):
+    """Complete request body for text generation."""
+    generate: GenerateRequest
+    generation_config: GenerationConfigRequest = GenerationConfigRequest()
+
 class GenerationRequest(BaseModel):
     """Configuration model for text generation parameters."""
     trained_model_name: str = ""
     prompt: str = ""
 
 
-@app.post("/generate")
-async def generate(generate: GenerationRequest, generation_config: GenerationConfig):
+@app.post("/generate", response_model=Dict[str, str])
+async def generate(request: GenerateRequestBody):
     """Generate text based on the provided configuration and prompt.
     
     This endpoint loads a pre-trained language model and generates text continuation
@@ -66,14 +86,31 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
     :rtype: Dict[str, str]
     :raises HTTPException: If model config not found (400) or generation fails (500)
     """
-    trained_model_name = generate.trained_model_name
-    prompt = generate.prompt
     try:
+        # Extract data from the structured request
+        trained_model_name = request.generate.trained_model_name
+        prompt = request.generate.prompt
+        
+        if not trained_model_name:
+            raise ValueError("trained_model_name is required")
+        if not prompt:
+            raise ValueError("prompt is required")
+            
         logger.debug(f"Generating with '{trained_model_name}'")
         
-        pipeline = TextGenerationPipeline(
-            trained_model_name, 
-        )
+        # Create generation config from the structured request
+        generation_config_data = {
+            "max_length": request.generation_config.max_length,
+            "min_length": request.generation_config.min_length,
+            "strategy": request.generation_config.strategy,
+            "temperature": request.generation_config.temperature,
+            "k": request.generation_config.k,
+            "p": request.generation_config.p,
+            "num_beams": request.generation_config.num_beams
+        }
+        generation_config = GenerationConfig(**generation_config_data)
+        
+        pipeline = TextGenerationPipeline(trained_model_name)
         
         # Generate text
         generated_text = pipeline(prompt, generation_config)
@@ -83,16 +120,18 @@ async def generate(generate: GenerationRequest, generation_config: GenerationCon
         }
 
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=e)
+        logger.error(f"Value error: {str(e)}")
+        raise HTTPException(status_code=400, detail=str(e))
     except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=e)
+        logger.error(f"File not found: {str(e)}")
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.error(e)
-        raise HTTPException(status_code=500, detail=e)
+        logger.error(f"Generation error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/stream/generate")
-async def stream_generate(generate: GenerationRequest, generation_config: GenerationConfig):
+async def stream_generate(request: GenerateRequestBody):
     """Stream text generation token by token as they are generated.
     
     This endpoint provides real-time streaming of text generation using Server-Sent Events (SSE).
@@ -105,14 +144,26 @@ async def stream_generate(generate: GenerationRequest, generation_config: Genera
     """
     async def token_generator():
         try:
-            logger.debug(f"Streaming generation with '{generate.trained_model_name}'")
+            logger.debug(f"Streaming generation with '{request.generate.trained_model_name}'")
             
             pipeline = TextGenerationPipeline(
-                generate.trained_model_name
+                request.generate.trained_model_name
             )
             
+            # Create generation config from the structured request
+            generation_config_data = {
+                "max_length": request.generation_config.max_length,
+                "min_length": request.generation_config.min_length,
+                "strategy": request.generation_config.strategy,
+                "temperature": request.generation_config.temperature,
+                "k": request.generation_config.k,
+                "p": request.generation_config.p,
+                "num_beams": request.generation_config.num_beams
+            }
+            generation_config = GenerationConfig(**generation_config_data)
+            
             # Stream tokens as they are generated
-            async for token in pipeline.generate_tokens(generate.prompt, generation_config):
+            async for token in pipeline.generate_tokens(request.generate.prompt, generation_config):
                 # Format as Server-Sent Event
                 yield f"data: {json.dumps({'token': token})}\n\n"
                 
@@ -187,3 +238,13 @@ async def root():
             {"path": "/config", "method": "GET", "description": "Get available models and generation options"}
         ]
     }
+
+
+@app.post("/test")
+async def test_generate(request: Dict[str, Any]):
+    """Test endpoint for debugging generation."""
+    try:
+        return {"message": "Test endpoint working", "received": request}
+    except Exception as e:
+        logger.error(f"Test error: {str(e)}")
+        return {"error": str(e)}
