@@ -19,12 +19,25 @@ To train:
 """
 import lm_system.settings as cfg
 from pathlib import Path
-import torch
+from typing import List, Optional, Dict, Any, TYPE_CHECKING, Union
+# Lazy import torch - only needed for tokenization, not preprocessing
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    TORCH_AVAILABLE = False
+    torch = None
+
+# For type hints when torch might not be available
+if TYPE_CHECKING:
+    from torch import Tensor as TorchTensor
+else:
+    TorchTensor = Any  # Fallback type when torch not available
+
 from lm_system.processing.dataset import Dataset
 from lm_system.processing.preprocessor import Preprocessor
 from lm_system.utility.types import SpecialTokens, re_special_tokens
 from collections import UserDict
-from typing import List, Optional, Dict, Any
 from lm_system.settings import TOKENIZER_PATH, TOKENIZER_CONFIG_PATH
 from abc import ABC, abstractmethod
 import re
@@ -43,15 +56,20 @@ class BatchEncoding(UserDict):
     """
 
     def __init__(self, 
-                 data: Dict[str, torch.Tensor]):
-        if not ('input_ids' in data and 
-                'attention_mask' in data and
-                isinstance(data['input_ids'], torch.Tensor) and
-                isinstance(data['attention_mask'], torch.Tensor)):
+                 data: Dict[str, Any]):
+        if not ('input_ids' in data and 'attention_mask' in data):
             raise ValueError('Malformed encoding. BatchEncoding data should contain' \
-            '`input_ids` and `attention_mask` as torch.Tensor')
-        if len(data['input_ids'].shape) != 2:
-            raise ValueError(f"Malformed encoding. `input_ids` should be a 2D torch.Tensor, found {len(data['input_ids'].shape)}")
+            '`input_ids` and `attention_mask`')
+        
+        if TORCH_AVAILABLE:
+            if not (isinstance(data['input_ids'], torch.Tensor) and
+                    isinstance(data['attention_mask'], torch.Tensor)):
+                raise ValueError('Malformed encoding. BatchEncoding data should contain' \
+                '`input_ids` and `attention_mask` as torch.Tensor')
+            if len(data['input_ids'].shape) != 2:
+                raise ValueError(f"Malformed encoding. `input_ids` should be a 2D torch.Tensor, found {len(data['input_ids'].shape)}")
+        # If torch not available, allow creation for preprocessing (will fail later if used for training)
+        
         super().__init__(data)
 
 
@@ -128,6 +146,9 @@ class Tokenizer(ABC):
         """
         Tokenize text and return BatchEncoding with input_ids and attention_mask.
         """
+        if not TORCH_AVAILABLE:
+            raise ImportError("torch is required for tokenization. Install it with: pip install torch")
+        
         tokens = self.tokenize(text)
         print(tokens)
         ids = [
@@ -138,6 +159,8 @@ class Tokenizer(ABC):
         ]
         print(ids)
         
+        if not TORCH_AVAILABLE:
+            raise ImportError("torch is required for tokenization. Install it with: pip install torch")
         _ids = torch.tensor([ids])
         attention_mask = torch.ones_like(_ids)
 
@@ -268,9 +291,11 @@ class WhitespaceTokenizer(Tokenizer):
         tokenizer_name = f"{cls.tokenizer_type}-{dataset}-{max_size}"
         cls.save_trained(tokenizer_name, dataset, max_size, vocabulary)
     
-    def decode(self, encoding: torch.Tensor) -> List[str]:
+    def decode(self, encoding: Union[TorchTensor, Any]) -> List[str]:
         """Takes a BatchEncoding or a list of token IDs and returns a list of string tokens."""
         # If input is a list of ints, decode directly
+        if not TORCH_AVAILABLE:
+            raise ImportError("torch is required for decode. Install it with: pip install torch")
         if not isinstance(encoding, torch.Tensor):
             raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
         tokens = [self.id_to_token.get(i, SpecialTokens.UNK) 
@@ -416,16 +441,19 @@ class RuleBasedTokenizer(Tokenizer):
         tokens = [tok for tok in text.split() if tok]
         return tokens
 
-    def decode(self, encoding: torch.Tensor) -> List[str]:
+    def decode(self, encoding: Union[TorchTensor, Any]) -> List[str]:
         """Takes a BatchEncoding or a list of token IDs and returns a string."""
         # Handle list of token IDs directly
+        if not TORCH_AVAILABLE:
+            raise ImportError("torch is required for decode. Install it with: pip install torch")
         if not isinstance(encoding, torch.Tensor):
             raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
         
         tokens = [self.id_to_token.get(i, SpecialTokens.UNK.value) 
                   for i in encoding.tolist()]
         # Filter out special tokens if they exist
-        filtered_tokens = [tok for tok in tokens if tok not in SpecialTokens]
+        special_token_values = [token.value for token in SpecialTokens]
+        filtered_tokens = [tok for tok in tokens if tok not in special_token_values]
         return filtered_tokens
 
     @classmethod
@@ -578,8 +606,9 @@ class BpeTokenizer(Tokenizer):
         subword_list = sorted(list(subword_set))
 
         # Filter out special tokens from subword list (they get reserved positions)
+        special_token_values = [token.value for token in SpecialTokens]
         regular_subwords = [sw for sw in subword_list 
-                            if sw not in SpecialTokens]
+                            if sw not in special_token_values]
         
         # Build vocabulary with reserved positions for special tokens
         vocabulary = [_.value for _ in SpecialTokens] + regular_subwords
@@ -646,11 +675,13 @@ class BpeTokenizer(Tokenizer):
             tokens.extend(subwords)
         return tokens
 
-    def decode(self, encoding: torch.Tensor) -> List[str]:
+    def decode(self, encoding: Union[TorchTensor, Any]) -> List[str]:
         """
         Reconstruct a string from BPE IDs. 
         Joins subwords, removing the end-of-word token. 
         """
+        if not TORCH_AVAILABLE:
+            raise ImportError("torch is required for decode. Install it with: pip install torch")
         if not isinstance(encoding, torch.Tensor):
             raise ValueError(f"Decode expects torch.Tensor, got {type(encoding)}")
     

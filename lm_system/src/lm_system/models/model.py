@@ -111,17 +111,31 @@ class Model(ABC):
             logger.warning(f"Model configuration directory {Path(cfg.MODEL_PATH) / 'config'} not found.")
             return []
         
-        configurations = [
-            yaml.load(open(settings_file), yaml.Loader)
-            for settings_file in (cfg.MODEL_CONFIG_PATH).glob("*.yaml")
-        ]
-
-        # normalize the "name" parameter across all `configurations()` methods
-        for _config in configurations:
+        configurations = []
+        invalid_configs = []
+        
+        # Load all YAML files and filter out invalid ones
+        for settings_file in (cfg.MODEL_CONFIG_PATH).glob("*.yaml"):
             try:
-                _config["name"] = _config["trained_model_name"]
-            except KeyError as e:
-                logger.error(f" found invalid configuration like {_config}")
+                config = yaml.load(open(settings_file), yaml.Loader)
+                if config is None:
+                    continue
+                
+                # Check if config has required 'trained_model_name' field
+                if "trained_model_name" in config:
+                    # Normalize the "name" parameter
+                    config["name"] = config["trained_model_name"]
+                    configurations.append(config)
+                else:
+                    # Skip invalid configurations (like test files)
+                    invalid_configs.append(settings_file.name)
+                    logger.debug(f"Skipping invalid configuration file (missing 'trained_model_name'): {settings_file.name}")
+            except Exception as e:
+                logger.warning(f"Failed to load configuration file {settings_file.name}: {e}")
+                continue
+        
+        if invalid_configs:
+            logger.debug(f"Skipped {len(invalid_configs)} invalid configuration file(s): {', '.join(invalid_configs)}")
         
         logger.debug(f"Found {len(configurations)} available model configurations")
         return configurations
@@ -255,6 +269,11 @@ class Model(ABC):
             Dictionary of metrics including perplexity
         """
         dataset = Dataset.get(dataset_name)
+        
+        # Get total number of documents first for proper split calculation
+        total_docs = sum(1 for _ in Dataset.get(dataset_name))
+        logger.info(f"Total documents in dataset: {total_docs}")
+        
         total_log_likelihood = 0.0
         total_tokens = 0
         doc_count = 0
@@ -262,9 +281,11 @@ class Model(ABC):
         
         logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
         
+        # Reset dataset iterator
+        dataset = Dataset.get(dataset_name)
         for doc_id, document in enumerate(dataset):
-            # Check if document belongs to requested split
-            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            # Check if document belongs to requested split (pass total_docs for proper split calculation)
+            doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
             
             if doc_split == split:
                 split_doc_count += 1

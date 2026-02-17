@@ -35,7 +35,8 @@ def models():
 @click.option('--tokenizer', required=True, help='Tokenizer to use. Expects the ID of an existing, pretrained tokenizer.)')
 @click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
 @click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap or memory')
-def ngram(dataset, tokenizer, n, storage_type):
+@click.option('--smoothing-method', type=str, default='laplace', help='Smoothing method: laplace, stupid_backoff, good_turing')
+def ngram(dataset, tokenizer, n, storage_type, smoothing_method):
     """Train the Ngram model.
     TODO: storage type should be chosen automatically based on data size
     """
@@ -43,7 +44,8 @@ def ngram(dataset, tokenizer, n, storage_type):
         dataset_name=dataset, 
         tokenizer_name=tokenizer, 
         n=n, 
-        storage_type=storage_type
+        storage_type=storage_type,
+        smoothing_method=smoothing_method
     )
 
 
@@ -103,7 +105,7 @@ def available():
     """
     click.echo("\nAvailable model types")
     for model_config in Model.available():
-        click.echo(f"- {model_config["name"]}: {model_config["description"]}")
+        click.echo(f"- {model_config['name']}: {model_config['description']}")
     
 
 @cli.group()
@@ -118,11 +120,11 @@ def available():
     """
     click.echo("\nAvailable Pre-trained tokenizers")
     for tok_config in Tokenizer.configurations():
-        click.echo(f"- {tok_config["name"]}")
+        click.echo(f"- {tok_config['name']}")
     
     click.echo("\nAvailable tokenizer types")
     for tok_config in Tokenizer.available():
-        click.echo(f"- {tok_config["name"]}: {tok_config["description"]}")
+        click.echo(f"- {tok_config['name']}: {tok_config['description']}")
 
 
 @tokenizers.command()
@@ -158,9 +160,9 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
 @click.option('--dataset', required=True, help='Dataset to use for evaluation')
 @click.option('--model-name', required=True, help='Name of trained model to evaluate (e.g., ffnn-3-train-whitespace-tanh-50000)')
 def evaluate(dataset, model_name):
-    """Evaluate a trained FFNN model."""
+    """Evaluate a trained model."""
     # Check if the model exists by looking at available configs
-    available_models = Model.available()
+    available_models = Model.configurations()  # Use configurations() to get trained models, not available()
     available_names = [config["trained_model_name"] for config in available_models]
     if model_name not in available_names:
         raise click.ClickException(f"Trained model '{model_name}' not found. Please check the model name.")

@@ -42,7 +42,7 @@ async function updateConfiguration() {
   }
   const url = new URL('/config', server)
   console.debug('Fetching configuration from:', url.toString())
-  var json
+  let json
   try {
     const response = await fetch(url, {
       method: 'GET',
@@ -142,7 +142,7 @@ const selectedSmoothing = ref<string>('none')
 
 const selectedConfiguration = ref<string>('none') // TODO
 const availableConfigurations = computed(() => {
-  var _availableConfigurations: ModelConfiguration[] = llmElements.value.model_configuration
+  let _availableConfigurations: ModelConfiguration[] = llmElements.value.model_configuration
   if (selectedModel.value !== 'none') {
     _availableConfigurations = _availableConfigurations.filter((config) => {
       return config.model_type === selectedModel.value
@@ -170,15 +170,20 @@ function updateParameters(parameter_name: string, value: number) {
 }
 
 function title(id: string, elementType: string = 'model'): string {
-  var count: null | number = null
+  let count: null | number = null
   if (elementType === 'model') {
     count = availableConfigurations.value.filter((config) => config.model_type === id).length
   } else if (elementType === 'tokenizer') {
-    count = availableConfigurations.value.filter((config) => config.tokenizer_type === id).length
+    // Extract base tokenizer type from full tokenizer name (e.g., "whitespace-shakespeare-986" -> "whitespace")
+    const baseTokenizerType = id.split('-')[0]
+    count = availableConfigurations.value.filter((config) => {
+      const configTokenizerType = config.tokenizer_type ? config.tokenizer_type.split('-')[0] : ''
+      return configTokenizerType === baseTokenizerType
+    }).length
   } else if (elementType === 'dataset') {
     count = availableConfigurations.value.filter((config) => config.dataset_name === id).length
   }
-  var title = id.replace(/([-_])/g, ' ')
+  let title = id.replace(/([-_])/g, ' ')
   if (count !== null) {
     title += ` (${count})`
   }

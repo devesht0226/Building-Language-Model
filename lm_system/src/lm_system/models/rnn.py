@@ -35,7 +35,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
-from lm_system.processing.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
+from lm_system.processing.dataset import Dataset, data_preparation, StreamingDataset
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 
@@ -56,7 +56,7 @@ DEFAULT_MAX_VOCAB_SIZE = 50000
 DEFAULT_RNN_TYPE = "gru"  # Options: "gru", "lstm", "simple"
 
 
-# RNNDataset is now implemented in dataset.py as ChunkedDataset with mode="rnn"
+# RNNDataset is now implemented in dataset.py as StreamingDataset with mode="rnn" (Issue #6: ChunkedDataset removed)
 
 
 class RNNNetwork(nn.Module):
@@ -525,7 +525,7 @@ class RNNModel(Model):
             # Training phase
             model.network.train()
             epoch_loss = 0
-            num_batches = len(train_loader)
+            num_batches = 0  # Count batches as we iterate (IterableDataset doesn't support len())
             
             for batch_idx, (input_seq, target_seq) in enumerate(train_loader):
                 input_seq = input_seq.to(model.device)
@@ -552,12 +552,13 @@ class RNNModel(Model):
                 optimizer.step()
                 
                 epoch_loss += loss.item()
+                num_batches += 1
                 
                 if batch_idx % 100 == 0:
-                    logger.info(f"Epoch {epoch+1}/{epochs}, Batch {batch_idx}/{num_batches}, "
+                    logger.info(f"Epoch {epoch+1}/{epochs}, Batch {batch_idx}, "
                                f"Loss: {loss.item():.4f}")
             
-            avg_epoch_loss = epoch_loss / num_batches
+            avg_epoch_loss = epoch_loss / num_batches if num_batches > 0 else 0.0
             total_loss += avg_epoch_loss
             logger.info(f"Epoch {epoch+1}/{epochs} completed. Average train loss: {avg_epoch_loss:.4f}")
             

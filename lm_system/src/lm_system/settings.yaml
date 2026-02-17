@@ -1,10 +1,14 @@
-#  TODO: Change these to where the data is on the local machines
+# Configuration for the Language Model System
 
 # NOTE: Changes logging and timing. Set to false for live deployment. Default is False
 debug: true
 
 # NOTE: Fasttext is used for word embeddings (i.e. for contrastive decoding). Default is cc.en.300.bin
 fasttext: 'cc.en.300.bin'
+
+# Local development paths
+base_path: "E:/lm project 1/project-lm-ss25"
+data_path: "E:/lm project 1/project-lm-ss25/datasets"
 
 # NOTE: Use these path when using a nfs mounted ceph on windows
 # base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25
@@ -14,6 +18,9 @@ fasttext: 'cc.en.300.bin'
 # base_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25
 # data_path: /mnt/ceph/storage/data-in-progress/data-teaching/projects/project-lm-ss25/datasets
 
-# TODO Change this for live deployment. Default is ["*"]
-# origins:
-#  - http://localhost:5173
+# CORS origins for web interface
+origins:
+  - http://localhost:5173
+  - http://127.0.0.1:5173
+  - http://localhost:8080
+  - http://127.0.0.1:8080

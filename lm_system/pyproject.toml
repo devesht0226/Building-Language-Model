@@ -11,17 +11,51 @@ python = "^3.10"
 click = "^8.1.8"
 httpx = "^0.28.1"
 pytest = "^8.3.5"
+pytest-cov = "^4.1.0"
 pyyaml = "^6.0.2"
 numpy = "^2.2.5"
 transformers = "^4.51.3"
 uvicorn = "^0.34.2"
 nltk = "^3.9.1"
 fastapi = {extras = ["standard"], version = "^0.115.14"}
-fasttext = "^0.9.3"
+# fasttext = "^0.9.3"  # Optional - has compilation issues on Windows
 torch = "^2.7.1"
 psutil = "^7.1.0"
 lorem-text = "^3.0"
 
+
+[tool.coverage.run]
+source = ["src"]
+omit = [
+    "*/tests/*",
+    "*/venv/*",
+    "*/__pycache__/*",
+    "*/generated/*",
+    "*/htmlcov/*",
+    "*/dist/*",
+    "*/build/*",
+    "*/site-packages/*"
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "@abstractmethod",
+    "pass",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod"
+]
+precision = 2
+show_missing = true
+skip_covered = false
+
+[tool.coverage.html]
+directory = "htmlcov"
 
 [build-system]
 requires = ["poetry-core"]

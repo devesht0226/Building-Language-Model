@@ -16,7 +16,7 @@ export function formatTooltip(source: string) {
 }
 
 export function getStepSize(parameter: Parameter): number {
-  var step: number = (parameter.max - parameter.min) / 20
+  let step: number = (parameter.max - parameter.min) / 20
   if (parameter.dtype == 'INT') {
     step = parseInt(`${step}`, 10)
   }

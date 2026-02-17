@@ -20,13 +20,13 @@ const outputTextarea = ref<HTMLTextAreaElement>()
 
 const inputTextareaHeight = computed(() => {
   // 82 is the max for the last line to not have clipping. 100 for all following
-  var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
+  const lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
   return lines * 23 + 25
 })
 
 const outputTextareaHeight = computed(() => {
   // 82 is the max for the last line to not have clipping. 100 for all following
-  var lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
+  const lines: number = Math.floor((inputText.value.length - 178) / 200) + 1
   return lines * 23 + 25
 })
 
