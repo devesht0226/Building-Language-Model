@@ -35,9 +35,10 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 
 import lm_system.settings as cfg
-from lm_system.processing.dataset import Dataset, data_preparation, ChunkedDataset, StreamingDataset
+from lm_system.processing.dataset import Dataset, StreamingDataset
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
+from lm_system.utility.types import SpecialTokens
 
 # Use centralized logging
 logger = cfg.MODULE_LOG
@@ -55,7 +56,7 @@ DEFAULT_EPOCHS = 5
 DEFAULT_MAX_VOCAB_SIZE = 50000
 
 
-# FFNNDataset is now implemented in dataset.py as ChunkedDataset with mode="ffnn"
+# FFNN uses StreamingDataset directly from dataset.py
 
 
 class FFNNNetwork(nn.Module):
@@ -208,6 +209,10 @@ class FFNNModel(Model):
             model_name: Name of pre-trained model
             dataset_name: Name of dataset used for training
         """
+        # Validate parameters
+        if context_size <= 0:
+            raise ValueError(f"context_size must be positive, got {context_size}")
+            
         # Initialize parent class (sets up timer)
         super().__init__()
         
@@ -219,6 +224,7 @@ class FFNNModel(Model):
         # Initialize model components
         self.network = None
         self.vocab = set()
+        self.tokenizer = None  # Initialize tokenizer attribute
         
         # If this is a pre-trained model, load it and return early
         if model_name is not None:
@@ -238,7 +244,11 @@ class FFNNModel(Model):
             
             # Load tokenizer if not provided
             if tokenizer is None:
-                self._load_tokenizer()
+                try:
+                    self._load_tokenizer()
+                except (ValueError, FileNotFoundError):
+                    # Tokenizer may not exist (e.g., test tokenizers), allow None
+                    logger.warning(f"Could not load tokenizer {self.trained_tokenizer_name}, model may need tokenizer set manually")
             else:
                 self.tokenizer = tokenizer
                 
@@ -249,9 +259,14 @@ class FFNNModel(Model):
         
         # For new models, set up tokenizer first
         if tokenizer is None:
-            if tokenizer_type is not None:
-                tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
-            else:
+            if tokenizer_type is not None and trained_tokenizer_name is not None:
+                try:
+                    tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+                except (ValueError, FileNotFoundError):
+                    # Allow tokenizer to be None if it can't be loaded (e.g., test tokenizers)
+                    # The model may be loaded from path later which will handle tokenizer separately
+                    pass
+            if tokenizer is None and tokenizer_type is None:
                 raise ValueError("A tokenizer or tokenizer_type must be provided!")
         
         # Set all attributes for new model
@@ -263,8 +278,12 @@ class FFNNModel(Model):
         self.dropout = dropout
         self.learning_rate = learning_rate
         self.tokenizer = tokenizer
-        self.tokenizer_type = tokenizer.tokenizer_name
-        self.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
+        if tokenizer is not None:
+            self.tokenizer_type = tokenizer.tokenizer_name
+            self.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
+        else:
+            self.tokenizer_type = tokenizer_type
+            self.trained_tokenizer_name = trained_tokenizer_name
         
         logger.info(f"Initialized new FFNN model with context_size={context_size}, "
                    f"embedding_dim={embedding_dim}, hidden_dim={hidden_dim}, device={self.device}")
@@ -368,14 +387,13 @@ class FFNNModel(Model):
               batch_size: int = DEFAULT_BATCH_SIZE,
               epochs: int = DEFAULT_EPOCHS,
               max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE,
-              chunk_size: int = 100,
               checkpoint_interval: int = 1,
               resume_from_checkpoint: bool = False,
               train_ratio: float = 0.8,
               val_ratio: float = 0.1,
               patience: int = 3,
               seed: int = 42):
-        """Train the FFNN model on a dataset with chunking support for large datasets.
+        """Train the FFNN model on a dataset using streaming approach.
         
         Args:
             dataset_name: Name of the dataset to train on
@@ -390,8 +408,10 @@ class FFNNModel(Model):
             batch_size: Batch size for training
             epochs: Number of training epochs
             max_vocab_size: Maximum vocabulary size
-            chunk_size: Number of documents to process per chunk (default: 100)
             checkpoint_interval: Save checkpoint every N epochs (default: 1, 0 to disable)
+            
+        Note:
+            Truncation and padding are automatically set to context_size.
             resume_from_checkpoint: Whether to resume from latest checkpoint (default: False)
             train_ratio: Proportion of data for training set (default: 0.8)
             val_ratio: Proportion of data for validation set (default: 0.1)
@@ -410,9 +430,6 @@ class FFNNModel(Model):
                    f"batch_size={batch_size}, epochs={epochs}, max_vocab_size={max_vocab_size}")
         logger.info(f"Using train/val/test split: {train_ratio:.1%}/{val_ratio:.1%}/{1-train_ratio-val_ratio:.1%}")
         
-        if chunk_size:
-            logger.info(f"Using chunking: chunk_size={chunk_size}")
-        
         # Create model instance
         model = cls(
             context_size=context_size,
@@ -430,42 +447,49 @@ class FFNNModel(Model):
         model.tokenizer_type = tokenizer.tokenizer_name
         model.trained_tokenizer_name = getattr(tokenizer, 'tokenizer_name', None)
         
-        # Prepare training data
-        train_loader, vocab_size, vocab = data_preparation(
+        # Build vocabulary directly from tokenizer (same logic as data_preparation)
+        vocab = tuple(tokenizer.id_to_token.keys())
+        vocab_size = len(vocab)
+        logger.info(f"Using vocabulary of size {vocab_size}")
+
+        # Store vocabulary on the model
+        model.vocab = vocab
+
+        train_stream = StreamingDataset(
             dataset_name=dataset_name,
-            tokenizer=tokenizer, 
-            model_type="ffnn",
-            context_size=context_size,
-            batch_size=batch_size,
-            max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size,
-            split='train',
-            train_ratio=train_ratio,
-            val_ratio=val_ratio,
-            seed=seed
-        )
-        
-        # Store vocabulary
-        model.vocab = vocab        
-        # Prepare validation data (using same vocabulary)
-        val_loader, _, _ = data_preparation(
-            dataset_name=dataset_name,
-            tokenizer=tokenizer, 
-            model_type="ffnn",
-            context_size=context_size,
-            batch_size=batch_size,
-            max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size,
-            split='val',
+            tokenizer=tokenizer,
+            split="train",
             train_ratio=train_ratio,
             val_ratio=val_ratio,
             seed=seed,
-            vocab=vocab  # Use same vocab as training
+            truncation=context_size,
+            padding=context_size + 1,
+            input_length=context_size,
+            target_length=1,
         )
+
+        val_stream = StreamingDataset(
+            dataset_name=dataset_name,
+            tokenizer=tokenizer,
+            split="val",
+            train_ratio=train_ratio,
+            val_ratio=val_ratio,
+            seed=seed,
+            truncation=context_size,
+            padding=context_size + 1,
+            input_length=context_size,
+            target_length=1,
+        )
+
+        # Wrap in DataLoaders for efficient batching
+        train_loader = DataLoader(train_stream, batch_size=batch_size, shuffle=False)
+        val_loader = DataLoader(val_stream, batch_size=batch_size, shuffle=False)
         
         # Generate a trained model name following the pattern: model-context-dataset-tokenizer-activation-vocabsize
         tokenizer_name = getattr(tokenizer, 'tokenizer_name', None) or tokenizer.tokenizer_name
         model.model_name = f"{model.model_type}-{context_size}-{dataset_name}-{tokenizer_name}-{activation}-{vocab_size}"
+        # Keep a backward-compatible alias expected by tooling/CLIs
+        model.trained_model_name = model.model_name
         
         # Setup checkpoint directory and file
         checkpoint_dir = Path(cfg.MODEL_PATH) / model.model_type / "checkpoints"
@@ -527,7 +551,7 @@ class FFNNModel(Model):
             # Training phase
             model.network.train()
             epoch_loss = 0
-            num_batches = len(train_loader)
+            num_batches = 0
             
             for batch_idx, (contexts, targets) in enumerate(train_loader):
                 contexts = contexts.to(model.device)
@@ -544,12 +568,13 @@ class FFNNModel(Model):
                 optimizer.step()
                 
                 epoch_loss += loss.item()
+                num_batches += 1
                 
                 if batch_idx % 100 == 0:
-                    logger.info(f"Epoch {epoch+1}/{epochs}, Batch {batch_idx}/{num_batches}, "
+                    logger.info(f"Epoch {epoch+1}/{epochs}, Batch {batch_idx}, "
                                f"Loss: {loss.item():.4f}")
             
-            avg_epoch_loss = epoch_loss / num_batches
+            avg_epoch_loss = epoch_loss / num_batches if num_batches > 0 else 0.0
             total_loss += avg_epoch_loss
             logger.info(f"Epoch {epoch+1}/{epochs} completed. Average train loss: {avg_epoch_loss:.4f}")
             
@@ -608,34 +633,7 @@ class FFNNModel(Model):
         logger.info(f"Best model saved with name: {model.model_name}")
         
         return model
-    
-    def _prepare_data(self, dataset_name: str, tokenizer: Tokenizer, 
-                      context_size: int, batch_size: int, max_vocab_size: int,
-                      chunk_size: int = 100):
-        """Prepare training data - chooses between chunking (small) or streaming (large) based on dataset size.
         
-        Args:
-            dataset_name: Name of dataset to use
-            tokenizer: Tokenizer for text processing
-            context_size: Size of context window
-            batch_size: Batch size for training
-            max_vocab_size: Maximum vocabulary size
-            chunk_size: Number of documents to process per chunk (default: 100)
-        """
-        # Use centralized data preparation function
-        train_loader, vocab_size, vocab = data_preparation(
-            dataset_name=dataset_name,
-            tokenizer=tokenizer,
-            model_type="ffnn",
-            batch_size=batch_size,
-            context_size=context_size,
-            max_vocab_size=max_vocab_size,
-            chunk_size=chunk_size
-        )
-        
-        self.vocab = vocab
-        return train_loader, vocab_size
-    
     def get_token_probabilities_for_document(self, tokens: list) -> list:
         """Return a list of probabilities for each token position in the document (batched FFNN logic)."""
         if len(tokens) < self.context_size + 1:
@@ -656,7 +654,7 @@ class FFNNModel(Model):
             chosen_probs = probs[range(len(targets)), target_tensor]
             return chosen_probs.cpu().numpy().tolist()
     
-    def save(self):
+    def save(self, path=None):
         """Save the model to disk with all necessary components.
         
         Saves the model parameters, network weights, and configuration files
@@ -669,12 +667,17 @@ class FFNNModel(Model):
             raise ValueError("Cannot save model without a model_name")
         
         # Create directory structure for model storage
-        model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
+        if path is not None:
+            model_dir = Path(path)
+        else:
+            model_dir = Path(cfg.MODEL_PATH) / self.model_type / self.model_name
+        
         model_dir.mkdir(parents=True, exist_ok=True)
         
         # Save complete model state (needed for full model reconstruction)
         # This includes the full vocabulary which is essential for loading
         model_data = {
+            "model_name": self.model_name,  # Include model_name for loading
             "context_size": self.context_size,
             "embedding_dim": self.embedding_dim,
             "hidden_dim": self.hidden_dim,
@@ -756,6 +759,7 @@ class FFNNModel(Model):
         self.tokenizer_type = model_data["tokenizer_type"]
         self.trained_tokenizer_name = model_data["trained_tokenizer_name"]
         self.dataset_name = model_data.get("dataset_name", None)  # Backwards compatibility
+        self.trained_model_name = self.model_name  # Ensure trained_model_name is set
         
         # Initialize and load network
         vocab_size = len(self.vocab)
@@ -776,7 +780,79 @@ class FFNNModel(Model):
             self.network.eval()
         
         logger.info(f"Model loaded from {model_dir}")
-    
+
+    @classmethod
+    def load_from_path(cls, path: Union[str, Path]) -> 'FFNNModel':
+        """Load a model from a specific directory path."""
+        path = Path(path)
+        if not path.exists():
+            raise FileNotFoundError(f"Model path not found: {path}")
+            
+        # Load model parameters
+        with open(path / "model_data.pkl", "rb") as f:
+            model_data = pickle.load(f)
+            
+        # Create instance
+        # We need to handle potential mismatch if arguments changed, but passing kwargs is safest if init accepts them
+        keys = [
+            "context_size", "embedding_dim", "hidden_dim", "num_hidden_layers",
+            "activation", "dropout", "learning_rate"
+        ]
+        kwargs = {k: model_data[k] for k in keys if k in model_data}
+        
+        # Handle tokenizer - try to load, but allow fallback for test tokenizers
+        tokenizer = None
+        trained_tokenizer_name = model_data.get("trained_tokenizer_name")
+        if trained_tokenizer_name:
+            try:
+                tokenizer = Tokenizer.from_pretrained(trained_tokenizer_name)
+            except (ValueError, FileNotFoundError):
+                # For test tokenizers that aren't saved, we'll create a fallback
+                logger.warning(f"Could not load tokenizer {trained_tokenizer_name}, model may need tokenizer set manually")
+        
+        # Get model_name - prefer from model_data, fallback to path name
+        model_name = model_data.get("model_name") or model_data.get("trained_model_name")
+        if model_name is None:
+            # Extract from path if not in model_data
+            model_name = path.name if path.is_dir() else path.parent.name
+        
+        model = cls(
+            model_name=model_name, 
+            dataset_name=model_data.get("dataset_name"),
+            tokenizer_type=model_data.get("tokenizer_type"),
+            trained_tokenizer_name=trained_tokenizer_name,
+            tokenizer=tokenizer,
+            **kwargs
+        )
+        
+        # Ensure trained_model_name is set from model_name
+        model.trained_model_name = model.model_name or model_name
+        
+        # Manually set vocab and network since they aren't fully set by init for existing model unless we call load()
+        model.vocab = set(model_data["vocab"])
+        
+        # Initialize network
+        vocab_size = len(model.vocab)
+        model.network = FFNNNetwork(
+            vocab_size=vocab_size,
+            context_size=model.context_size,
+            embedding_dim=model.embedding_dim,
+            hidden_dim=model.hidden_dim,
+            num_hidden_layers=model.num_hidden_layers,
+            activation=model.activation,
+            dropout=model.dropout
+        ).to(model.device)
+        
+        # Load weights
+        network_weights_path = path / "network_weights.pth"
+        if network_weights_path.exists():
+            model.network.load_state_dict(torch.load(network_weights_path, map_location=model.device))
+        
+        model.network.eval()
+        # Ensure trained_model_name is set (same as model_name for loaded models)
+        model.trained_model_name = model.model_name
+        return model
+
     def _load_tokenizer(self):
         """Load the tokenizer associated with this model.
         

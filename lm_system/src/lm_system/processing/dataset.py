@@ -10,10 +10,11 @@ import lm_system.settings as cfg
 from abc import ABC
 import re
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, IterableDataset
 import hashlib
 import random
 from lm_system.processing.preprocessor import Preprocessor
+from lm_system.utility.types import SpecialTokens
 
 logger = cfg.MODULE_LOG
 
@@ -82,7 +83,7 @@ def get_document_split(doc_id, total_docs=None, train_ratio=0.8, val_ratio=0.1, 
         return 'test'
 
 
-class Dataset(ABC):
+class Dataset(IterableDataset, ABC):
     """Dataset Baseclass 
     To add a new dataset, create a new class that inherits from `Dataset`
     and set the `dataset_name` property. 
@@ -126,215 +127,77 @@ class Dataset(ABC):
             return False
 
 
-class ChunkedDataset(torch.utils.data.Dataset):
-    """PyTorch Dataset for language modeling (both FFNN and RNN).
-    
-    Creates appropriate training examples based on model type.
-    For small datasets where all token IDs can be loaded into memory at once.
-    """
-    
-    def __init__(self, token_ids, mode, context_size=None, seq_length=None):
-        """Initialize the dataset.
-        
-        Args:
-            token_ids: List of all token IDs from the corpus
-            mode: "ffnn" or "rnn"
-            context_size: Size of context window for FFNN
-            seq_length: Length of sequences for RNN
-        """
-        self.token_ids = token_ids
-        self.mode = mode
-        self.context_size = context_size
-        self.seq_length = seq_length
-        
-        # Create samples based on mode
-        self.samples = []
-        
-        if mode == "ffnn":
-            if context_size is None:
-                raise ValueError("context_size must be provided for FFNN mode")
-            
-            # Create context-target pairs for FFNN
-            for i in range(context_size, len(token_ids)):
-                context = token_ids[i - context_size:i]
-                target = token_ids[i]
-                self.samples.append((context, target))
-                
-        elif mode == "rnn":
-            if seq_length is None:
-                raise ValueError("seq_length must be provided for RNN mode")
-            
-            # Create input-target sequence pairs for RNN
-            for i in range(0, len(token_ids) - seq_length, 1):
-                input_seq = token_ids[i:i + seq_length]
-                target_seq = token_ids[i + 1:i + seq_length + 1]
-                self.samples.append((input_seq, target_seq))
-                
-        else:
-            raise ValueError(f"Unsupported mode: {mode}")
-    
-    def __len__(self):
-        """Return the number of samples available for training."""
-        return len(self.samples)
-    
-    def __getitem__(self, idx):
-        """Get a single training sample."""
-        input_data, target_data = self.samples[idx]
-        return torch.tensor(input_data, dtype=torch.long), torch.tensor(target_data, dtype=torch.long)
-
-
 class StreamingDataset(torch.utils.data.IterableDataset):
-    """Streaming dataset for language models (FFNN, RNN, etc.).
-    Yields context/target pairs for FFNN or input/target sequences for RNN.
-    For large datasets where token IDs are processed on-the-fly.
+    """Streaming dataset: truncation, padding, and input-target pair generation for all models.
+    
+    Single common implementation. Models pass: truncation, padding, input_length, target_length.
+    - input_length=None: yield raw token list (Ngram).
+    - input_length=N, target_length=1: (context, next_token) for FFNN.
+    - input_length=N, target_length=N: (seq, next_seq) for RNN (target shifted by 1).
     """
-    def __init__(self, dataset_name, tokenizer, model_type, context_size=None, seq_length=None, vocab=None):
+    def __init__(
+        self,
+        dataset_name,
+        tokenizer,
+        split='train',
+        train_ratio=0.8,
+        val_ratio=0.1,
+        seed=42,
+        truncation=None,
+        padding=None,
+        input_length=None,
+        target_length=None,
+        **kwargs,
+    ):
         self.dataset_name = dataset_name
         self.tokenizer = tokenizer
-        self.model_type = model_type  # 'ffnn' or 'rnn'
-        self.context_size = context_size
-        self.seq_length = seq_length
-        self.vocab = vocab
+        self.split = split
+        self.train_ratio = train_ratio
+        self.val_ratio = val_ratio
+        self.seed = seed
+        self.truncation = truncation
+        self.padding = padding
+        self.input_length = input_length
+        self.target_length = target_length
+        self._pad_token_id = self.tokenizer.token_to_id.get(SpecialTokens.PAD.value, 0)
 
     def __iter__(self):
         dataset = Dataset.get(self.dataset_name)
         unified_preprocessor = Preprocessor.get("unified")
-        
-        for document in dataset:
-            # Preprocess document with complete preprocessing pipeline
+
+        for doc_id, document in enumerate(dataset):
+            doc_split = get_document_split(doc_id, train_ratio=self.train_ratio,
+                                          val_ratio=self.val_ratio, seed=self.seed)
+            if doc_split != self.split:
+                continue
+
             processed_doc = unified_preprocessor(document)
             encoding = self.tokenizer(processed_doc)
             ids = encoding['input_ids'].tolist()
             tokens = ids[0] if isinstance(ids[0], list) else ids
 
-            if self.model_type == "ffnn":
-                for i in range(self.context_size, len(tokens)):
-                    context = tokens[i - self.context_size:i]
-                    target = tokens[i]
-                    yield torch.tensor(context, dtype=torch.long), torch.tensor(target, dtype=torch.long)
-            elif self.model_type == "rnn":
-                for i in range(0, len(tokens) - self.seq_length):
-                    input_seq = tokens[i:i + self.seq_length]
-                    target_seq = tokens[i + 1:i + self.seq_length + 1]
-                    yield torch.tensor(input_seq, dtype=torch.long), torch.tensor(target_seq, dtype=torch.long)
-            else:
-                raise ValueError(f"Unsupported mode: {self.model_type}")
+            if not tokens:
+                continue
 
+            if self.truncation and len(tokens) > self.truncation:
+                tokens = tokens[-self.truncation:]
 
-def data_preparation(
-    dataset_name: str,
-    tokenizer,
-    model_type: str,  # "ffnn", "rnn", or "ngram"
-    batch_size: int = 2,  # Required for neural models
-    context_size: int = 10,  # For FFNN
-    seq_length: int = 10,   # For RNN
-    chunk_size: int = 100,
-    threshold: int = 1000,
-    streaming_mode: bool = True,  # Use streaming approach for large datasets
-    split: str = 'train',  # 'train', 'val', or 'test'
-    train_ratio: float = 0.8,
-    val_ratio: float = 0.1,
-    seed: int = 42,
-    vocab: set = None  # Pre-defined vocabulary (for val/test splits)
-):
-    """Unified data preparation function for all model types with split support.
-    
-    This function handles data preparation for all model types (FFNN, RNN, and NGram).
-    It processes documents in memory-efficient chunks and handles both small and large datasets.
-    For large datasets, it uses a streaming approach; for small datasets, it loads all data in memory.
-    
-    Args:
-        dataset_name: Name of dataset to use
-        tokenizer: Tokenizer for text processing
-        model_type: Type of model ("ffnn", "rnn", or "ngram")
-        batch_size: Batch size for neural models (required for ffnn and rnn)
-        context_size: Context window size for FFNN
-        seq_length: Sequence length for RNN
-        max_vocab_size: Maximum vocabulary size
-        chunk_size: Number of documents to process per chunk (default: 100)
-        threshold: Document count threshold for large dataset classification (default: 1000)
-        streaming_mode: Force streaming approach for large datasets
-        split: Which split to use ('train', 'val', or 'test')
-        train_ratio: Proportion of data for training
-        val_ratio: Proportion of data for validation
-        seed: Random seed for reproducibility
-        vocab: Pre-defined vocabulary (for val/test splits)
-        
-    Returns:
-        If model_type is "ngram":
-            Tuple of (all_token_ids, vocab_size, vocab)
-        If model_type is "ffnn" or "rnn":
-            Tuple of (data_loader, vocab_size, vocab)
-    """
-    # Get vocabulary from tokenizer or use provided vocab
-    if vocab is None:
-        vocab = tuple(tokenizer.id_to_token.keys())
-    vocab_size = len(vocab)
-    logger.info(f"Using vocabulary of size {vocab_size}")
-    
-    logger.info(f"Starting data preparation for {dataset_name} (model_type={model_type}, chunk_size={chunk_size}, split={split})")
-    
-    # TODO: use StreamingDataset also for n-gram model
-    # For NGram, we always need all token IDs
-    if model_type == "ngram":  # Return generator instead of loading all data
-        def token_stream():            
-            dataset = Dataset.get(dataset_name)
-            for text in dataset:
-                encoding = tokenizer(text)
-                ids = encoding['input_ids'].tolist()
-                tokens = ids[0] if isinstance(ids[0], list) else ids
+            if self.padding and len(tokens) < self.padding:
+                tokens = [self._pad_token_id] * (self.padding - len(tokens)) + tokens
+
+            if self.input_length is None:
                 yield tokens
-        
-        return token_stream(), vocab_size, vocab
-    
-    # For neural models, check if dataset is large or small
-    elif model_type in ["ffnn", "rnn"]:        
-        # Large dataset: Use streaming approach
-        logger.info("Using STREAMING approach for large dataset")
-        
-        # Create streaming dataset based on model type
-        if model_type == "ffnn":
-            if context_size is None:
-                raise ValueError("context_size must be provided for FFNN")
-            
-            streaming_dataset = StreamingDataset(
-                dataset_name, tokenizer, model_type, context_size=context_size
-            )
-            
-        elif model_type == "rnn":
-            streaming_dataset = StreamingDataset(
-                dataset_name, tokenizer, model_type, seq_length=seq_length
-            )
-            
-        # For RNN, maintain sequential order (disable shuffling)
-        shuffle = model_type != "rnn"
-        data_loader = DataLoader(streaming_dataset, batch_size=batch_size, shuffle=shuffle)
-        return data_loader, vocab_size, vocab
-            
-        # else:
-        #     # Small dataset: Use chunking approach
-        #     logger.info("Using CHUNKING approach for small dataset")
-            
-        #     # Process all documents and collect token IDs
-        #     all_token_ids = get_token_ids()
-            
-        #     # Create dataset based on model type
-        #     if model_type == "ffnn":
-        #         if context_size is None:
-        #             raise ValueError("context_size must be provided for FFNN")
-        #         train_dataset = ChunkedDataset(all_token_ids, mode="ffnn", context_size=context_size)
-        #     else:  # model_type == "rnn"
-        #         if seq_length is None:
-        #             raise ValueError("seq_length must be provided for RNN")
-        #         train_dataset = ChunkedDataset(all_token_ids, mode="rnn", seq_length=seq_length)
-                
-        #     # For RNN, maintain sequential order (disable shuffling)
-        #     shuffle = model_type != "rnn"
-        #     data_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=shuffle)
-        #     return data_loader, vocab_size, vocab
-    
-    else:
-        raise ValueError(f"Unsupported model_type: {model_type}")
+                continue
+
+            n = self.input_length
+            t = self.target_length
+            for i in range(len(tokens) - n):
+                inp = torch.tensor(tokens[i:i + n], dtype=torch.long)
+                if t == 1:
+                    tgt = torch.tensor(tokens[i + n], dtype=torch.long)
+                else:
+                    tgt = torch.tensor(tokens[i + 1:i + n + 1], dtype=torch.long)
+                yield (inp, tgt)
 
 
 class ShakespeareDataset(Dataset):
@@ -507,7 +370,7 @@ class GutenbergSampleDataset(Dataset):
 
         if not streaming:
             try:
-                logger.info("Loading Gutenberg dataset in CHUNKED mode (full file read)")
+                logger.info("Loading Gutenberg dataset in PRELOADED mode (full file read)")
                 self.text = ""
                 self.documents = []
 

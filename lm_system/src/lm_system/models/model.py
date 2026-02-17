@@ -262,9 +262,13 @@ class Model(ABC):
         
         logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
         
+        # Count total documents first for deterministic split
+        total_docs = sum(1 for _ in dataset)
+        dataset = Dataset.get(dataset_name)  # Re-get iterator
+        
         for doc_id, document in enumerate(dataset):
             # Check if document belongs to requested split
-            doc_split = get_document_split(doc_id, train_ratio, val_ratio, seed)
+            doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
             
             if doc_split == split:
                 split_doc_count += 1
