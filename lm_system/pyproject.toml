@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 
 [tool.poetry.dependencies]
-python = "^3.10"
+python = "^3.12"
 click = "^8.1.8"
 httpx = "^0.28.1"
 pytest = "^8.3.5"
@@ -18,10 +18,13 @@ transformers = "^4.51.3"
 uvicorn = "^0.34.2"
 nltk = "^3.9.1"
 fastapi = {extras = ["standard"], version = "^0.115.14"}
-# fasttext = "^0.9.3"  # Optional - has compilation issues on Windows
+fasttext = "^0.9.3"
 torch = "^2.7.1"
 psutil = "^7.1.0"
 lorem-text = "^3.0"
+scalene = "^1.5.19"
+pyinstrument = "^4.6"
+lmdb = "^1.0"
 
 
 [tool.coverage.run]
