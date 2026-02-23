@@ -2,3 +2,4 @@ logs/
 .vscode/
 generated/
 datasets/
+profiling/output/
