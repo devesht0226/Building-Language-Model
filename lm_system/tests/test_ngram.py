@@ -60,13 +60,7 @@ def whitespace_tokenizer():
     try:
         return Tokenizer.from_pretrained("whitespace-dev-100")
     except (ValueError, FileNotFoundError):
-<<<<<<< HEAD
-        # Fallback: Create a simple tokenizer for testing
         from lm_system.processing.tokenizer import RuleBasedTokenizer
-=======
-       
-        from lm_system.processing.tokenizer import WhitespaceTokenizer
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
         
         tokenizer = RuleBasedTokenizer.__new__(RuleBasedTokenizer)
         tokenizer.tokenizer_name = "test-tokenizer"
@@ -194,19 +188,8 @@ class TestNgramModelMemoryMapped:
             # Storage should be initialized when model_name is provided and files exist
             assert model_with_storage.model_name == "test-model"
 
-<<<<<<< HEAD
-        # Test invalid smoothing method - the model accepts any method, validation happens during probability calculation
-        # So we test that invalid method fails during actual usage rather than initialization
         model = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="invalid")
-        # The model will be created, but using it with invalid method may cause issues
-        # This is acceptable as smoothing method validation is done at usage time
         assert model.smoothing_method == "invalid"
-=======
-        # Note: Invalid smoothing methods are now allowed (may raise error later during training)
-        # The API no longer strictly validates smoothing_method at initialization
-        # model_invalid = NgramModel(n=2, tokenizer=whitespace_tokenizer, smoothing_method="invalid")
-        # This would fail during training, not at initialization
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
     
     def test_model_init_storage_types(self, whitespace_tokenizer, tmp_path):
         """Test model initialization with different storage types."""
