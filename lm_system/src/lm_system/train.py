@@ -34,7 +34,7 @@ def models():
 @click.option('--dataset', required=True, help='Dataset to use for training')
 @click.option('--tokenizer', required=True, help='Tokenizer to use. Expects the ID of an existing, pretrained tokenizer.)')
 @click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
-@click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap or memory')
+@click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap, memory, or lmdb')
 @click.option('--smoothing-method', type=str, default='laplace', help='Smoothing method: laplace, stupid_backoff, good_turing')
 def ngram(dataset, tokenizer, n, storage_type, smoothing_method):
     """Train the Ngram model.
