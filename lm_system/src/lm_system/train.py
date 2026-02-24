@@ -58,7 +58,6 @@ def ngram(dataset, tokenizer, n, storage_type, smoothing_method):
 @click.option('--resume', is_flag=True, default=False, help='Resume training from latest checkpoint if available')
 def ffnn(dataset, tokenizer, context_size, activation, checkpoint_interval, resume):
     """Train the FFNN model."""
-    
     tokenizer_obj = Tokenizer.from_pretrained(tokenizer)
     trained_model = FFNNModel.train(
         dataset_name=dataset, 
@@ -83,7 +82,6 @@ def ffnn(dataset, tokenizer, context_size, activation, checkpoint_interval, resu
 @click.option('--resume', is_flag=True, default=False, help='Resume training from latest checkpoint if available')
 def rnn(dataset, tokenizer, hidden_dim, rnn_type, num_layers, seq_length, epochs, checkpoint_interval, resume):
     """Train the RNN model."""
-
     tokenizer_obj = Tokenizer.from_pretrained(tokenizer)
     trained_model = RNNModel.train(
         dataset_name=dataset, 

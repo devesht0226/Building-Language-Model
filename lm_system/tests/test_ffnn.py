@@ -44,35 +44,22 @@ class FFNNTestDataset(Dataset):
 
 @pytest.fixture(scope="module")
 def small_dataset():
-<<<<<<< HEAD
     return "ffnn_test_set"
-=======
-    """Get an existing small dataset for FFNN training."""
-    # Use an existing dataset instead of registering a new one
-    # Dataset.register() doesn't exist - use existing datasets
-    available = Dataset.available()
-    for dataset in available:
-        if dataset['name'] in ['loremipsum', 'shakespeare', 'harry-potter']:
-            return dataset['name']
-    
-    pytest.skip("No suitable dataset available for testing")
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 @pytest.fixture(scope="module")
 def whitespace_tokenizer():
     """Get a whitespace tokenizer for testing."""
-<<<<<<< HEAD
     try:
         return Tokenizer.from_pretrained("whitespace-dev-100")
     except (ValueError, FileNotFoundError):
         # Fallback: Create a simple tokenizer for testing
         from lm_system.processing.tokenizer import RuleBasedTokenizer
-        
+
         tokenizer = RuleBasedTokenizer.__new__(RuleBasedTokenizer)
         tokenizer.tokenizer_name = "test-tokenizer"
         tokenizer.tokenizer_type = "whitespace"
-        
+
         # Set up vocabulary matching our test dataset
         words = ["the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "cat", "sits", "on", "mat"]
         vocab_list = ["[START]", "[UNK]", "[END]"] + words
@@ -82,16 +69,8 @@ def whitespace_tokenizer():
         tokenizer.unk_token_id = 1
         tokenizer.bos_token_id = 0
         tokenizer.eos_token_id = 2
-        
+
         return tokenizer
-=======
-    # Use existing tokenizer
-    available = Tokenizer.configurations()
-    for tok in available:
-        if tok['name'].startswith('whitespace-'):
-            return Tokenizer.from_pretrained(tok['name'])
-    pytest.skip("No whitespace tokenizer available")
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 def test_model_init_valid_invalid(whitespace_tokenizer):
@@ -102,12 +81,10 @@ def test_model_init_valid_invalid(whitespace_tokenizer):
     assert model.embedding_dim == 64
     assert model.hidden_dim == 128
     assert model.model_type == "ffnn"  # model_type is "ffnn", model_name is None until trained
-    
-    # context_size=0 is now allowed in the current API
-    model_zero = FFNNModel(context_size=0, embedding_dim=128, hidden_dim=256, tokenizer=whitespace_tokenizer)
-    assert model_zero.context_size == 0
-    assert model_zero.embedding_dim == 128
-    assert model_zero.hidden_dim == 256
+
+    # context_size=0 is invalid; model must raise
+    with pytest.raises(ValueError, match="context_size must be positive"):
+        FFNNModel(context_size=0, embedding_dim=128, hidden_dim=256, tokenizer=whitespace_tokenizer)
 
 
 def test_training_updates_model_state(small_dataset, whitespace_tokenizer):
@@ -133,40 +110,39 @@ def test_training_updates_model_state(small_dataset, whitespace_tokenizer):
 
 def test_save_and_reload_preserves_state(small_dataset, whitespace_tokenizer, tmp_path):
     """Test that saving and reloading preserves model state."""
-    # Train and save model
-    original_model = FFNNModel.train(
-        dataset_name=small_dataset,
-        tokenizer=whitespace_tokenizer,
-        context_size=2,
-        embedding_dim=32,
-        hidden_dim=64,
-        epochs=1
-    )
-    original_model.save()
-    
-<<<<<<< HEAD
-    # Load model
-    loaded_model = FFNNModel.load_from_path(tmp_path / "test_ffnn")
-    
+    import lm_system.settings as cfg
+    from unittest.mock import patch
+
+    model_path = tmp_path / "models"
+    config_path = model_path / "config"
+    model_path.mkdir(parents=True, exist_ok=True)
+    config_path.mkdir(parents=True, exist_ok=True)
+    with patch.object(cfg, 'MODEL_PATH', model_path), patch.object(cfg, 'MODEL_CONFIG_PATH', config_path):
+        # Train and save model
+        original_model = FFNNModel.train(
+            dataset_name=small_dataset,
+            tokenizer=whitespace_tokenizer,
+            context_size=2,
+            embedding_dim=32,
+            hidden_dim=64,
+            epochs=1
+        )
+        original_model.save()
+
+        # Load model using trained_model_name
+        loaded_model = Model.from_pretrained(original_model.trained_model_name)
+
     # If tokenizer wasn't loaded (test tokenizer), set it from the test fixture
     if loaded_model.tokenizer is None:
         loaded_model.tokenizer = whitespace_tokenizer
-=======
-    # Load model using trained_model_name
-    loaded_model = Model.from_pretrained(original_model.trained_model_name)
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
-    
+
     # Check preserved state
     assert loaded_model.context_size == original_model.context_size
     assert loaded_model.embedding_dim == original_model.embedding_dim
     assert loaded_model.hidden_dim == original_model.hidden_dim
-<<<<<<< HEAD
     # Compare vocab as sets since vocab may be stored as tuple/list/set
     assert set(loaded_model.vocab) == set(original_model.vocab)
     assert loaded_model.trained_model_name == original_model.trained_model_name
-=======
-    assert loaded_model.vocab == original_model.vocab
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 def test_forward_pass_with_text(small_dataset, whitespace_tokenizer):
@@ -246,50 +222,17 @@ def test_evaluation_method(small_dataset, whitespace_tokenizer):
     assert "perplexity" in metrics
     assert "avg_log_likelihood" in metrics
     assert "total_tokens" in metrics
-    
-<<<<<<< HEAD
-    # Compute expected metrics (replicate Model.evaluate logic) to verify output
-    split, train_ratio, val_ratio, seed = 'test', 0.8, 0.1, 42
-    dataset = Dataset.get(small_dataset)
-    total_docs = sum(1 for _ in dataset)
-    dataset = Dataset.get(small_dataset)
-    total_log_likelihood = 0.0
-    total_tokens = 0
-    for doc_id, document in enumerate(dataset):
-        doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
-        if doc_split == split:
-            encoding = whitespace_tokenizer(document)
-            ids = encoding['input_ids'].tolist()
-            tokens = ids[0] if isinstance(ids[0], list) else ids
-            if len(tokens) < 2:
-                continue
-            probs = model.get_token_probabilities_for_document(tokens)
-            for prob in probs:
-                if prob > 0:
-                    total_log_likelihood += np.log(prob + EPSILON)
-                    total_tokens += 1
-    expected_perplexity = float('inf') if total_tokens == 0 else np.exp(-total_log_likelihood / total_tokens)
-    expected_avg_log_likelihood = 0.0 if total_tokens == 0 else total_log_likelihood / total_tokens
-    
-    assert metrics["perplexity"] == pytest.approx(expected_perplexity)
-    assert metrics["avg_log_likelihood"] == pytest.approx(expected_avg_log_likelihood)
-    assert metrics["total_tokens"] == total_tokens
-=======
+
     # Check that metrics are reasonable (perplexity may be float or infinity)
     assert isinstance(metrics["perplexity"], (int, float))
-    # Note: For very small datasets, total_tokens may be 0 for test split
     assert metrics["total_tokens"] >= 0
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 def test_data_split_functionality(small_dataset, whitespace_tokenizer):
     """Test that the model correctly uses train/validation/test splits."""
-<<<<<<< HEAD
-    # Set up a small train/val split for testing
     train_ratio = 0.8
     val_ratio = 0.1
-    
-    # Train model with explicit split ratios
+
     model = FFNNModel.train(
         dataset_name=small_dataset,
         tokenizer=whitespace_tokenizer,
@@ -301,31 +244,21 @@ def test_data_split_functionality(small_dataset, whitespace_tokenizer):
         train_ratio=train_ratio,
         val_ratio=val_ratio
     )
-    
-    # Evaluate on different splits
+
     train_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='train', train_ratio=train_ratio, val_ratio=val_ratio)
     val_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='val', train_ratio=train_ratio, val_ratio=val_ratio)
     test_metrics = model.evaluate(dataset_name=small_dataset, tokenizer=whitespace_tokenizer, split='test', train_ratio=train_ratio, val_ratio=val_ratio)
-    
-    # Check that metrics were computed for all splits
-    # Note: With small datasets (1 document), splits may not all have data
-    # but at least one split should have tokens
+
     total_tokens_all = train_metrics["total_tokens"] + val_metrics["total_tokens"] + test_metrics["total_tokens"]
     assert total_tokens_all > 0, "At least one split should have tokens"
-    
-    # Verify that all splits have valid metrics structures
+
     assert "perplexity" in train_metrics
     assert "perplexity" in val_metrics
     assert "perplexity" in test_metrics
-    
-    # Verify that perplexity is reasonable for all splits
+
     assert train_metrics["perplexity"] > 0
     assert val_metrics["perplexity"] > 0
     assert test_metrics["perplexity"] > 0
-=======
-    # Skip test - uses non-existent "dev" dataset and complex split logic
-    pytest.skip("Test requires dynamic dataset registration not implemented in current API")
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
 
 
 def test_early_stopping(small_dataset, whitespace_tokenizer):

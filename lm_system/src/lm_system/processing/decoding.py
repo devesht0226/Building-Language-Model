@@ -105,20 +105,13 @@ class DecodingHistory():
         """ get embeddings for the history and for the complete vocabulary """
         self.tokenizer = tokenizer
         self.uses_embedding = True
-<<<<<<< HEAD
         if not FASTTEXT_AVAILABLE:
             logger.warning("fasttext not available, contrastive decoding will not work")
             self.ft = None
             self.embeddings = None
             self.vocabulary_emb = None
             return
-=======
-        
-        if not FASTTEXT_AVAILABLE:
-            logger.warning("FastText not available. Skipping embedding initialization.")
-            return
-            
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
+
         fasttext.util.download_model('en', if_exists='ignore')
         self.ft = fasttext.load_model(cfg.FASTTEXT_MODEL)
         
@@ -139,13 +132,8 @@ class DecodingHistory():
     
     def get_embedding(self, token_id: torch.Tensor | None = None, token: str | None = None):
         if not FASTTEXT_AVAILABLE or self.ft is None:
-<<<<<<< HEAD
             raise RuntimeError("fasttext not available for embeddings")
-=======
-            # Return a zero embedding if fasttext is not available
-            return torch.zeros((1, 300))  # Default fasttext dimension
-            
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
+
         if token:
             embedding = torch.reshape(
                 torch.tensor(self.ft.get_word_vector(token)), (1, -1))

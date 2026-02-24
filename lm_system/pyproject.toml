@@ -24,6 +24,10 @@ psutil = "^7.1.0"
 lorem-text = "^3.0"
 
 
+[tool.pytest.ini_options]
+basetemp = ".pytest-tmp"
+testpaths = ["tests"]
+
 [tool.coverage.run]
 source = ["src"]
 omit = [

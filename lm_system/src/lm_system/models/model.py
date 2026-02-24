@@ -160,8 +160,11 @@ class Model(ABC):
         except FileNotFoundError as e:
             logger.error(f"Config file for {model_name} not found: {e}")
             raise ValueError(f"No registered model with the name {model_name}")
-        model_class = Model.get(config.get("model_type"))        
-        return model_class(**config)
+        model_class = Model.get(config.get("model_type"))
+        # Keys saved in config but not accepted by model __init__
+        skip_keys = {"model_type", "vocab_size"}
+        init_config = {k: v for k, v in config.items() if k not in skip_keys}
+        return model_class(**init_config)
 
     # @abstractmethod
     # def get_token_probabilities_for_document(self, tokens: list) -> list:
@@ -281,19 +284,12 @@ class Model(ABC):
         
         logger.info(f"Evaluating {self.model_name} model on dataset '{dataset_name}' (split: {split})...")
         
-<<<<<<< HEAD
         # Count total documents first for deterministic split
         total_docs = sum(1 for _ in dataset)
         dataset = Dataset.get(dataset_name)  # Re-get iterator
-        
+
         for doc_id, document in enumerate(dataset):
             # Check if document belongs to requested split
-=======
-        # Reset dataset iterator
-        dataset = Dataset.get(dataset_name)
-        for doc_id, document in enumerate(dataset):
-            # Check if document belongs to requested split (pass total_docs for proper split calculation)
->>>>>>> ea6b8da3f2308e2eefd06be605922369ab1cc477
             doc_split = get_document_split(doc_id, total_docs, train_ratio, val_ratio, seed)
             
             if doc_split == split:
