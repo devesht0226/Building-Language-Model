@@ -34,7 +34,10 @@ import random
 import math
 import unicodedata
 import heapq
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
@@ -1514,10 +1517,13 @@ class WordPieceTokenizer(Tokenizer):
 
             merge_count += 1
             if merge_count % 500 == 0:
-                rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                rss_msg = ""
+                if resource is not None:
+                    rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                    rss_msg = f" | RSS: {rss_kb} KB"
                 logger.info(
                     f"Merges: {merge_count} | vocab size: {len(vocab)} | "
-                    f"active pairs: {len(pair_freqs)} | RSS: {rss_kb} KB"
+                    f"active pairs: {len(pair_freqs)}{rss_msg}"
                 )
 
         # Step 7: Save vocabulary

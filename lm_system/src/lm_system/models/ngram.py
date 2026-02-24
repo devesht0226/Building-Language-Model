@@ -33,7 +33,8 @@ from lm_system.processing.dataset import StreamingDataset
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.models.ngram_mmap import MemoryMappedNgramStorage
-from lm_system.models.ngram_lmdb import LMDBStorage
+
+# LMDBStorage imported lazily when storage_type='lmdb' so lmdb is optional
 
 # Use centralized logging
 logger = cfg.MODULE_LOG
@@ -122,6 +123,7 @@ class NgramModel(Model):
                     capacity = open(storage_path / "capacity.txt").read().strip()
                     self.storage = MemoryMappedNgramStorage(storage_path / "ngrams.mmap", capacity=int(capacity))
                 elif storage_type == "lmdb":
+                    from lm_system.models.ngram_lmdb import LMDBStorage
                     self.storage = LMDBStorage(storage_path / "ngrams.lmdb")
                 else:
                     with open(storage_path / "ngrams.pkl", 'rb') as f:
@@ -698,6 +700,8 @@ class NgramModel(Model):
     @classmethod
     def _train_lmdb(cls, n, storage_path, token_stream, vocab_size, tokenizer):
         """LMDB storage with dynamic capacity estimation."""
+        from lm_system.models.ngram_lmdb import LMDBStorage
+
         lmdb_storage_path = storage_path / "ngrams.lmdb"
 
         capacity = 0
