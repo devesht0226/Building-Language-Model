@@ -34,7 +34,7 @@ def models():
 @click.option('--dataset', required=True, help='Dataset to use for training')
 @click.option('--tokenizer', required=True, help='Tokenizer to use. Expects the ID of an existing, pretrained tokenizer.)')
 @click.option('--n', type=int, required=True, help='N-gram size (e.g., 2 for bigram)')
-@click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap or memory')
+@click.option('--storage-type', type=str, default='mmap', help='Storage type: mmap, memory, or lmdb')
 @click.option('--smoothing-method', type=str, default='laplace', help='Smoothing method: laplace, stupid_backoff, good_turing')
 def ngram(dataset, tokenizer, n, storage_type, smoothing_method):
     """Train the Ngram model.
@@ -126,7 +126,7 @@ def available():
 
 
 @tokenizers.command()
-@click.option('--dataset', type=str, default='dev', help='The identifier of the dataset.')
+@click.option('--dataset', type=str, default='loremipsum', help='The identifier of the dataset.')
 @click.option('--max-size', type=int, default=50000, help='The maximum size of the vocabulary')
 @click.option("--min-freq", type=int, default=1, help="Only keep tokens seen this many times")
 @click.argument('name')
@@ -151,7 +151,7 @@ def train(dataset: str, max_size: int, min_freq: int, name: str):
         click.echo(f"Valid datasets are: {Dataset.available()}")
         exit(0)
     
-    tokenizer_cls.train(dataset, max_size)
+    tokenizer_cls.train(dataset, max_size, min_freq=min_freq)
 
 
 @cli.command()

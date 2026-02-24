@@ -33,6 +33,7 @@ from lm_system.processing.dataset import StreamingDataset
 from lm_system.processing.tokenizer import Tokenizer
 from lm_system.models.model import Model
 from lm_system.models.ngram_mmap import MemoryMappedNgramStorage
+from lm_system.models.ngram_lmdb import LMDBStorage
 
 # Use centralized logging
 logger = cfg.MODULE_LOG
@@ -79,13 +80,12 @@ class NgramModel(Model):
         model_name: str = None,
         tokenizer_name: str = None,
         n: int = 2,
-        storage_type: str = "mmap",  # "mmap" for memory-mapped, "memory" for in-memory
+        storage_type: str = "mmap",  # "mmap", "memory", or "lmdb"
         tokenizer: Optional[Tokenizer] = None,
         smoothing_method: Optional[str] = None,
         smoothing_params: Optional[Dict[str, Any]] = None,
         **kwargs
     ):
-        # Handle parameter mismatch from config loading
         if tokenizer_name is None:
             tokenizer_name = kwargs.get("trained_tokenizer_name")
 
@@ -95,15 +95,12 @@ class NgramModel(Model):
             try:
                 self.tokenizer = Tokenizer.from_pretrained(tokenizer_name)
             except (ValueError, FileNotFoundError):
-                # For models loaded from path, tokenizer may not exist yet
-                # It will be handled in load() or can be set manually
                 self.tokenizer = None
         else:
-            # Allow tokenizer to be None if model_name is provided (will be loaded from saved model)
             if model_name is None:
                 raise ValueError("Either tokenizer or tokenizer_name must be provided")
             else:
-                self.tokenizer = None  # Will be loaded in load() or set manually
+                self.tokenizer = None
 
         self.n = n
         self.model_name = model_name or kwargs.get("trained_model_name")
@@ -121,22 +118,21 @@ class NgramModel(Model):
                 with open(storage_path / "vocabulary.pkl", 'rb') as f:
                     self.vocab = list(pickle.load(f))
             
-                # Initialize storage based on type
                 if storage_type == "mmap":
                     capacity = open(storage_path / "capacity.txt").read().strip()
                     self.storage = MemoryMappedNgramStorage(storage_path / "ngrams.mmap", capacity=int(capacity))
-                else:  # Load ngrams from pickle format for in-memory models            
+                elif storage_type == "lmdb":
+                    self.storage = LMDBStorage(storage_path / "ngrams.lmdb")
+                else:
                     with open(storage_path / "ngrams.pkl", 'rb') as f:
                         self.ngram_counts = pickle.load(f)
                 logger.info(f"Loaded n-gram model {self.model_name}")
             else:
-                 # New model initialization (no storage yet)
                  logger.info(f"Initializing new n-gram model {self.model_name}")
                  self.vocab = list(self.tokenizer.vocab) if hasattr(self.tokenizer, 'vocab') else []
                  if storage_type == "memory":
                      self.ngram_counts = [defaultdict(int) for _ in range(n)]
         else:
-             # New model initialization (no storage yet)
              logger.info(f"Initializing new n-gram model (unnamed)")
              self.vocab = list(self.tokenizer.vocab) if hasattr(self.tokenizer, 'vocab') else []
              if storage_type == "memory":
@@ -154,27 +150,24 @@ class NgramModel(Model):
         
         storage_path.mkdir(parents=True, exist_ok=True)
         
-        # Save vocabulary
         with open(storage_path / "vocabulary.pkl", 'wb') as f:
             pickle.dump(list(self.vocab), f)
 
-        # Save storage
         if self.storage_type == "memory":
             with open(storage_path / "ngrams.pkl", 'wb') as f:
                 pickle.dump(self.ngram_counts, f)
             logger.info(f"In-memory n-gram model saved to {storage_path}")
+        elif self.storage_type == "lmdb":
+            if self.storage:
+                self.storage.flush_batch()
+            logger.info(f"LMDB n-gram model saved to {storage_path}")
         else:
-            # MemoryMappedNgramStorage writes to disk automatically, but we might want to copy/flush or save capacity
             if self.storage:
                 self.storage.flush()
                 with open(storage_path / "capacity.txt", 'w') as f:
                     f.write(str(self.storage.max_entries))
         
-        # Save config
         config_path = cfg.MODEL_CONFIG_PATH / f"{self.model_name}.yaml"
-        # If saving to custom path, maybe don't save to global config dir? 
-        # But existing logic usually saves metadata to the artifact location. 
-        # For simplicity, we also ensure config exists in the model dir for portability if needed.
         
         config = {
             'model_type': self.model_type,
@@ -579,7 +572,7 @@ class NgramModel(Model):
         Truncation and padding are applied to each token sequence before n-gram extraction,
         using n as both truncation and padding length.
         
-        :param storage_type: "mmap" for memory-mapped storage, "memory" for in-memory storage
+        :param storage_type: "mmap" for memory-mapped, "memory" for in-memory, "lmdb" for LMDB storage
         """
         smoothing_method = kwargs.get("smoothing_method", "laplace")
         # Handle tokenizer argument (can be name str or instance)
@@ -603,7 +596,6 @@ class NgramModel(Model):
         vocab_size = len(vocab)
         logger.info(f"Using vocabulary of size {vocab_size}")
 
-        # StreamingDataset yields token-id sequences; padding=n for short docs, no truncation
         token_stream = StreamingDataset(
             dataset_name=dataset_name,
             tokenizer=tokenizer,
@@ -612,23 +604,21 @@ class NgramModel(Model):
             padding=n,
         )
 
-        # Prepare storage path and model name
         model_name = f"{cls.model_type}-{n}-{dataset_name}-{tokenizer.tokenizer_type}"
         storage_path = cfg.MODEL_PATH / cls.model_type / model_name
         storage_path.mkdir(parents=True, exist_ok=True)
 
-        # Train with selected storage backend
         if storage_type == "mmap":
             cls._train_mmap(cls, n, storage_path, token_stream, vocab_size, tokenizer)
+        elif storage_type == "lmdb":
+            cls._train_lmdb(n, storage_path, token_stream, vocab_size, tokenizer)
         else:
             cls._train_in_memory(cls, n, storage_path, token_stream, tokenizer)
 
-        # Save vocabulary
         data_path = storage_path / "vocabulary.pkl"
         with open(data_path, 'wb') as f:
             pickle.dump(vocab, f)
 
-        # Save configuration
         config_path = cfg.MODEL_CONFIG_PATH / f"{model_name}.yaml"
         config = {
             'model_type': cls.model_type,
@@ -645,7 +635,6 @@ class NgramModel(Model):
 
         logger.info(f"Model training completed. Model data saved to {data_path}")
         
-        # Return a model instance
         return cls(
             model_name=model_name,
             tokenizer_name=tokenizer_name,
@@ -706,6 +695,46 @@ class NgramModel(Model):
         
         open(storage_path / "capacity.txt", 'w').write(f"{storage.max_entries}")
         
+    @classmethod
+    def _train_lmdb(cls, n, storage_path, token_stream, vocab_size, tokenizer):
+        """LMDB storage with dynamic capacity estimation."""
+        lmdb_storage_path = storage_path / "ngrams.lmdb"
+
+        capacity = 0
+        for i in range(1, int(n + 1)):
+            capacity += (vocab_size * cls.capacity_modifier.get(str(n), cls.capacity_modifier["n"]))
+
+        logger.info(f"Initializing LMDB storage with capacity: {capacity:,} entries")
+        logger.info(f"Expected load factor: ~{(vocab_size / capacity * 100):.1f}%")
+
+        storage = LMDBStorage(
+            lmdb_storage_path,
+            capacity=capacity,
+        )
+
+        for tokens in token_stream:
+            text = tokens
+            chunk_ngrams = defaultdict(int)
+
+            last_ind = len(text)
+            for ind in range(0, last_ind):
+                for order in range(1, n + 1):
+                    if ind + order > last_ind:
+                        continue
+                    ngram = tuple(text[ind:ind + order])
+                    chunk_ngrams[ngram] += 1
+
+            storage.store_ngram_count_batch(chunk_ngrams)
+            storage.flush_batch()
+
+        stats = storage.get_stats()
+        logger.info("Storage statistics:")
+        logger.info(f"  - Total entries: {stats['total_entries']:,}")
+        logger.info(f"  - Storage utilization: {stats['utilization']*100:.1f}%")
+        logger.info(f"  - File size: {stats['file_size_mb']:.1f} MB")
+
+        open(storage_path / "capacity.txt", 'w').write(f"{storage.max_entries}")
+
     def _train_in_memory(cls, n: int, storage_path: Path, token_stream: Iterable, tokenizer):
         """ Train the n-gram with in-memory backend (i.e. using dictionaries) 
         TODO: for efficiency, implement with sparse matrix (makes frequencies faster to compute)
