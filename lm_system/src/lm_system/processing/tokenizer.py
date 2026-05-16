@@ -152,15 +152,13 @@ class Tokenizer(ABC):
         Tokenize text and return BatchEncoding with input_ids and attention_mask.
         """
         tokens = self.tokenize(text)
-        print(tokens)
         ids = [
             self.token_to_id[tok] 
             if tok in self.token_to_id 
             else self.token_to_id[SpecialTokens.UNK.value]
             for tok in tokens
         ]
-        print(ids)
-        
+
         _ids = torch.tensor([ids])
         attention_mask = torch.ones_like(_ids)
 
@@ -335,7 +333,6 @@ class RuleBasedTokenizer(Tokenizer):
         A simple regex-based approximation of PTB tokenization:
         splits words and punctuation into separate tokens.
         """
-        print(text)
         # 0) normalize curly apostrophes
         text = text.replace("'", "'").replace("'", "'")
         text = text.replace('"', '"').replace('"', '"')
@@ -585,12 +582,13 @@ class BpeTokenizer(Tokenizer):
             best = max(pair_counts, key=pair_counts.get)
             merges.append(list(best))
 
-            # apply that merge everywhere
+            # apply that merge everywhere (use lambda so replacement is literal, not regex-escaped)
             pattern = re.compile(rf"(?<!\S){re.escape(best[0])}\s{re.escape(best[1])}(?!\S)")
+            repl = best[0] + best[1]
             new_wf = {}
             for symbols, freq in word_freq.items():
                 s = " ".join(symbols)
-                s_new = pattern.sub(best[0] + best[1], s)
+                s_new = pattern.sub(lambda m: repl, s)
                 new_wf[tuple(s_new.split())] = new_wf.get(tuple(s_new.split()), 0) + freq
             word_freq = new_wf
 
@@ -601,8 +599,9 @@ class BpeTokenizer(Tokenizer):
         subword_list = sorted(list(subword_set))
 
         # Filter out special tokens from subword list (they get reserved positions)
+        special_values = {e.value for e in SpecialTokens}
         regular_subwords = [sw for sw in subword_list 
-                            if sw not in SpecialTokens]
+                            if sw not in special_values]
         
         # Build vocabulary with reserved positions for special tokens
         vocabulary = [_.value for _ in SpecialTokens] + regular_subwords
@@ -1323,7 +1322,8 @@ class WordPieceTokenizer(Tokenizer):
             for word in words:
                 if not should_keep_token(word):
                     continue
-                word_freqs[word] += 1
+                # Use get() to be robust when word_freqs has been pruned to a plain dict
+                word_freqs[word] = word_freqs.get(word, 0) + 1
             batch_seen += 1
             if batch_seen >= batch_size:
                 if len(word_freqs) > max_unique_words:
@@ -1619,6 +1619,4 @@ class WordPieceTokenizer(Tokenizer):
         )
 
 if __name__ == "__main__":
-    logger.info(f"Available Tokenizers: {Tokenizer.configurations()}")
-    t = Tokenizer.from_pretrained("whitespace-loremipsum-439")
-    print(t("[BOS] Lorem ipsum dolor sit amet, [SEP] consectetur adipiscing elit. [EOS]"))
+    logger.info("Available Tokenizers: %s", Tokenizer.configurations())

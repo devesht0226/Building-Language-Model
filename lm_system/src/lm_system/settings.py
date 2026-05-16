@@ -22,15 +22,13 @@ if (
     BASE_PATH = configured_base
     DATA_PATH = configured_data
 else:
-    # Auto-detecting project root
+    # Auto-detect repo root (works for project-lm-ss25, Building-Language-Model, any clone name)
     current_file = Path(__file__).resolve()
     for parent in current_file.parents:
-        # Look specifically for your known project folder name
-        if parent.name == "project-lm-ss25":
+        if (parent / "lm_system" / "src" / "lm_system").is_dir():
             BASE_PATH = parent
             break
     else:
-        # fallback if the folder name changes in future
         BASE_PATH = current_file.parents[3]
 
     DATA_PATH = BASE_PATH / "datasets"

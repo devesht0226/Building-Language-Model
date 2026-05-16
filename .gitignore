@@ -3,3 +3,14 @@ logs/
 generated/
 datasets/
 profiling/output/
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+.env
+*.log
+venv/
+.venv/
+lm_system/venv/
+lm_system/package-lock.json
+lm_system/.pytest-tmp/

@@ -886,7 +886,7 @@ class AdaptiveGreedyContrastive(Decoder):
         """
         # Handle edge cases
         if logits.numel() == 0:
-            print("Warning: Empty logits tensor, returning default token ID 0")
+            logger.warning("Empty logits tensor, returning default token ID 0")
             return 0
         
         # Apply the selected strategy

@@ -1,86 +1,156 @@
-Basis module for the LM system. 
+# lm_system
 
-### Dependencies
+Core language modeling package: datasets, preprocessing, five tokenizer types, N-gram / FFNN / RNN models, training CLI, evaluation, generation API.
 
-Dependencies are managed via poetry, see the documentation for installation notes:py
+## Dependencies
 
-- Install dependencies: 
+Managed with [Poetry](https://python-poetry.org/):
 
-    `poetry install`
-
-- Add a new dependency:
-
-    `poetry add <dependency name>`
-
-- To run the project or tests, activate the environment first:
-
-    `poetry shell`
-
-- Run the api:
-
-    `fastapi dev src/lm_system/main.py --port 8080`
-
-- Run the cli to train models:
-
-    `python3 train.py --help`
-
-### Settings
-
-- Set the appropriate paths in `./src/lm_system/settings.yaml`
-- !Important: When changing the settings file, set `git update-index --assume-unchanged lm_system/src/lm_system/settings.yaml`. Do not commit changes to this file.
-
-### Tests
-
-- To run the test, go to `./tests` and run `pytest`
-
-#### Test Coverage (Issue #13)
-
-Test coverage is configured using `pytest-cov`. To run tests with coverage:
-
-**Windows:**
 ```bash
-run_coverage.bat
+poetry install
+poetry shell
 ```
 
-**Linux/Mac:**
+Add a dependency: `poetry add <package>`
+
+## Configuration
+
+1. Copy `src/lm_system/settings.yaml.example` → `src/lm_system/settings.yaml` if needed.  
+2. If `base_path` / `data_path` are omitted or invalid, `settings.py` walks up to find **`project-lm-ss25`** and uses `datasets/` under it.  
+3. Do **not** commit personal paths. Optional:
+
+   ```bash
+   git update-index --assume-unchanged src/lm_system/settings.yaml
+   ```
+
+| Setting | Purpose |
+|---------|---------|
+| `debug` | Extra logging/timing (`false` for normal runs) |
+| `fasttext` | Embedding file for contrastive decoding |
+| `origins` | CORS for the web UI |
+
+## Training CLI
+
+Run from this directory (`lm_system/`):
+
 ```bash
-chmod +x run_coverage.sh
-./run_coverage.sh
+poetry run python -m lm_system.train --help
+poetry run python -m lm_system.train tokenizers --help
+poetry run python -m lm_system.train models --help
 ```
 
-**Manual:**
+### Typical workflow
+
 ```bash
-pytest --cov=src --cov-report=html --cov-report=term-missing
+# 1. Tokenizer
+poetry run python -m lm_system.train tokenizers train \
+  --dataset loremipsum --max-size 500 --min-freq 1 whitespace
+
+poetry run python -m lm_system.train tokenizers available
+
+# 2. Model (use exact tokenizer name from above)
+poetry run python -m lm_system.train models ngram \
+  --dataset loremipsum --tokenizer whitespace-loremipsum-231 \
+  --n 5 --smoothing-method stupid_backoff
+
+poetry run python -m lm_system.train models ffnn \
+  --dataset loremipsum --tokenizer whitespace-loremipsum-231 --context-size 5
+
+# 3. Evaluate (train split)
+poetry run python eval_model_on_train.py ngram-5-loremipsum-whitespace loremipsum
 ```
 
-**View Coverage Report:**
-- HTML Report: Open `htmlcov/index.html` in your browser
-- Terminal Report: Shown after running tests
+**Model naming**
 
-**Coverage Configuration:**
-- Coverage settings are in `pyproject.toml` under `[tool.coverage.*]`
-- Source code: `src/`
-- Excluded: tests, venv, generated files, cache files
+| Type | Pattern |
+|------|---------|
+| N-gram | `ngram-{n}-{dataset}-{tokenizer_type}` |
+| FFNN | `ffnn-{context}-{dataset}-{full_tokenizer_name}-{activation}-{vocab_size}` |
+| RNN | `rnn-{hidden}-{dataset}-{tokenizer_type}-{dataset}-{vocab}-{rnn_type}-{vocab}` |
 
-### Build container (i.e. for Slurm)
+After training, configs are under `../generated/models/config/*.yaml` (gitignored). Use `trained_model_name` from the YAML or the CLI success message.
 
-From this directory (`/lm_system`), run:
+## Evaluation script
 
-- Build the base image. Do this only once, unless the dependencies change. 
+[`eval_model_on_train.py`](eval_model_on_train.py) — single entry point for train-split perplexity:
 
-    `make build-base`
+```bash
+poetry run python eval_model_on_train.py <model_name> <dataset_name>
+```
 
-- Build the image with the local code:
+Evaluates with `split="train"`, `train_ratio=0.8`, `val_ratio=0.1`, `seed=42`.
 
-    `make build-base`
+## Experiment automation
 
-- Push the image to the gitlab registry:
+| Script | Purpose |
+|--------|---------|
+| [`run_harry_potter_unigram_wordpiece_experiment.py`](run_harry_potter_unigram_wordpiece_experiment.py) | Train Unigram + WordPiece tokenizers, N-gram + FFNN each, eval, print 2×2 table |
+| [`check_stored_preprocessed.py`](../check_stored_preprocessed.py) (repo root) | List preprocessed datasets |
 
-    `make publish`
+Command-by-command plans: see [**EXPERIMENTS.md**](EXPERIMENTS.md).
 
-Note: The working-directory in the container is `/lm_system/src/lm_system`
+## Results report
 
-You can test if the container works with: 
+- [**reports/loremipsum_full_report.html**](reports/loremipsum_full_report.html) — full 5×3 loremipsum grid; N-gram perplexity &lt; 10 on train split for all tokenizers.  
+- `reports/small_datasets_perplexity.html` — older draft; prefer the full report above.
 
-`docker run registry.webis.de/code-teaching/projects/project-lm-ss25:0.0.1 python3 -c "import torch; print(torch.cuda.is_available())"`
+## API
 
+```bash
+poetry run fastapi dev src/lm_system/main.py --port 8080
+```
+
+## Tests and coverage
+
+From `lm_system/`:
+
+```bash
+poetry run pytest
+```
+
+With coverage (Windows / Linux):
+
+```bash
+run_coverage.bat    # Windows
+./run_coverage.sh   # Linux/Mac
+```
+
+Manual: `poetry run pytest --cov=src --cov-report=html --cov-report=term-missing`  
+Open `htmlcov/index.html`. Details: [COVERAGE_GUIDE.md](COVERAGE_GUIDE.md).
+
+## Docker / Slurm
+
+From `lm_system/`:
+
+```bash
+make build-base    # once, or when dependencies change
+make build         # image with local code
+make publish       # push to registry
+```
+
+Test GPU in image:
+
+```bash
+docker run registry.webis.de/code-teaching/projects/project-lm-ss25:0.0.1 \
+  python3 -c "import torch; print(torch.cuda.is_available())"
+```
+
+Container working directory: `/lm_system/src/lm_system`.
+
+## Package layout
+
+```
+src/lm_system/
+  processing/     datasets, tokenizers, preprocessing, decoding
+  models/         ngram, ffnn, rnn, model base
+  train.py        CLI
+  main.py         FastAPI
+  settings.py     paths and logging
+```
+
+## Related docs
+
+- [../CONTRIBUTING.md](../CONTRIBUTING.md) — preprocessing + pipeline (main technical guide)  
+- [EXPERIMENTS.md](EXPERIMENTS.md)  
+- [../STORED_PREPROCESSED_DATASETS_PUSH_SUMMARY.md](../STORED_PREPROCESSED_DATASETS_PUSH_SUMMARY.md)  
+- [../README.md](../README.md)  

@@ -162,7 +162,7 @@ class Model(ABC):
             raise ValueError(f"No registered model with the name {model_name}")
         model_class = Model.get(config.get("model_type"))
         # Keys saved in config but not accepted by model __init__
-        skip_keys = {"model_type", "vocab_size"}
+        skip_keys = {"model_type", "vocab_size", "trained_model_name"}
         init_config = {k: v for k, v in config.items() if k not in skip_keys}
         return model_class(**init_config)
 

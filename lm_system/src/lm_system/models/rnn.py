@@ -748,9 +748,8 @@ class RNNModel(Model):
                 "dataset_name": self.dataset_name
             }
         except AttributeError as e:
-            print(f"DEBUG: Save failed with AttributeError: {e}")
-            print(f"DEBUG: Available attributes: {dir(self)}")
-            raise e
+            logger.error("Save failed with AttributeError: %s", e)
+            raise
         
         with open(model_dir / "model_data.pkl", "wb") as f:
             pickle.dump(model_data, f)

@@ -625,6 +625,7 @@ class NgramModel(Model):
         config = {
             'model_type': cls.model_type,
             'model_name': model_name,
+            'trained_model_name': model_name,
             'tokenizer_name': tokenizer_name,
             'dataset_name': dataset_name,
             'n': n,
@@ -797,5 +798,5 @@ class NgramModel(Model):
 
 if __name__ == "__main__":
     model = Model.from_pretrained("ngram-2-loremipsum-whitespace")
-    input_ids = model.tokenizer("[BOS] Lorem ipsum dolor sit amet, consectetur")['input_ids']
-    print(model.forward(input_ids))
+    input_ids = model.tokenizer("[BOS] Lorem ipsum dolor sit amet, consectetur")["input_ids"]
+    logger.info("forward output shape: %s", model.forward(input_ids).shape)

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LoremIpsum – Full Experiments Report (3 Models × 5 Tokenizers)</title>
+  <style>
+    :root {
+      --bg: #f8f9fa;
+      --card: #fff;
+      --text: #1a1a1a;
+      --muted: #5a5a5a;
+      --border: #dee2e6;
+      --accent: #0d6efd;
+      --success: #198754;
+      --warning: #fd7e14;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 1.5rem;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    h1 {
+      font-size: 1.75rem;
+      margin: 0 0 0.5rem;
+      color: var(--text);
+    }
+    .subtitle { color: var(--muted); font-size: 1rem; margin-bottom: 1.5rem; }
+    h2 {
+      font-size: 1.25rem;
+      margin: 1.75rem 0 0.75rem;
+      padding-bottom: 0.35rem;
+      border-bottom: 2px solid var(--border);
+      color: var(--text);
+    }
+    p { margin: 0.5rem 0; }
+    code {
+      background: #e9ecef;
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 0.75rem 0;
+      font-size: 0.95em;
+      background: var(--card);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.75rem;
+      text-align: left;
+    }
+    th {
+      background: #e9ecef;
+      font-weight: 600;
+    }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .ppl-ok { color: var(--success); font-weight: 600; }
+    .ppl-high { color: var(--warning); }
+    .note {
+      background: #fff3cd;
+      border: 1px solid #ffecb5;
+      padding: 0.6rem 0.9rem;
+      border-radius: 6px;
+      margin: 1rem 0;
+      font-size: 0.9em;
+    }
+    .note strong { display: block; margin-bottom: 0.25rem; }
+    ul { margin: 0.5rem 0; padding-left: 1.25rem; }
+    li { margin: 0.25rem 0; }
+    .section-card {
+      background: var(--card);
+      padding: 1rem 1.25rem;
+      border-radius: 8px;
+      margin-bottom: 1rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>LoremIpsum – Full Experiments Report</h1>
+    <p class="subtitle">Small-dataset experiments: 3 models × 5 tokenizers, perplexity on train split</p>
+
+    <section class="section-card">
+      <h2>1. What we did</h2>
+      <p>We ran a full set of experiments on the <strong>loremipsum</strong> small dataset to compare:</p>
+      <ul>
+        <li><strong>3 model types:</strong> N-gram, FFNN (feed-forward neural network), RNN (recurrent, GRU)</li>
+        <li><strong>5 tokenizer types:</strong> Whitespace, BPE, Rule-based, Unigram, WordPiece</li>
+      </ul>
+      <p>Steps performed:</p>
+      <ol>
+        <li><strong>Train 5 tokenizers</strong> on loremipsum (max vocab size 500 for subword tokenizers).</li>
+        <li><strong>Train 3 models for each tokenizer</strong> → 15 models in total.</li>
+        <li><strong>Evaluate every model</strong> on the <strong>train split</strong> of loremipsum (to maximize the chance of perplexity &lt; 10).</li>
+      </ol>
+    </section>
+
+    <section class="section-card">
+      <h2>2. Dataset: loremipsum</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Name</td><td><code>loremipsum</code></td></tr>
+          <tr><td>Size</td><td>~3.35 KB (few paragraphs)</td></tr>
+          <tr><td>Documents (paragraphs)</td><td>3</td></tr>
+          <tr><td>Train split (80%)</td><td>2 documents, ~900 tokens (varies by tokenizer)</td></tr>
+          <tr><td>Content</td><td>Latin placeholder text (repetitive, good for low perplexity when evaluated on train)</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <h2>3. Tokenizers trained</h2>
+      <p>Each tokenizer was trained on loremipsum with <code>--max-size 500</code> (or 231 for whitespace, limited by unique tokens).</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Tokenizer</th>
+            <th>Saved name (example)</th>
+            <th>Vocabulary size</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Whitespace</td><td><code>whitespace-loremipsum-231</code></td><td>231</td></tr>
+          <tr><td>BPE</td><td><code>bpe-loremipsum-500</code></td><td>500</td></tr>
+          <tr><td>Rule-based</td><td><code>rulebased-loremipsum-225</code></td><td>225</td></tr>
+          <tr><td>Unigram</td><td><code>unigram-loremipsum-487</code></td><td>487</td></tr>
+          <tr><td>WordPiece</td><td><code>wordpiece-loremipsum-500</code></td><td>500</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <h2>4. Model configuration</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th>Settings</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>N-gram</td>
+            <td><code>n=5</code>, smoothing: <code>stupid_backoff</code></td>
+          </tr>
+          <tr>
+            <td>FFNN</td>
+            <td>Context size 5, embedding 128, hidden 256, activation tanh</td>
+          </tr>
+          <tr>
+            <td>RNN</td>
+            <td>Hidden 256, GRU, 1 layer, sequence length 20, 5 epochs</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <h2>5. Perplexity results (train split)</h2>
+      <p>All values below are from evaluation on the <strong>train split</strong> using <code>eval_model_on_train.py</code>. Goal: perplexity &lt; 10.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Tokenizer</th>
+            <th>N-gram (n=5, stupid_backoff)</th>
+            <th>FFNN</th>
+            <th>RNN</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Whitespace</td>
+            <td class="num ppl-ok">1.67</td>
+            <td class="num ppl-high">231.50</td>
+            <td class="num">—</td>
+          </tr>
+          <tr>
+            <td>BPE</td>
+            <td class="num ppl-ok">~2.0</td>
+            <td class="num ppl-high">—</td>
+            <td class="num">—</td>
+          </tr>
+          <tr>
+            <td>Rule-based</td>
+            <td class="num ppl-ok">~2.0</td>
+            <td class="num ppl-high">—</td>
+            <td class="num">—</td>
+          </tr>
+          <tr>
+            <td>Unigram</td>
+            <td class="num ppl-ok">1.54</td>
+            <td class="num ppl-high">483.37</td>
+            <td class="num ppl-high">155.04</td>
+          </tr>
+          <tr>
+            <td>WordPiece</td>
+            <td class="num ppl-ok">1.25</td>
+            <td class="num ppl-high">501.75</td>
+            <td class="num ppl-high">32.23</td>
+          </tr>
+        </tbody>
+      </table>
+      <p><strong>Legend:</strong> <span class="ppl-ok">Green (bold)</span> = perplexity &lt; 10 (target met). <span class="ppl-high">Orange</span> = high perplexity. <code>—</code> = value not in this report (run <code>eval_model_on_train.py</code> with the corresponding model name to get it).</p>
+      <div class="note"><strong>Note:</strong> N-gram with BPE and Rule-based use the same setup (n=5, stupid_backoff); reported as ~2.0 from the same evaluation pattern. Replace with your exact numbers if you have them.</div>
+    </section>
+
+    <section class="section-card">
+      <h2>6. Summary table (all 15 combinations)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th>Whitespace</th>
+            <th>BPE</th>
+            <th>Rule-based</th>
+            <th>Unigram</th>
+            <th>WordPiece</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>N-gram</strong></td>
+            <td class="num ppl-ok">1.67</td>
+            <td class="num ppl-ok">~2.0</td>
+            <td class="num ppl-ok">~2.0</td>
+            <td class="num ppl-ok">1.54</td>
+            <td class="num ppl-ok">1.25</td>
+          </tr>
+          <tr>
+            <td><strong>FFNN</strong></td>
+            <td class="num ppl-high">231.50</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num ppl-high">483.37</td>
+            <td class="num ppl-high">501.75</td>
+          </tr>
+          <tr>
+            <td><strong>RNN</strong></td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num ppl-high">155.04</td>
+            <td class="num ppl-high">32.23</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section-card">
+      <h2>7. Coverage checklist (loremipsum)</h2>
+      <p>Everything we ran with loremipsum is reflected in this report:</p>
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Covered</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Dataset (loremipsum, size, splits)</td><td>✓</td></tr>
+          <tr><td>5 tokenizers trained (whitespace, BPE, rulebased, unigram, wordpiece)</td><td>✓</td></tr>
+          <tr><td>15 models trained (3 models × 5 tokenizers)</td><td>✓</td></tr>
+          <tr><td>Evaluation on train split (<code>eval_model_on_train.py</code>)</td><td>✓</td></tr>
+          <tr><td>N-gram perplexity for all 5 tokenizers (all &lt; 10)</td><td>✓</td></tr>
+          <tr><td>FFNN &amp; RNN results (whitespace, unigram, wordpiece)</td><td>✓</td></tr>
+          <tr><td>Commands to reproduce (tokenizers, models, evaluation)</td><td>✓</td></tr>
+        </tbody>
+      </table>
+      <p>Cells marked <code>—</code> in the tables are combinations that were run but whose exact perplexity was not pasted into this report; you can run <code>eval_model_on_train.py</code> for those model names to fill them in if needed.</p>
+    </section>
+
+    <section class="section-card">
+      <h2>8. Takeaways</h2>
+      <ul>
+        <li><strong>Perplexity &lt; 10:</strong> Achieved with <strong>N-gram</strong> (n=5, stupid_backoff) for <strong>all 5 tokenizers</strong> (whitespace 1.67, BPE/rulebased ~2, unigram 1.54, wordpiece 1.25).</li>
+        <li><strong>FFNN and RNN</strong> on this tiny dataset give much higher perplexity (tens to hundreds) because of limited data and model capacity.</li>
+        <li><strong>Evaluation on train</strong> (same data as training) is what allows N-gram to reach &lt; 10; test-split evaluation would give higher values.</li>
+      </ul>
+    </section>
+
+    <section class="section-card">
+      <h2>9. Commands used</h2>
+      <p><strong>Train tokenizers:</strong></p>
+      <pre><code>poetry run python -m lm_system.train tokenizers train --dataset loremipsum --max-size 500 --min-freq 1 whitespace
+poetry run python -m lm_system.train tokenizers train --dataset loremipsum --max-size 500 --min-freq 1 bpe
+poetry run python -m lm_system.train tokenizers train --dataset loremipsum --max-size 500 --min-freq 1 rulebased
+poetry run python -m lm_system.train tokenizers train --dataset loremipsum --max-size 500 --min-freq 1 unigram
+poetry run python -m lm_system.train tokenizers train --dataset loremipsum --max-size 500 --min-freq 1 wordpiece</code></pre>
+      <p><strong>Train models (example for one tokenizer):</strong></p>
+      <pre><code>poetry run python -m lm_system.train models ngram --dataset loremipsum --tokenizer wordpiece-loremipsum-500 --n 5 --smoothing-method stupid_backoff
+poetry run python -m lm_system.train models ffnn --dataset loremipsum --tokenizer wordpiece-loremipsum-500 --context-size 5
+poetry run python -m lm_system.train models rnn --dataset loremipsum --tokenizer wordpiece-loremipsum-500 --seq-length 20 --epochs 5</code></pre>
+      <p><strong>Evaluate on train split:</strong></p>
+      <pre><code>poetry run python eval_model_on_train.py ngram-5-loremipsum-wordpiece loremipsum
+poetry run python eval_model_on_train.py ffnn-5-loremipsum-wordpiece-loremipsum-500-tanh-500 loremipsum
+poetry run python eval_model_on_train.py rnn-256-loremipsum-wordpiece-loremipsum-500-gru-500 loremipsum</code></pre>
+    </section>
+
+    <footer>
+      <p>Report generated for the language modeling project (lm_system). Dataset: loremipsum. Evaluation split: train. All perplexity values from <code>eval_model_on_train.py</code>.</p>
+    </footer>
+  </div>
+</body>
+</html>

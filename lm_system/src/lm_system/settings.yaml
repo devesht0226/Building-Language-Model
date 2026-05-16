@@ -1,14 +1,15 @@
 # Configuration for the Language Model System
+# Copy to settings.yaml and set base_path/data_path for your machine if auto-detect fails.
 
 # NOTE: Changes logging and timing. Set to false for live deployment. Default is False
-debug: true
+debug: false
 
 # NOTE: Fasttext is used for word embeddings (i.e. for contrastive decoding). Default is cc.en.300.bin
 fasttext: 'cc.en.300.bin'
 
-# Local development paths
-base_path: "E:/lm project 1/project-lm-ss25"
-data_path: "E:/lm project 1/project-lm-ss25/datasets"
+# Optional: override paths. If unset or paths do not exist, settings.py auto-detects project-lm-ss25.
+# base_path: ""
+# data_path: ""
 
 # NOTE: Use these path when using a nfs mounted ceph on windows
 # base_path: \\nfs.ceph.dw.webis.de\storage-webisstud\data-in-progress\data-teaching\projects\project-lm-ss25

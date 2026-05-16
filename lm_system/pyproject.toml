@@ -5,9 +5,10 @@ description = ""
 authors = ["Matti Wiegmann <matti.wiegmann@uni-weimar.de>"]
 license = "MIT"
 readme = "README.md"
+packages = [{ include = "lm_system", from = "src" }]
 
 [tool.poetry.dependencies]
-python = "^3.12"
+python = ">=3.10,<4"
 click = "^8.1.8"
 httpx = "^0.28.1"
 pytest = "^8.3.5"

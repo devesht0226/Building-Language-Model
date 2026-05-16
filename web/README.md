@@ -1,3 +1,4 @@
+Backend API: see [../README.md](../README.md) and [../lm_system/README.md](../lm_system/README.md) (`fastapi dev` on port 8080).
 
 1. Install [Node.js and npm](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm)
 
