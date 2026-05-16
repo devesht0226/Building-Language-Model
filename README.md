@@ -118,20 +118,11 @@ These are in [`.gitignore`](.gitignore):
 
 Optional local helpers at repo root (`.bat`, `.ps1`, draft `.html`) are **not** required for the pipeline; prefer the Poetry commands above.
 
-## Before pushing to GitHub
+## Author & contributions
 
-1. `git status` — no `datasets/`, `generated/`, or `logs/` staged.  
-2. `settings.yaml` — no personal absolute paths (or use `assume-unchanged`).  
-3. Run tests from `lm_system/`: `poetry run pytest`.  
-4. Open [lm_system/reports/loremipsum_full_report.html](lm_system/reports/loremipsum_full_report.html) if you cite loremipsum numbers.
+**Maintainer:** [Devesh Thotakura](https://github.com/devesht0226) — stored preprocessing pipeline (chunked large corpora), dataset integration, training/evaluation tooling, and experiment documentation.
 
-## Students
-
-- ~~Brijeshkumar Dholakiya (@voke2971)~~
-- Ramprabhu Ravichandran (foni2956)
-- Ali Hyder (@sige8641)
-- Satya Siva Sai Abhiram Kotana (@xeqe8791)
-- Devesh Thotakura (@roti7914)
+Originally developed as a **WS25 group project** (Language Modeling, University of Weimar) with teammates; this repository highlights the full system and my preprocessing + pipeline work. See [**CONTRIBUTING.md**](CONTRIBUTING.md) for architecture and [**documentation/student-progress-summary.md**](documentation/student-progress-summary.md) for a concise activity log.
 
 ## Further reading
 
